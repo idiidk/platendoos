@@ -6,6 +6,7 @@
 
 static void (*g_onClick)();
 static bool g_pending;
+static int g_attention;  // 0, 1 a warning, 2 a problem: the chip's edge
 
 @interface RBMBadge : NSView
 @end
@@ -13,6 +14,12 @@ static bool g_pending;
 @implementation RBMBadge
 - (void)drawRect:(NSRect)dirty {
     drawChip(self.bounds);
+    if (g_attention) {  // needs attention: a steady edge in orange (a warning) or red (a problem), unlike the restart pulse
+        [(g_attention >= 2 ? [NSColor colorWithSRGBRed:1 green:0.27 blue:0.23 alpha:1] : [NSColor colorWithSRGBRed:1 green:0.62 blue:0.04 alpha:1]) setStroke];
+        NSBezierPath* edge = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 0.75, 0.75) xRadius:2.5 yRadius:2.5];
+        edge.lineWidth = 1.5;
+        [edge stroke];
+    }
 }
 - (void)mouseDown:(NSEvent*)event {
     if (g_onClick) g_onClick();
@@ -72,7 +79,7 @@ void setOnClick(void (*fn)()) { g_onClick = fn; }
 
 // Keeps the badge on the main window (JUCE can replace its content view, e.g. on a layout change), or off it.
 // (The position is fixed: right of the logo at the bottom left; `bar` isn't needed here.)
-void update(bool on, bool hidden, const Bar*, const std::string& tip, bool pending) {
+void update(bool on, bool hidden, const Bar*, const std::string& tip, bool pending, int attention) {
     if (!on) {
         [g_badge removeFromSuperview];
         return;
@@ -84,6 +91,7 @@ void update(bool on, bool hidden, const Bar*, const std::string& tip, bool pendi
     NSString* tipText = [NSString stringWithUTF8String:tip.c_str()];
     if (![g_badge.toolTip isEqualToString:tipText]) [g_badge setToolTip:tipText];
     g_pending = pending;
+    if (attention != g_attention) g_attention = attention, [g_badge setNeedsDisplay:YES];
     if (!host || g_badge.superview == host) {
         setPulse(g_pending && g_badge.superview);
         return;

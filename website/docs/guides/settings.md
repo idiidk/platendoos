@@ -444,7 +444,7 @@ Spotify fixes: Stops Spotify playlists from reloading themselves forever, and fi
 
 ### spotifylog
 
-Spotify log: Stops rekordbox from rewriting its Spotify log file several times a second. [More →](/mods/spotifylog)
+Spotify log: Stops rekordbox from rewriting its Spotify log file several times a second, and reads it for what needs attention (Spotify's streaming limit, playback taken over by another device). [More →](/mods/spotifylog)
 
 | Option | Default | Meaning |
 |---|---|---|

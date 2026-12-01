@@ -5,6 +5,47 @@ What changed per release, for people using platendoos. Downloads are on the
 installed platendoos in place (see [Installation](./installation#after-a-rekordbox-update)).
 
 
+## 0.7.6 (2026-12-01)
+
+- **The chip says when something needs attention** (**badge**; macOS and Windows). Problems that used to reach only
+  the log now give the chip an orange (warning) or red (problem) edge, and its window lists each with what to do: the
+  disk nearly full (under 10 GB free; under 3 GB a problem), this Mac short of memory (2 GB of swap or more; macOS),
+  Spotify's rate limit and a lost play token, a stems drive that isn't there or doesn't answer, mods off on an
+  unchecked rekordbox version. The Preferences window shows the same lines at the top.
+- **Bad grids from older versions are found again** (**analyzer**, **bettergrid**). "Re-analyse old grids" now also
+  picks the grids whose bars were a beat late (analysed 11 to 15 November, before that fix) and grids saved at half
+  rekordbox's tempo before the genre rule (19 November). A re-analysis puts the half-tempo ones back at the full
+  tempo when the genre has a tempo range (drum & bass, hardcore, dubstep); for genres without one (trap, cloud rap,
+  downtempo) half time stays. Each track is picked once. On one library: all 192 late bars fixed, 98 of the half
+  tempo grids back at full tempo.
+- **FLX4: a held tempo fader says so** (**flx4**). When a deck's tempo changed without its fader (sync, the screen,
+  the fader moved while its side was on another deck), the fader only takes over once it reaches the deck's tempo,
+  and until now nothing showed why it did nothing. Now a note over the deck says *TEMPO HELD*, where the fader is
+  and where the deck is in %, and which way to move; a second note says when the fader has it.
+- **FLX4: back to 2 decks** (**flx4**). Switching back to 2 decks (SHIFT + SMART FADER) puts a side that was on deck
+  3 or 4 back on deck 1 or 2: it no longer works a deck that isn't on screen.
+- **FLX4: a USB blip keeps your decks** (**flx4**). When the controller reconnects, each side keeps its deck, STEMS
+  and pad mode, with a note on screen, instead of going back to decks 1 and 2 without a word.
+- **The chip's window names the version** (**badge**): *platendoos 0.7.6* instead of a commit id (a build that
+  isn't a release adds the commit it was made from).
+- **Fix** (**analyzer**): a Spotify track that Spotify refused for a while (its streaming limit) during a
+  re-analysis was counted as analysed: rekordbox gave up after about 33 seconds without its audio and the track kept
+  its old grid and BPM (47 of 471 tracks in one run). It is now marked "no audio" and tried again once the limit is
+  over.
+- **Fix** (**stemcache**; macOS): after a jump, a part a deck's stem reader was waiting for could be put back at the
+  end of the queue, so a muted stem played as the full track until the queue got there. Parts a reader waits for
+  now stay first, as does the part just before the playhead.
+- **Fix** (**stemcache**; macOS): jumping back just before stems made at the playhead could make a short silent
+  stretch before that part was separated.
+- **Fix** (**stemcache**; macOS): loading another track while stems were being made at the playhead could hold up
+  the window a little longer.
+- **Fix** (**linein**): quitting rekordbox while an input was being listened to could crash it (macOS); a capture
+  that didn't stop in time could later write into freed memory (Windows). The list of audio inputs is now made on a
+  thread of its own: while macOS's microphone question was open it could hold up rekordbox's main thread.
+
+Checked live on macOS (the FLX4 changes with a stand-in controller). The Windows build has the same changes but
+wasn't run on Windows for this release.
+
 ## 0.7.5 (2026-11-27)
 
 - **The stems stay ahead of the playhead** (**stemcache**; macOS). 0.7.4 separated the part under the playhead

@@ -1346,6 +1346,18 @@ void start() {
             if (m.init && modEnabled(m.name)) m.init();
         }
         logf("rbmods loaded (%s edition): %s", kPublicEdition ? "public" : "full", names.c_str());
+        // Mods a rekordbox build nobody checked yet can't run although the config has them on: for the chip (rbmod.h
+        // "needs attention"). (On a checked build that is known already: the Preferences window says so at the mod.)
+        std::string off;
+        int nOff = 0;
+        if (!checkedBuild())
+            for (Mod& m : mods())
+                if (versionOff(m.name) && modSwitchNow(m.name)) off += std::string(off.empty() ? "" : ", ") + (m.title ? m.title : m.name), nOff++;
+        if (nOff)
+            attention::raise("core.build", attention::Warn,
+                             (nOff == 1 ? "1 mod doesn't" : std::to_string(nOff) + " mods don't") + " work with this rekordbox version: " + off,
+                             "Look for a newer platendoos.", 0);
+        attention::start();
         plat::everyOnMain(0.1, tickAll);
     });
 }

@@ -55,6 +55,7 @@
 #include <cstring>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -352,11 +353,39 @@ void unitProcess(void* unit, void* buffer, void* midi) {
 
 // ---- the devices -------------------------------------------------------------------------------------------------------
 
-// Every device with input channels, in a steady order (by UID): "name #2" counts in it.
-std::vector<Input> inputs() {
-    std::vector<Input> v = sys::inputs();
-    std::sort(v.begin(), v.end(), [](const Input& x, const Input& y) { return x.uid < y.uid; });
-    return v;
+// Every device with input channels, in a steady order (by UID): "name #2" counts in it. The list is made on a thread of
+// its own and the main thread takes the last one made: the system's device list can wait for minutes (macOS: while its
+// microphone question is open, CoreAudio's first device scan waits for the answer), and the main thread then froze.
+// Asked again once a second at most; while one scan waits, no other starts.
+struct Scan {
+    std::mutex m;
+    std::vector<Input> list;
+    bool known = false;          // a scan finished once
+    std::atomic<bool> busy{false};
+    std::atomic<double> startedAt{0}, doneAt{-1e9};
+};
+Scan& g_scan = *new Scan;        // (never destroyed: a scan may still run at quit)
+double mono();
+__attribute__((noinline)) void rescan() {  // (not inlined: tools/win/emu/test_linein.py calls it)
+    if (quitting() || g_scan.busy.exchange(true)) return;
+    g_scan.startedAt = mono();
+    std::thread([] {
+        std::vector<Input> v = sys::inputs();
+        std::sort(v.begin(), v.end(), [](const Input& x, const Input& y) { return x.uid < y.uid; });
+        {
+            std::lock_guard<std::mutex> l(g_scan.m);
+            g_scan.list = std::move(v), g_scan.known = true;
+        }
+        g_scan.doneAt = mono();
+        g_scan.busy = false;
+    }).detach();
+}
+// The last list (empty until the first scan is done: *known false); starts a new scan when the last is a second old.
+std::vector<Input> inputs(bool* known = nullptr) {
+    if (!g_scan.busy.load() && mono() - g_scan.doneAt.load() >= 1) rescan();
+    std::lock_guard<std::mutex> l(g_scan.m);
+    if (known) *known = g_scan.known;
+    return g_scan.list;
 }
 std::string lower(std::string s) {
     for (char& c : s) c = (char)tolower((unsigned char)c);
@@ -385,8 +414,10 @@ const Input* findInput(const std::vector<Input>& all, const std::string& spec) {
     return nullptr;
 }
 
-std::map<std::string, std::unique_ptr<Capture>> g_captures;   // by UID: the ones running
-std::vector<std::unique_ptr<Capture>> g_retired;              // stopped; freed once no audio block can still be reading them
+// Both on the heap and never destroyed: at a quit exit() would free the captures (and their rings) while the audio
+// device's IO thread and rekordbox's audio blocks can still be in them. atQuit stops the devices first.
+std::map<std::string, std::unique_ptr<Capture>>& g_captures = *new std::map<std::string, std::unique_ptr<Capture>>;  // by UID: the ones running
+std::vector<std::unique_ptr<Capture>>& g_retired = *new std::vector<std::unique_ptr<Capture>>;  // stopped; freed once no audio block can still be reading them
 std::map<double, std::weak_ptr<Kernel>> g_kernels;            // by cutoff
 
 std::shared_ptr<Kernel> kernelFor(double inRate, double engineRate) {
@@ -521,7 +552,14 @@ void manage() {  // main thread, once a second
     bool any = false;
     for (int i = 0; i < kDecks; i++) want[i] = wanted(i), any |= want[i].on && !trimmed(want[i].device).empty();
     std::vector<Input> all;
-    if (any || !g_captures.empty()) all = inputs();
+    bool known = true;
+    if (any || !g_captures.empty()) all = inputs(&known);
+    if (!known) {  // (the first device scan isn't done yet: nothing is changed until it is)
+        static bool said;
+        if (!said && mono() - g_scan.startedAt.load() > 5)
+            said = true, logf("linein: the system's list of audio inputs hasn't come yet (macOS waits for its microphone question to be answered)");
+        return;
+    }
     // (a device that could not be opened and was unplugged since gets a fresh try when it is back)
     for (auto f = g_failed.begin(); (any || !g_captures.empty()) && f != g_failed.end();)
         f = std::any_of(all.begin(), all.end(), [&](const Input& i) { return i.uid == f->first; }) ? std::next(f) : g_failed.erase(f);
@@ -603,7 +641,9 @@ void manage() {  // main thread, once a second
     for (auto& [uid, c] : g_captures)
         if (!used.count(uid)) idle.push_back(uid);
     for (const std::string& uid : idle) retire(uid);
-    g_retired.erase(std::remove_if(g_retired.begin(), g_retired.end(), [](const std::unique_ptr<Capture>& c) { return mono() - c->stoppedAt > 5; }), g_retired.end());
+    for (auto& c : g_retired)
+        if (c && c->stuck) (void)c.release();  // its thread may still write the ring: kept for good (a leak, once)
+    g_retired.erase(std::remove_if(g_retired.begin(), g_retired.end(), [](const std::unique_ptr<Capture>& c) { return !c || mono() - c->stoppedAt > 5; }), g_retired.end());
 }
 
 void logDecks() {
@@ -623,7 +663,9 @@ void logDecks() {
 void command() {
     std::string cmd = devCommand("linein");
     if (cmd == "list") {
-        std::vector<Input> all = inputs();
+        bool known;
+        std::vector<Input> all = inputs(&known);
+        if (!known) { logf("linein: the audio inputs aren't listed yet (asked for: try again in a second)"); return; }
         logf("linein: %d audio input%s", (int)all.size(), all.size() == 1 ? "" : "s");
         std::map<std::string, int> seen;
         for (const Input& i : all) {
@@ -651,9 +693,12 @@ void tick() {  // main thread, every 0.1 s
     if (listedAt < 0)
         for (int i = 0; i < kDecks; i++)
             if (!trimmed(wanted(i).device).empty()) {
+                bool known;
+                std::vector<Input> all = inputs(&known);
+                if (!known) break;  // (the first scan isn't done yet: listed when it is)
                 listedAt = now();
                 std::string names;
-                for (const Input& in : inputs()) names += (names.empty() ? "'" : ", '") + in.name + "'";
+                for (const Input& in : all) names += (names.empty() ? "'" : ", '") + in.name + "'";
                 logf("linein: audio inputs here: %s", names.empty() ? "none" : names.c_str());
                 break;
             }
@@ -675,6 +720,10 @@ void init() {
     g_origProcess = (void (*)(void*, void*, void*))*slot;
     g_patched = patchSlot(slot, (void*)&unitProcess) != nullptr;
     if (!g_patched) logf("linein: the decks' audio could not be reached (a vtable that can't be changed): no inputs on decks");
+    // The devices stop before rekordbox's own shutdown: their IO threads must not run on into a quitting process.
+    atQuit([] {
+        for (auto& [uid, c] : g_captures) sys::stop(c.get());
+    });
 }
 
 }  // namespace

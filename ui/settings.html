@@ -33,6 +33,13 @@
     background: #3a2c12; border-bottom: 1px solid rgba(255,159,10,.45); color: var(--orange); }
   #restart.hidden { display: none; }
   #restartText { flex: 1; min-width: 0; }
+  /* what needs attention (rbmod.h): one line each, with what to do */
+  #attn { display: flex; flex-direction: column; gap: 6px; margin: 14px 0 0; }
+  #attn:empty { display: none; }
+  #attn .it { padding: 7px 12px; border-radius: 8px; border: 1px solid rgba(255,159,10,.5); background: #3a2410; }
+  #attn .it.problem { border-color: rgba(255,69,58,.5); background: #3d1a18; }
+  #attn .t { color: var(--orange); font-weight: 600; } #attn .it.problem .t { color: var(--red); }
+  #attn .d { color: var(--fg2); }
   h1 { margin: 18px 0 2px; font-size: 19px; font-weight: 650; }
   .lead { color: var(--fg2); margin: 0 0 14px; max-width: 640px; }
   .card { background: var(--bg2); border: 1px solid #333336; border-radius: 10px; margin: 0 0 12px; }
@@ -217,6 +224,7 @@
     <div id="sub"></div>
     <div id="main">
       <div id="restart" class="hidden"><span id="restartText"></span><button id="restartNow" class="primary">Restart rekordbox</button></div>
+      <div id="attn"></div>
       <div id="page"></div>
     </div>
   </div>
@@ -1123,6 +1131,10 @@
     $('restart').classList.toggle('hidden', !s.restart);
     if (!s.restart || !s.playing) armed = false;
     restartLabel();
+    rbm.syncRows($('attn'), s.attention || [], function (a) {
+      return '<div class="it ' + (a.level === 'problem' ? 'problem' : 'warn') + '"><span class="t">' + esc(a.text) + '</span>' +
+        (a.todo ? '<span class="d">  ·  ' + esc(a.todo) + '</span>' : '') + '</div>';
+    }, function (a) { return a.key; });
     $('foot').style.display = rbCats().length ? '' : 'none';  // (rekordbox's pages aren't here: prefs off)
     if (autoArea && rbCats().length) firstPage();
     render();

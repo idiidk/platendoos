@@ -2,8 +2,8 @@
 <html><head><meta charset="utf-8"><title>platendoos</title>
 <link rel="stylesheet" href="common.css">
 <style>
-  /* The chip's own small window: what runs, what waits for a restart, and the way to the Preferences window
-     (ui/settings.html), where everything is set. Sent by mods/badge.cpp. */
+  /* The chip's own small window: what runs, what needs attention, what waits for a restart, and the way to the
+     Preferences window (ui/settings.html), where everything is set. Sent by mods/badge.cpp. */
   body { user-select: none; -webkit-user-select: none; }
   #app { display: flex; flex-direction: column; align-items: center; height: 100%; box-sizing: border-box; padding: 26px 24px 16px; text-align: center; }
   .logo { width: 64px; height: 64px; border-radius: 15px; background: linear-gradient(160deg, #3d8bff, #1f63d6); display: flex; align-items: center; justify-content: center;
@@ -19,6 +19,16 @@
   .wait { margin-top: 14px; width: 100%; box-sizing: border-box; padding: 10px 12px; border: 1px solid rgba(255,159,10,.45); background: #3a2c12; border-radius: 8px;
     color: var(--orange); font-size: 11.5px; text-align: left; display: flex; flex-direction: column; gap: 8px; }
   .wait button { align-self: flex-end; }
+  .attn { margin-top: 12px; width: 100%; max-height: 132px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; text-align: left; }
+  .attn .it { padding: 7px 10px 7px 12px; border-radius: 8px; border: 1px solid rgba(255,159,10,.5); background: #3a2410; font-size: 11.5px; }
+  .attn .it.problem { border-color: rgba(255,69,58,.5); background: #3d1a18; }
+  .attn .t { color: var(--orange); font-weight: 600; user-select: text; -webkit-user-select: text; }
+  .attn .it.problem .t { color: var(--red); }
+  .attn .d { margin-top: 2px; color: var(--fg2); user-select: text; -webkit-user-select: text; }
+  /* (something to show: the logo makes room) */
+  #app.busy { padding-top: 18px; }
+  #app.busy .logo { width: 44px; height: 44px; border-radius: 11px; } #app.busy .logo svg { width: 30px; height: 30px; }
+  #app.busy .name { margin-top: 10px; } #app.busy .tagline { display: none; } #app.busy .vers { margin-top: 10px; }
   .hidden { display: none !important; }
   .grow { flex: 1; min-height: 12px; }
   #prefs { width: 100%; height: 32px; font-size: 13px; font-weight: 500; }
@@ -40,6 +50,7 @@
   </div>
   <div class="sum"><span class="dot done" id="dot"></span><span id="sum"></span></div>
   <div class="warn hidden" id="warn"></div>
+  <div class="attn hidden" id="attn"></div>
   <div class="wait hidden" id="wait"><span id="waitText"></span><button id="restart" class="primary">Restart rekordbox</button></div>
   <div class="grow"></div>
   <button id="prefs" class="primary">Preferences…</button>
@@ -58,6 +69,13 @@
     $('sum').textContent = s.summary;
     $('dot').className = 'dot ' + (s.on ? 'done' : '');
     $('warn').textContent = s.warn || ''; $('warn').classList.toggle('hidden', !s.warn);
+    var attn = s.attention || [];  // what needs attention: one line each, with what to do
+    rbm.syncRows($('attn'), attn, function (a) {
+      return '<div class="it ' + (a.level === 'problem' ? 'problem' : 'warn') + '"><div class="t">' + rbm.esc(a.text) + '</div>' +
+        (a.todo ? '<div class="d">' + rbm.esc(a.todo) + '</div>' : '') + '</div>';
+    }, function (a) { return a.key; });
+    $('attn').classList.toggle('hidden', !attn.length);
+    $('app').classList.toggle('busy', !!(attn.length || s.restart));
     $('waitText').textContent = s.restart || ''; $('wait').classList.toggle('hidden', !s.restart);
     if (!s.restart || !s.playing) armed = false;
     restartLabel();

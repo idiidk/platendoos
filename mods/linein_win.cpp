@@ -391,6 +391,7 @@ void stop(Capture* c) {
         // left to itself, with what it uses (a leak, once).
         if (WaitForSingleObject((HANDLE)s->thread.native_handle(), 2000) != WAIT_OBJECT_0) {
             s->thread.detach();
+            c->stuck = true;  // the thread still has c: retire() keeps it for good instead of freeing it
             logf("linein: '%s' did not stop in time: left to itself", c->name.c_str());
             return;
         }

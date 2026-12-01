@@ -18,6 +18,9 @@ with its switch and options, next to rekordbox's own preferences.
 - **Orange pulse**: the config now says something else than what is running, about a mod's switch or about one of the
   few options that are read once at startup. The tooltip and the window say *Restart rekordbox to apply:* and list
   what changes.
+- **Orange or red edge**: something needs attention (orange a warning, red a problem): the disk nearly full, the Mac
+  short of memory, Spotify's rate limit or a lost play token, a cache drive that isn't there or doesn't answer, mods
+  off on an unchecked rekordbox version. The window lists each with what to do; Preferences shows them at the top.
 - It steps aside the moment rekordbox shows a message in its bottom bar, and comes back when the message is gone.
 
 ## The Preferences window

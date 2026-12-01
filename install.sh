@@ -1,7 +1,7 @@
 #!/bin/zsh
 # Rebuilds librbmods.dylib and swaps it into an already built app (quits rekordbox first).
 # Use build.sh instead after changing hooks.def (the binary patch depends on it).
-#   ./install.sh [app]   default: ~/Applications/platendoos.app
+#   ./install.sh [app]   default: /Applications/platendoos.app
 #   RBM_SIGN_ID=<identity>  sign with this code-signing identity instead of ad hoc
 #   RBM_RESIGN=1            sign the main executable again too (see below; macOS then asks about the microphone again)
 #   RBM_NOOPEN=1            don't open the app afterwards
@@ -9,7 +9,7 @@
 set -euo pipefail
 here=${0:A:h}
 source "$here/tools/build/edition.sh"
-app=${1:-$HOME/Applications/platendoos.app}
+app=${1:-/Applications/platendoos.app}
 
 $here/compile.sh
 

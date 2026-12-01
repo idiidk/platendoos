@@ -32,6 +32,10 @@ routine are in [DDJ-FLX4 with four decks](/guides/flx4-four-decks).
   real tempo, also when sync moved the tempo meanwhile. rekordbox's own habit of setting a newly controlled deck to
   the fader position it remembers for it (which made a sync master, and every deck synced to it, jump to an old
   tempo in the middle of a mix) is switched off (`flx4_keep_tempo=0` gives it back).
+- While the tempo fader waits to reach the deck's tempo, a **TEMPO HELD** note over the deck says where the fader and
+  the deck are (in %) and which way to move; a second note says when the fader has taken over.
+- Switching back to 2 decks puts a side that was on deck 3 or 4 back on deck 1 or 2, and when the controller
+  reconnects (a USB blip) each side keeps its deck, STEMS and pad mode.
 - The on-screen mixer strips are laid out like the FLX4's (a smaller TRIM), with each channel's CFX filter knob under
   LOW, so all four filters are visible.
 

@@ -10,6 +10,9 @@
 // the chip's icon pulses orange, its tooltip and the window say which mods change after a restart. The same for the
 // few options that are read once at startup (ConfigOption::restart), and the window has a button that restarts
 // rekordbox (plat::restartApp).
+// What needs attention (rbmod.h "needs attention": the disk nearly full, a cache drive not connected, Spotify refusing
+// tracks...): the chip gets a steady orange edge for a warning, red for a problem; its tooltip and both windows list
+// one line each, with what to do.
 //   config: badge=0 to hide
 #include "../core/rbmod.h"
 #include "../core/webui.h"
@@ -22,13 +25,23 @@ namespace web = rbm::webui;
 #ifndef PLATENDOOS_BUILD
 #define PLATENDOOS_BUILD "dev"
 #endif
+#ifndef PLATENDOOS_VERSION_NAME  // the human version, from CHANGELOG.md (compile.sh, tools/win/build.sh)
+#define PLATENDOOS_VERSION_NAME ""
+#endif
 
 // ---- the window the chip opens -------------------------------------------------------------
 
 namespace {  // file-local
 
 // (with the edition, docs/editions.md: "public" or "full (internal)")
-std::string versions() { return "rekordbox " + plat::appVersion() + "  \xC2\xB7  platendoos " PLATENDOOS_BUILD "  \xC2\xB7  " + editionName(); }
+// platendoos's version: "0.7.6" for a release; otherwise the version and the commit it was built from ("0.7.7 dev
+// (eb2a84c+)", + for uncommitted changes).
+std::string version() {
+    std::string name = PLATENDOOS_VERSION_NAME, build = PLATENDOOS_BUILD;
+    if (name.empty() || name == build) return build;
+    return name + " (" + build + ")";
+}
+std::string versions() { return "rekordbox " + plat::appVersion() + "  \xC2\xB7  platendoos " + version() + "  \xC2\xB7  " + editionName(); }
 
 web::Window* g_about;  // the chip's small window
 web::Window* g_prefs;  // the Preferences window
@@ -65,15 +78,24 @@ std::string modsOn() {
     return std::to_string(on) + " of " + std::to_string(n) + " mods on";
 }
 
-// The small window: who is who, and what waits.
+// What needs attention now (attention::items), for the windows: [{level: "warn"|"problem", text, todo}].
+web::Json attentionJson(const std::vector<attention::Item>& items) {
+    web::Json list = web::Json::array();
+    for (const attention::Item& a : items)
+        list.item(web::Json().add("key", a.key).add("level", a.level == attention::Problem ? "problem" : "warn").add("text", a.text).add("todo", a.todo));
+    return list;
+}
+
+// The small window: who is who, what needs attention, and what waits.
 void refreshSmall() {
     if (!g_about || !web::visible(g_about)) return;
     std::vector<std::string> pend = pendingChanges();
     web::Json o;
-    o.add("platendoos", PLATENDOOS_BUILD).add("rekordbox", plat::appVersion()).add("edition", editionName()).add("summary", modsOn());
+    o.add("platendoos", version()).add("rekordbox", plat::appVersion()).add("edition", editionName()).add("summary", modsOn());
     o.add("warn", checkedBuild() ? "" : "Untested rekordbox build: some mods may be off.");
     o.add("restart", pend.empty() ? std::string() : "Restart rekordbox to apply: " + joined(pend));
     o.add("on", true).add("playing", anyPlaying());
+    o.add("attention", attentionJson(attention::items()));
     std::string j = o.text();
     if (j == g_lastAbout) return;
     g_lastAbout = j;
@@ -126,6 +148,7 @@ void refreshAbout() {
     o.raw("lists", settings::listsJson());
     std::vector<std::string> pend = pendingChanges();
     o.add("restart", pend.empty() ? std::string() : "Restart rekordbox to apply: " + joined(pend));
+    o.add("attention", attentionJson(attention::items()));
 #ifdef _WIN32
     o.add("platform", "win");
 #else
@@ -296,16 +319,31 @@ static void update() {
     if (cmd == "prefs" || cmd == "state") showPrefs();
     if (cmd == "state") plat::writeFileAtomic(plat::configDir() + "/badge-state.json", g_last.data(), g_last.size());
     if (cmd.rfind("msg ", 0) == 0) onAboutMessage(cmd.substr(4));  // "msg <json>": as if the page had sent it
+    // "attn warn|problem <key> <text>[ | <what to do>]" raises a made-up item for 2 minutes; "attn clear <key>" ends it.
+    if (cmd.rfind("attn ", 0) == 0) {
+        std::string rest = cmd.substr(5), level = rest.substr(0, rest.find(' '));
+        rest = rest.size() > level.size() ? rest.substr(level.size() + 1) : "";
+        std::string key = rest.substr(0, rest.find(' ')), text = rest.size() > key.size() ? rest.substr(key.size() + 1) : "", todo;
+        size_t bar = text.find(" | ");
+        if (bar != std::string::npos) todo = text.substr(bar + 3), text = text.substr(0, bar);
+        if (level == "clear") attention::clear(key.c_str());
+        else if (!key.empty() && (level == "warn" || level == "problem"))
+            attention::raise(key.c_str(), level == "problem" ? attention::Problem : attention::Warn, text.empty() ? "A made-up item to test with" : text, todo, 120);
+    }
     if (g_aboutOpen && (!g_prefs || !web::visible(g_prefs))) tellSources(false);  // the window was closed
-    if (!modEnabled("badge")) return badgeview::update(false, false, nullptr, "", false);
+    if (!modEnabled("badge")) return badgeview::update(false, false, nullptr, "", false, 0);
     bool message = false;
     void* comp = statusBar(&message);
     badgeview::Bar bar = comp ? screenBounds(comp) : badgeview::Bar{};
     std::vector<std::string> pend = pendingChanges();
-    badgeview::update(true, message, comp ? &bar : nullptr,
-                      versions() + (checkedBuild() ? "" : " (untested rekordbox build: some mods may be off)") +
-                          (pend.empty() ? "" : "\nRestart rekordbox to apply: " + joined(pend)),
-                      !pend.empty());
+    std::string tip = versions() + (checkedBuild() ? "" : " (untested rekordbox build: some mods may be off)");
+    int level = 0;
+    for (const attention::Item& a : attention::items()) {
+        tip += "\n" + a.text + (a.todo.empty() ? "" : ". " + a.todo);
+        if (a.level > level) level = a.level;
+    }
+    if (!pend.empty()) tip += "\nRestart rekordbox to apply: " + joined(pend);
+    badgeview::update(true, message, comp ? &bar : nullptr, tip, !pend.empty(), level);
     refreshAbout();
 }
 

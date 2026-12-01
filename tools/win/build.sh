@@ -26,13 +26,16 @@ if [[ -n ${PLATENDOOS_VERSION:-} ]]; then build=$PLATENDOOS_VERSION; else
     build=$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo dev)
     [[ -n $(git -C "$root" status --porcelain 2>/dev/null) ]] && build="$build+"
 fi
+# The human version, from CHANGELOG.md's newest "## x.y.z (date)" heading ("x.y.z dev" while it says "not released yet").
+vname=$(grep -m1 -E '^## [0-9]+\.[0-9]+\.[0-9]+' "$root/CHANGELOG.md" 2>/dev/null)
+[[ -n $vname ]] && { [[ $vname == *"not released"* ]] && vname="${${vname#\#\# }%% *} dev" || vname=${${vname#\#\# }%% *}; }
 # a file that changes with the build id: the sources that use PLATENDOOS_BUILD are recompiled when it does
-print -r -- $build > $obj/build_id.new
+print -r -- "$build $vname" > $obj/build_id.new
 cmp -s $obj/build_id.new $obj/build_id && rm $obj/build_id.new || mv $obj/build_id.new $obj/build_id
 
 cflags=(--target=x86_64-pc-windows-msvc /MT /O2 /EHsc /std:c++20 /W3 /Zi /utf-8
     -Wno-microsoft-cast -Wno-deprecated-declarations -D_CRT_SECURE_NO_WARNINGS -DNOMINMAX -D_USE_MATH_DEFINES
-    "-DPLATENDOOS_BUILD=\"$build\""
+    "-DPLATENDOOS_BUILD=\"$build\"" "-DPLATENDOOS_VERSION_NAME=\"$vname\""
     /imsvc $xwin/crt/include /imsvc $xwin/sdk/include/ucrt /imsvc $xwin/sdk/include/um /imsvc $xwin/sdk/include/shared /imsvc $xwin/sdk/include/winrt
     -I $root/core -I $here/include
     # no build paths in the binaries (__FILE__, debug info): they would carry the builder's user name

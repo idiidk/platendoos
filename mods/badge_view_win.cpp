@@ -20,6 +20,7 @@ void (*g_onClick)();
 HWND g_chip, g_tip, g_host;
 std::wstring g_tipText;
 bool g_pending, g_pulsing;  // pulsing: the chip's timer runs (the tile pulses orange while a restart is pending)
+int g_attention;            // 0, 1 a warning, 2 a problem: the chip's edge
 ULONG_PTR g_gdiplus;
 
 std::wstring wide(const std::string& s) {
@@ -103,6 +104,19 @@ void paint(HDC dc, int w, int h) {
         attrs.SetColorMatrix(&cm);
         INT ch = (INT)chip->GetHeight();
         g.DrawImage(chip, Rect(0, 0, h, h), 0, 0, ch, ch, UnitPixel, &attrs);
+    }
+    if (g_attention) {
+        // Needs attention: a steady edge in orange (a warning) or red (a problem), as on macOS (1.5 pt, corners 2.5 pt).
+        REAL k = h / 16.0f, in = 0.75f * k, r = 2.5f * k, x0 = in, y0 = in, x1 = w - in, y1 = h - in;
+        GraphicsPath path;
+        path.AddArc(x0, y0, 2 * r, 2 * r, 180, 90);
+        path.AddArc(x1 - 2 * r, y0, 2 * r, 2 * r, 270, 90);
+        path.AddArc(x1 - 2 * r, y1 - 2 * r, 2 * r, 2 * r, 0, 90);
+        path.AddArc(x0, y1 - 2 * r, 2 * r, 2 * r, 90, 90);
+        path.CloseFigure();
+        Pen pen(g_attention >= 2 ? Color(255, 255, 69, 58) : Color(255, 255, 159, 10), 1.5f * k);
+        g.SetSmoothingMode(SmoothingModeAntiAlias);
+        g.DrawPath(&pen, &path);
     }
     Graphics out(dc);
     out.DrawImage(&bmp, 0, 0);
@@ -258,7 +272,7 @@ void setAppIcon(HWND host) {
 
 void setOnClick(void (*fn)()) { g_onClick = fn; }
 
-void update(bool on, bool hidden, const Bar* bar, const std::string& tip, bool pending) {
+void update(bool on, bool hidden, const Bar* bar, const std::string& tip, bool pending, int attention) {
     if (!on || !bar) {
         if (g_chip) ShowWindow(g_chip, SW_HIDE);
         return;
@@ -289,6 +303,7 @@ void update(bool on, bool hidden, const Bar* bar, const std::string& tip, bool p
     if (tl.x != p.x || tl.y != p.y || cur.right - cur.left != w || cur.bottom - cur.top != h)
         SetWindowPos(g_chip, HWND_TOP, p.x, p.y, w, h, SWP_NOACTIVATE);
     if (pending != g_pending) g_pending = pending, InvalidateRect(g_chip, nullptr, FALSE);
+    if (attention != g_attention) g_attention = attention, InvalidateRect(g_chip, nullptr, FALSE);
     if (g_pending != g_pulsing) {  // ~25 redraws a second of the 90 x 16 chip while pending, none otherwise
         if (g_pending) SetTimer(g_chip, 1, 40, nullptr);
         else KillTimer(g_chip, 1);

@@ -37,6 +37,7 @@ struct Capture {
     std::atomic<bool> lost{false};         // it stopped delivering for good (unplugged): manage() lets go of it (Windows)
     bool started = false;
     double stoppedAt = 0;
+    bool stuck = false;                    // its capture thread didn't stop (Windows): it may still write the ring, never freed
     void* sys = nullptr;                   // the platform's own state
 };
 

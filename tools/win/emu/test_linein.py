@@ -579,8 +579,13 @@ def run(t):
     thru_ours = lambda i: e.r8(deck(i) + 82672)
     why = lambda i: msvc.read_string(e, deck(i) + 82712)
 
-    def manage(seconds=1.0):
+    def manage(seconds=1.0, scan=True):
+        # (the device list is made on a thread of its own and manage() uses the last one made: a fresh one is made
+        # first here, as the scan thread would have by then; scan=False: nothing listed)
         rb.qpc += int(seconds * 1e7)
+        if scan:
+            e.call(S("rescan"))
+            e.run_threads()
         e.call(S("manage"))
 
     def block(i, buf, thru_reset=False):
@@ -593,14 +598,14 @@ def run(t):
         return rb.processed[n:]
 
     # ---- findUnits through manage(): nothing configured ---------------------------------------------------------------
-    manage()
+    manage(scan=False)
     t.eq([unit_of(i) for i in range(4)], rb.units, "findUnits: the four units from DjSystem +0x58 -> graph +0x510 (count +0x51c)")
     t.eq(au.calls, [], "nothing asked for: no device listed or opened")
     rb.set_units(rb.units[:2])
-    manage()
+    manage(scan=False)
     t.eq([unit_of(i) for i in range(4)], rb.units[:2] + [0, 0], "a graph with two units: decks 3 and 4 have none")
     rb.set_units(rb.units)
-    manage()
+    manage(scan=False)
 
     # ---- 3. unitProcess with no input --------------------------------------------------------------------------------
     buf = Buffer(e)
@@ -631,6 +636,10 @@ def run(t):
 
     n = len(r.log)
     command("list")
+    t.check(any("aren't listed yet" in l for l in r.log[n:]), "list before the first scan: not listed yet (no main-thread wait)", r.log[n:])
+    e.run_threads()
+    n = len(r.log)
+    command("list")
     lines = r.log[n + 1:]
     t.check(any("linein: 3 audio inputs" == l for l in lines), "list: '3 audio inputs'", lines)
     t.check(any("'Microphone (Realtek)'  1 channel, 48000 Hz  UID {0.0.1.00000000}.{0001}" in l for l in lines), "list: the mic, 1 channel, its rate and UID", lines)
@@ -641,7 +650,7 @@ def run(t):
     t.eq(au.live(), [], "inputs(): every COM object it got is released")
     t.eq(sorted(au.freed), sorted(au.taskmem), "inputs(): every endpoint ID string freed (CoTaskMemFree)")
     t.check(au.calls.count(("CoInitializeEx", 2)) == au.calls.count(("CoUninitialize",)) and ("CoInitializeEx", 2) in au.calls,
-            "inputs(): COM apartment-threaded on the calling thread, and uninitialised again")
+            "inputs(): COM apartment-threaded on the scan thread, and uninitialised again")
 
     # ---- 6. manage: deck 1 plays the turntable -------------------------------------------------------------------------
     rb.config.update({"linein_1": "USB AUDIO CODEC", "linein_2": "  usb audio codec #2 ", "linein_2_on": "0"})
@@ -666,7 +675,7 @@ def run(t):
     t.eq(e.r8(rb.units[0] + UNIT_THRU), 1, "rekordbox's own DjSystem::enableInputThru(deck 0, true) set the unit's thru flag")
     t.eq(rb.take_shown(), [(0, 1)], "updateDVSThroughMode(panel, deck 0, true): INPUT THROUGH shown")
     t.check(thru_ours(0), "deck 1's thru is the mod's")
-    th = [x for x in e.threads.values()]
+    th = [x for x in e.threads.values() if x.state != "done"]   # (the device scans have ended)
     t.eq([x.state for x in th], ["blocked"], "one capture thread, waiting for its event")
     t.eq(au.mmcss, [("set", "Pro Audio", th[0].tid)] if th else [], "the capture thread runs at MMCSS 'Pro Audio' (on itself)")
     t.check(("CoInitializeEx", 0) in au.calls, "the capture thread: COM multithreaded")

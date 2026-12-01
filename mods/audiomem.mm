@@ -26,6 +26,8 @@
 // heap) can still be away when it is needed. On a Mac that swaps heavily a larger buffer size in rekordbox's audio
 // settings (256 or 512) is the wider margin: most of the waits are shorter than 5 ms.
 // The log says what was pinned and, once a minute while it happens, how much deck audio had to be brought back.
+// From 2 GB of swap in use the chip says so (rbmod.h "needs attention"): a warning, a problem while deck audio has
+// had to be brought back in the last two minutes.
 //   config: audiomem=0 to disable (restart)
 //           audiomem_fx=0 | audiomem_decks=0 | audiomem_code=0 | audiomem_lazy=0   one part off (restart)
 //           audiomem_ahead=20      seconds of audio kept ready ahead of a playing deck
@@ -359,7 +361,7 @@ void keeper() {
     pthread_setname_np("rbmods audiomem");
     if (opt::code.integer()) pinCode();
     long lastPinned = -1, lastBack = 0;
-    double pinnedAt = 0, backAt = now(), codeAt = 0;
+    double pinnedAt = 0, backAt = now(), codeAt = 0, swapAt = 0, takenAt = -1e9;
     unsigned round = 0;
     for (;;) {
         usleep(250000);
@@ -377,8 +379,21 @@ void keeper() {
         if (b - lastBack >= 64 && now() - backAt > 60) {
             logf("audiomem: brought %ld pages (%.1f MB) of deck audio back into memory in the last %.0f s: macOS is taking memory away "
                  "(swap in use %.1f GB)", b - lastBack, (b - lastBack) * kPage / 1048576.0, now() - backAt, swapUsedGb());
-            lastBack = b, backAt = now();
+            lastBack = b, backAt = now(), takenAt = now();
         } else if (now() - backAt > 60) lastBack = b, backAt = now();
+        if (now() - swapAt >= 30) {  // (a sysctl: cheap, but there is no need for it more often)
+            swapAt = now();
+            double swap = swapUsedGb();
+            char text[96];
+            snprintf(text, sizeof text, "%.1f GB of swap in use: this Mac is short of memory", swap);
+            bool taken = now() - takenAt < 120;
+            if (swap >= 2)
+                attention::raise("audiomem.swap", taken ? attention::Problem : attention::Warn, text,
+                                 taken ? "macOS took deck audio out of memory: close other apps, or set a larger audio buffer (256 or 512) in rekordbox."
+                                       : "Close other apps before a set: audio is the first thing to notice.",
+                                 90);
+            else attention::clear("audiomem.swap");
+        }
     }
 }
 

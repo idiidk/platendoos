@@ -773,7 +773,11 @@ __attribute__((constructor)) static void rbm_init() {
     void** slot = dispatchSlot();
     if (slot && g_markerCount) return runStock(slot);
     if (slot) *slot = rbm_fill_hook_table();
-    else logf("rbmods: this rekordbox wasn't patched by this version of patch_binary.py (no hook marker); hooks are off");
+    else {
+        logf("rbmods: this rekordbox wasn't patched by this version of patch_binary.py (no hook marker); hooks are off");
+        attention::raise("core.hooks", attention::Problem, "platendoos runs without its hooks: most mods do nothing",
+                         "Reinstall platendoos (build.sh, or the platendoos patcher).", 0);
+    }
     start();
 }
 #endif

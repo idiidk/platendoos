@@ -355,6 +355,31 @@ inline std::string trackFilesText(const char* key, int n = 0) {
 //   "stemcache.storeSpotify"    void (same arguments)  the same for a Spotify track's chunk: kept in memory
 //                               (stemcache_memory_mb), never on disk
 
+// ---- needs attention (core/attention.cpp) -------------------------------------------------
+
+// What the DJ should know about while rekordbox runs and can do something about: the disk nearly full, a cache drive
+// that isn't connected, Spotify refusing tracks. The chip (mods/badge.cpp) gets a coloured edge while there is
+// anything, and its window lists one line each, with what to do. Without badge the items are only logged.
+// Core raises "disk" itself (core/attention.cpp: the volume of the home folder and the mods' cache folder, checked
+// every 30 s: a warning below 10 GB free, a problem below 3 GB).
+namespace attention {
+enum Level { Warn = 1, Problem = 2 };
+// Raises the item `key` ("stemcache.folder": the mod's name first), or refreshes it. text: what is wrong, todo: what to
+// do about it; both a short plain line. The item goes by itself `seconds` after its last raise (0: only by clear), so a
+// mod that checks every few seconds raises it at each check while it holds and never needs to clear it. Logged when it
+// shows, changes or goes. Any thread; cheap (a lock and a few string compares), not for the audio thread.
+void raise(const char* key, Level level, const std::string& text, const std::string& todo = "", double seconds = 60);
+void clear(const char* key);
+struct Item {
+    std::string key, text, todo;
+    Level level = Warn;
+    double since = 0;  // rbm::now() when it first showed
+};
+std::vector<Item> items();  // what there is now: problems first, then the oldest first
+uint64_t generation();      // goes up whenever an item shows, changes or goes
+void start();               // (core: starts the disk check)
+}  // namespace attention
+
 // ---- UI -----------------------------------------------------------------------------------
 
 // Work a mod does once after the launch to be ready (loading a model, its first run): the tasks of all mods run one

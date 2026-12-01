@@ -282,12 +282,14 @@ enum class Queue { Queued, Importing, Failed };
 static std::mutex g_limitLock;
 static std::atomic<time_t> g_limitUntil{0};  // Spotify refuses new tracks until then
 static std::set<std::string> g_limitedUris;  // refused with the limit and not retried since (g_limitLock)
+static std::atomic<double> g_limitAt{0};      // now() of the last refusal
 
 static void noteLimit(const std::string& id, time_t until) {
     time_t t = time(nullptr);
     if (until <= t || id.empty()) return;  // over already
     std::lock_guard<std::mutex> l(g_limitLock);
     g_limitedUris.insert("spotify:track:" + id);
+    g_limitAt = now();
     if (until > g_limitUntil) {
         if (g_limitUntil < t) logf("analyze: Spotify's streaming limit reached, no new Spotify track for %lds", (long)(until - t));
         g_limitUntil = until;
@@ -298,6 +300,12 @@ static void noteLimit(const std::string& id, time_t until) {
 static bool takeLimited(const std::string& uri) {
     std::lock_guard<std::mutex> l(g_limitLock);
     return g_limitedUris.erase(uri) != 0;
+}
+
+// Whether uri was refused with the limit and not retried since (the refusal is kept).
+static bool wasLimited(const std::string& uri) {
+    std::lock_guard<std::mutex> l(g_limitLock);
+    return g_limitedUris.count(uri) != 0;
 }
 
 static void clearLimited() {
@@ -1238,9 +1246,24 @@ static bool directFinished(Slot& s, double t) {
     // seconds without ever reading its audio (no BPM). That's no result: it's tried again at the end of the run.
     // (Streaming only: a local file analysed to no BPM, a one-shot sample say, is a result.)
     bool empty = finished && !skipped && bpm <= 0 && !isLocalFile(s.uri);
+    // A re-analysis Spotify refused (its streaming limit) still "finishes", after ~33 s without audio and without a
+    // beat job, and the track keeps the BPM it had: no result either. It is queued again below (requeueIfLimited).
+    // (Seen 12-01: 47 of 471 re-analysed tracks kept their old grids that way, counted as analysed.)
+    // Refused: logged under its own track, or another refusal less than a minute before it started (one is not always
+    // logged under its own track), or none logged at all and the shape says so (~33 s, no stream read; a Cloud Analysis
+    // hit, also without a beat job, is quick).
+    std::string stages = analysisTiming(s.uri, s.timingFrom);
+    bool noAudio = finished && !skipped && !empty && isSpotify(s.uri.c_str()) && stages.find("beat job") == std::string::npos &&
+                   (wasLimited(s.uri) || g_limitAt.load() >= s.startedAt - 60 ||
+                    (stages.find("stream wait") == std::string::npos && t - s.startedAt >= 25));
     logf("analyze: row %d %s bpm=%.2f after %.1fs [%s] threads %s", s.row,
-         skipped ? "skipped" : empty ? "EMPTY" : finished ? "ok" : neverStarted ? "NOT STARTED" : "TIMEOUT", bpm, t - s.startedAt,
-         analysisTiming(s.uri, s.timingFrom).c_str(), runningIds().c_str());
+         skipped ? "skipped" : empty ? "EMPTY" : noAudio ? "NO AUDIO (Spotify's streaming limit)" : finished ? "ok" : neverStarted ? "NOT STARTED" : "TIMEOUT",
+         bpm, t - s.startedAt, stages.c_str(), runningIds().c_str());
+    empty |= noAudio;
+    // A wrong grid picked again (oldGrid, note bt_redo) that bettergrid didn't see this time (no beat job): told, so
+    // it isn't picked at every run from now on.
+    if (finished && !skipped && !empty && !trackNote(s.uri, "bt_redo").empty())
+        if (auto f = service<void (*)(const char*)>("bettergrid.redoDone")) f(s.uri.c_str());
     if (skipped) {
         g_run.skipped++;
         setState(s.row, State::Skipped);
@@ -1398,10 +1421,13 @@ static std::string runUri(void*, int row) { return row < (int)g_run.paths.size()
 // own grid, ~3% half a beat off and more with the bars wrong), or while Beat This!'s fit counted off-beats as beats
 // (fixed 2026-11-12). bettergrid notes every track it saw (bt_bpm) with its fit (bt_fit), also from its CSV, and
 // bt_fv=2 when the fit came from the fixed fitter: Beat This! stays unsure on those, so analysing them again would
-// only repeat the same result on every run.
+// only repeat the same result on every run. Also a grid bettergrid made wrong and has fixed since (note bt_redo, from its
+// CSV: the bars a beat late before 2026-11-15, drum & bass halved before the genre picked the octave; see bettergrid's
+// redoReason): cleared when the track is analysed again.
 static bool oldGrid(const std::string& uri) {
     if (uri.find("/rekordbox/Sampler/") != std::string::npos) return false;  // rekordbox's own sampler sounds: left alone
     if (trackNote(uri, "bt_bpm").empty()) return true;
+    if (!trackNote(uri, "bt_redo").empty()) return true;
     std::string fit = trackNote(uri, "bt_fit");
     return !fit.empty() && atof(fit.c_str()) < setting("bettergrid_min_fit").number() && trackNote(uri, "bt_fv").empty();
 }

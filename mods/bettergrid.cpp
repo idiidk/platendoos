@@ -1155,6 +1155,7 @@ static void logResult(const std::string& uri, const RbGrid& rb, const Combined& 
     snprintf(bpms, sizeof bpms, "%.3f", c.bt.confidence);
     setTrackNote(uri, "bt_fit", bpms);  // (the analyzer's "re-analyse old grids" looks for unsure ones)
     setTrackNote(uri, "bt_fv", "2");    // fit from the fixed fitGrid (2026-11-12): unsure stays unsure on a re-analysis
+    setTrackNote(uri, "bt_redo", "");   // analysed again: no longer one of the wrong grids (see redoReason)
     plat::onMain([] { refreshColumn(kColumnId); });
     char what[320];
     char whole[48] = "";
@@ -1681,6 +1682,57 @@ static int columnCompare(const char* a, const char* b) {
 
 static std::string columnTitle() { return opt::title.text(); }
 
+// Whether a CSV row's analysis saved a grid known to be wrong, so that the analyzer's "reanalyze old" analyses the
+// track again (note bt_redo, read by the analyzer's oldGrid): "bars" or "half", "" when not. Only the track's latest
+// row counts (init reads the rows in order and each one sets the note), and a new analysis writes a new row after the
+// dates below, so a re-analysed track is never picked again. Checked on 2026-11-30 against the saved grids (PQTZ) of
+// all 2,211 Spotify tracks in the CSV:
+//  - "bars": the bars a beat late (fixed 2026-11-15 16:25, 64fdd15). From 2026-11-11 ~14:00 (rekordbox's beats kept
+//    when the tempos agree; the CSV's first such row is at 14:13) the bar start went on the beat nearest to Beat This!'s
+//    first downbeat; when that downbeat lay before rekordbox's first beat, that was the beat after it, so beat 1 landed
+//    on Beat This!'s beat 2 (or the 4 before). Rows: same tempo (within 0.2%, as sameTempo), a sure fit, and
+//    rb_first_beat - bt_first_downbeat more than half a beat. That picks 209 tracks (191 Spotify, 18 local files):
+//    177 of the 178 Spotify grids saved with the bars off (the other one has Beat This!'s downbeat after rekordbox's
+//    first beat), 10 more with beat 1 on Beat This!'s 4, and 4 whose saved grid no longer lines up with Beat This!'s
+//    (analysing those again does no harm). Rows before 14:00 were combined grids with Beat This!'s own bars.
+//  - "half": Beat This! at half of rekordbox's tempo from 148 BPM on, with a sure fit, before the genre picked the
+//    octave (20e19a7, 2026-11-19 19:44): the combined grid took Beat This!'s tempo, so drum & bass and the like were
+//    saved at 74-102 BPM. 262 tracks, 261 of them saved halved (the other one at rekordbox's tempo). A re-analysis
+//    lets the genre pick the octave; one whose genre has no range stays at Beat This!'s tempo, and is not picked
+//    again (its new row is after the date).
+static const char* redoReason(const char* line, double at, double rb, double bt, const char* oct, double fit) {
+    if (fit < opt::minFit.number() || !(rb > 0) || !(bt > 0)) return "";  // (rekordbox's grid was kept)
+    if (!strcmp(oct, "half") && rb >= 148 && at < 816806681) return "half";  // before 2026-11-19 19:44
+    if (strcmp(oct, "same") || at < 816094800 || at >= 816449105 || fabs(bt / rb - 1) >= 0.002) return "";  // 2026-11-11 14:00 .. 11-15 16:25
+    // the 6th and 10th columns: rb_first_beat, bt_first_downbeat (seconds; "nan" or -1 when not known)
+    double col[12] = {};
+    const char* p = line;
+    for (int i = 0; i < 11 && p; i++) {
+        col[i] = strtod(p, nullptr);
+        p = strchr(p, ',');
+        if (p) p++;
+    }
+    double rbFirst = col[5], btDown = col[9];
+    if (!std::isfinite(rbFirst) || !std::isfinite(btDown) || btDown < 0 || rbFirst < 0) return "";
+    return rbFirst - btDown > 30 / rb ? "bars" : "";
+}
+
+// Tracks a re-analysis for bt_redo finished without a result of bettergrid's (no beat job ran: a Cloud Analysis hit or a
+// locked grid; or no beats found). Their CSV row stays the old one, so redoReason would pick them again at every
+// launch: they are listed in rekordbox-bettergrid-redo-done.txt instead, and left alone after that.
+static std::string redoDoneFile() { return plat::utf8(plat::fsPath(plat::logFile()).parent_path()) + "/rekordbox-bettergrid-redo-done.txt"; }
+
+static void redoDone(const char* uri) {
+    if (!uri || !*uri || trackNote(uri, "bt_redo").empty()) return;
+    setTrackNote(uri, "bt_redo", "");
+    if (FILE* f = plat::openFile(redoDoneFile(), "a")) {
+        fprintf(f, "%s\n", uri);
+        fclose(f);
+    }
+    logf("bettergrid: %s was analysed again without a new grid of bettergrid's (no beat job, e.g. a Cloud Analysis hit, or no beats): no longer picked as a wrong grid", uri);
+}
+RBM_PROVIDE("bettergrid", "bettergrid.redoDone", redoDone, &g_on);
+
 // Earlier results from the CSV.
 static void init() {
     FILE* f = plat::openFile(plat::utf8(plat::fsPath(plat::logFile()).parent_path()) + "/rekordbox-bettergrid.csv", "r");
@@ -1705,9 +1757,19 @@ static void init() {
             snprintf(b, sizeof b, "%.3f", fit);
             setTrackNote(uri, "bt_fit", b);
             if (at >= 816206400) setTrackNote(uri, "bt_fv", "2");  // after 2026-11-12 21:00: the fixed fitter's fit
+            setTrackNote(uri, "bt_redo", redoReason(line, at, rb, bt, oct, fit));  // (a later row of the track overrides it)
             n++;
         }
         fclose(f);
+    }
+    if (FILE* d = plat::openFile(redoDoneFile(), "r")) {
+        char line[4096];
+        while (fgets(line, sizeof line, d)) {
+            std::string uri(line);
+            while (!uri.empty() && (uri.back() == '\n' || uri.back() == '\r')) uri.pop_back();
+            if (!uri.empty()) setTrackNote(uri, "bt_redo", "");
+        }
+        fclose(d);
     }
     putBtBpm(std::move(bpms));
     logf("bettergrid: %d earlier results", n);

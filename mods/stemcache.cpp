@@ -1123,10 +1123,24 @@ struct IntArray {
 };
 }  // namespace
 static int playingMs(int d);
+namespace {
+struct Reading {  // a stem reader inside fileRead (further down: "What a deck's stem readers wait for")
+    void* reader;
+    std::string uri;
+    long long pos;  // samples, as the separator's
+    int count;
+    double since;
+};
+}  // namespace
+static std::mutex g_readingLock;
+static std::vector<Reading> g_reading;
 // Keeps the separator's first list to the chunks around the decks' playheads (separateAtPlayhead asks for kAhead
 // seconds on from each): one asked for at a playhead that has since jumped forward would come before the new
 // playhead's (the list is sorted), so it goes back to the in-order list. Left alone while no deck has the track (a
 // run, a collection separation). Separator thread, after a chunk: the next pick is made right after.
+// Kept first as well: the chunk before the playhead's while the playhead is less than a page into its own (the
+// deck's page there still needs it: kQuickBack), and every chunk a stem reader of the track is waiting for inside
+// fileRead (moved back, the reader would wait until the in-order list got there, and the deck play the mix).
 static void keepFirstNearPlayheads(void* handle, long long chunkLen, double ahead) {
     char* sep = nullptr;
     std::string uri;
@@ -1143,35 +1157,48 @@ static void keepFirstNearPlayheads(void* handle, long long chunkLen, double ahea
             if (g_deckUri[d] != uri) continue;
         }
         long long pos = (long long)playingMs(d) * 441 / 10;
-        lo[n] = (int)(pos / chunkLen), hi[n] = (int)((pos + (long long)(ahead * 44100)) / chunkLen), n++;
+        lo[n] = (int)(std::max(0LL, pos - kQuickBack) / chunkLen), hi[n] = (int)((pos + (long long)(ahead * 44100)) / chunkLen), n++;
     }
     if (!n) return;
+    std::set<int> waited;  // (taken before the separator's lock: fileRead's lock is never held inside it)
+    {
+        std::lock_guard<std::mutex> l(g_readingLock);
+        for (const Reading& r : g_reading)
+            if (r.uri == uri && r.count > 0)
+                for (long long c = std::max(0LL, r.pos) / chunkLen; c <= std::max(0LL, r.pos + r.count - 1) / chunkLen; c++) waited.insert((int)c);
+    }
     void* cs = sep + O_sepLock;
     at<void (*)(void*)>(A_csEnter)(cs);
     IntArray& first = *(IntArray*)(sep + O_sepFirst);
     IntArray& rest = *(IntArray*)(sep + O_sepRest);
-    int moved = 0;
+    int moved = 0, waiting = 0;
     for (int i = 0; i < first.used;) {
         int c = first.data[i];
         bool near = false;
         for (int k = 0; k < n && !near; k++) near = c >= lo[k] && c <= hi[k];
-        if (near) { i++; continue; }
-        memmove(first.data + i, first.data + i + 1, (size_t)(first.used - i - 1) * sizeof(int));
-        first.used--;
+        if (near || waited.count(c)) {
+            waiting += !near;
+            i++;
+            continue;
+        }
         int to = 0;
         while (to < rest.used && rest.data[to] < c) to++;
-        if (to < rest.used && rest.data[to] == c) continue;
-        if (rest.used == rest.allocated) {  // (grown as juce grows it; juce's arrays are malloc'ed)
+        bool there = to < rest.used && rest.data[to] == c;
+        if (!there && rest.used == rest.allocated) {  // (grown as juce grows it; juce's arrays are malloc'ed)
             int size = std::max(16, (rest.used + 1 + (rest.used + 1) / 2 + 8) & ~7);
             int* p = (int*)realloc(rest.data, (size_t)size * sizeof(int));
-            if (!p) continue;  // (dropped: separated when it is asked for again)
+            if (!p) { i++; continue; }  // (left first: a chunk out of both lists would never be separated)
             rest.data = p, rest.allocated = size;
         }
+        memmove(first.data + i, first.data + i + 1, (size_t)(first.used - i - 1) * sizeof(int));
+        first.used--;
+        if (there) continue;
         memmove(rest.data + to + 1, rest.data + to, (size_t)(rest.used - to) * sizeof(int));
         rest.data[to] = c, rest.used++, moved++;
     }
     at<void (*)(void*)>(A_csExit)(cs);
     if (moved && g_logChunks) logf("stemcache: [%.3f] %d chunk%s away from the playhead no longer first", wallClock(), moved, moved == 1 ? "" : "s");
+    if (waiting && g_logChunks) logf("stemcache: [%.3f] %d chunk%s away from the playhead kept first: a stem reader waits there", wallClock(), waiting, waiting == 1 ? "" : "s");
 }
 
 // Hands rekordbox the stems of [a, b) of a window (separator thread): into the streams, into the separator's ranges,
@@ -1181,8 +1208,11 @@ static void keepFirstNearPlayheads(void* handle, long long chunkLen, double ahea
 // (AudioPartData::writeData), and a write that starts inside the array and ends beyond it is refused, which ends the
 // whole separation (found with a Spotify track: the chunk's own write, after a window that ended short of it). With
 // every write ending where a chunk ends, as rekordbox's own do, no write can lie across the array's end.
+// Past b that write goes over what windows published before this one announced (`after`: the chunk's windows from b
+// on, when this one was cut short to end where one of them starts): there their own samples are written again, so
+// the deck never finds silence where it was told stems are.
 // (The buffer is made again for every stem: where memory is short rekordbox turns it into 16-bit samples in place.)
-static bool publishQuick(char* sep, const Quick& q, int stems) {
+static bool publishQuick(char* sep, const Quick& q, int stems, const std::vector<std::shared_ptr<Quick>>& after) {
     long long count = q.chunkEnd - q.a, have = std::min(count, q.w0 + q.len - q.a);
     if (count <= 0 || have < q.b - q.a) return false;
     std::vector<float> both((size_t)2 * count);
@@ -1193,6 +1223,12 @@ static bool publishQuick(char* sep, const Quick& q, int stems) {
         const float* r = l + q.len;
         for (long long i = 0; i < have; i++) both[2 * i] = l[i], both[2 * i + 1] = r[i];
         std::fill(both.begin() + 2 * have, both.end(), 0.f);
+        for (const auto& o : after) {
+            const float* ol = o->planes.data() + (size_t)(2 * stem) * o->len;
+            const float* orr = ol + o->len;
+            long long from = std::max({o->a, q.b, o->w0}), to = std::min({o->b, q.chunkEnd, o->w0 + (long long)o->len});
+            for (long long pos = from; pos < to; pos++) both[2 * (pos - q.a)] = ol[pos - o->w0], both[2 * (pos - q.a) + 1] = orr[pos - o->w0];
+        }
         void** vt = *(void***)stream;
         if (!((bool (*)(void*, long long))vt[V_streamSetPosition / 8])(stream, q.a * 8)) return false;
         if (!((bool (*)(void*, const void*, size_t))vt[V_streamWrite / 8])(stream, both.data(), (size_t)count * 8)) return false;
@@ -1312,17 +1348,7 @@ static const Offset V_readerFileRead{0x20, "__ZTVN6rbxfrm9audiopart15AudioPartRe
 static const Offset O_readerSource{0x20, "__ZN6rbxfrm9audiopart15AudioPartReader13isReadyToReadEii", "ldr x20", 0};  // AudioPartReader: what it reads from
 static const Offset O_sourceData{0x8, "__ZN6rbxfrm9audiopart15AudioPartReader13isReadyToReadEii", "ldr x8", 0};     // ... whose AudioPartData
 static const Offset O_dataUri{0x10, "__ZNK6rbxfrm9audiopart13AudioPartData11numContainsExi", "add x0", 0};           // AudioPartData: its track (juce::String)
-namespace {
-struct Reading {  // a stem reader inside fileRead
-    void* reader;
-    std::string uri;
-    long long pos;  // samples, as the separator's
-    int count;
-    double since;
-};
-}  // namespace
-static std::mutex g_readingLock;
-static std::vector<Reading> g_reading;
+// (Reading and g_reading: above keepFirstNearPlayheads)
 static int (*o_fileRead)(void*, int, void*, int);
 static int fileRead(void* reader, int pos, void* to, int count) {  // (a stem's buffering thread)
     if (!g_quick || !stemsNeeded()) return o_fileRead(reader, pos, to, count);
@@ -1374,9 +1400,14 @@ RBM_NOINLINE static void quickAtPlayhead() {
     const int len = segment ? segment() : 0;
     const long long chunkLen = e.outSamples, ctx = (e.inSamples - e.outSamples) / 2;
     if (len <= 4 * kQuickMargin || len > e.inSamples) return;
+    // (asked to stop: AudioPartSeparator::cancel waits for this thread on the main thread, a track load among others,
+    // so no window is begun then and none is made after one)
     void* thread = at<void* (*)()>(A_currentThread)();
+    auto exiting = [&] { return thread && at<bool (*)(void*)>(A_threadShouldExit)(thread); };
+    if (exiting()) return;
     int skipped = 0;
     for (int round = 0; round < 3; round++) {  // (the playhead near a chunk's end: the next chunk's start as well; and where a reader waits)
+        if (exiting()) return;
         std::string uri;
         char* sep;
         long long total;
@@ -1466,6 +1497,7 @@ RBM_NOINLINE static void quickAtPlayhead() {
             continue;
         }
         // One run of the model, and its four sources in the engine's order (as separateBetter).
+        if (exiting()) return;
         std::vector<float> sources((size_t)8 * len);
         float* src[8];
         for (int i = 0; i < 8; i++) src[i] = sources.data() + (size_t)i * len;
@@ -1473,7 +1505,7 @@ RBM_NOINLINE static void quickAtPlayhead() {
         bool ok = betterSeparate(inL, inR, len, src);
         op.busy = false;
         if (!ok) return failed("HTDemucs didn't separate it");
-        if (thread && at<bool (*)(void*)>(A_threadShouldExit)(thread)) return;
+        if (exiting()) return;
         q->planes.assign((size_t)8 * len, 0.f);
         for (int c = 0; c < 2; c++) {
             const float *drums = src[c], *bass = src[2 + c], *other = src[4 + c], *vocals = src[6 + c];
@@ -1501,7 +1533,16 @@ RBM_NOINLINE static void quickAtPlayhead() {
         };
         if (left) seam(*left, q->a, true);
         if (right) seam(*right, q->b - kQuickFade, false);
-        if (!publishQuick(sep, *q, op.stems)) return failed("rekordbox's streams didn't take it");
+        // (the chunk's windows from where this one ends: written again past its end, see publishQuick)
+        std::vector<std::shared_ptr<Quick>> after;
+        {
+            std::lock_guard<std::mutex> l(g_sepLock);
+            auto it = g_seps.find(op.handle);
+            if (it == g_seps.end()) return;
+            for (const auto& o : it->second.quicks)
+                if (o->a >= q->b && o->a < q->chunkEnd) after.push_back(o);
+        }
+        if (!publishQuick(sep, *q, op.stems, after)) return failed("rekordbox's streams didn't take it");
         {
             std::lock_guard<std::mutex> l(g_sepLock);
             auto it = g_seps.find(op.handle);
@@ -2445,6 +2486,13 @@ static void watchMain() {
                                       : full ? "the disk is nearly full: not storing new stems" : "storing stems again");
         g_diskFull = full;
         g_dirGone = gone;
+        // for the chip (rbmod.h "needs attention"), as long as it holds (this look runs every 2 s)
+        if (gone && g_keep != kKeepNone)
+            attention::raise("stemcache.folder", attention::Problem, "The stems folder is not there (drive not connected?)",
+                             "Connect the drive, or pick another folder under Stems in Preferences. New stems are not saved meanwhile.", 10);
+        else if (full && !gone && g_keep != kKeepNone)
+            attention::raise("stemcache.disk", attention::Warn, "The stems drive is nearly full: new stems are not saved",
+                             "Free some space, or lower the space kept free for stems in Preferences.", 10);
         g_lookSince = 0;
         if (g_hungSaid.exchange(false)) logf("stemcache: the cache folder %s answers again (%s)", d.c_str(), gone ? "not there" : "there");
         if (!gone && !counted) {
@@ -2556,6 +2604,8 @@ static void tick() {
         }
         g_loggedHits = h, g_loggedMisses = m;
     }
+    if (dirHung())
+        attention::raise("stemcache.folder", attention::Problem, "The stems drive doesn't answer", "Unplug the drive and plug it in again.", 10);
     if (dirHung() && !g_hungSaid.exchange(true))
         logf("stemcache: the cache folder %s doesn't answer (drive hung?): treated as not there", dir().c_str());
     if (t > g_pruneAt) {
