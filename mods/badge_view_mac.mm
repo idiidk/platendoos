@@ -3,6 +3,8 @@
 #import <QuartzCore/QuartzCore.h>
 #include "badge_view.h"
 #include "badge_chip.h"
+#include "../core/rbmod.h"
+#include "../core/webui.h"
 
 static void (*g_onClick)();
 static bool g_pending;
@@ -108,3 +110,14 @@ void update(bool on, bool hidden, const Bar*, const std::string& tip, bool pendi
 }
 
 }  // namespace badgeview
+
+// rekordbox lays its main window out again after many changes (an audio device chosen in the Preferences window,
+// among others), and BrowseMain::resized brings that window to the front and makes it key on the way
+// (Component::toFront, true while nothing is modal). A platendoos window that was the key window just before (the
+// Preferences window, where the change was made) is put back in front: it doesn't vanish behind rekordbox for
+// something the DJ didn't do there. (Here and not in core/webui_mac.mm: the patcher app links that file too.)
+extern "C" void rbm_hook_browse_toFront(void* component, bool focus) {
+    NSWindow* key = NSApp.keyWindow;
+    RBM_ORIG(browse_toFront, void (*)(void*, bool))(component, focus);
+    if (key && NSApp.keyWindow != key && key.visible && rbm::webui::ownsWindow((__bridge void*)key)) [key makeKeyAndOrderFront:nil];
+}

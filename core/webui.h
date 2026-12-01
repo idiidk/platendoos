@@ -27,6 +27,9 @@ void setFloating(Window* w, bool floats);
 // can skip the work meanwhile (the next tick after it is seen again sends the current state).
 bool onScreen(Window* w);
 void close(Window* w);    // hides it (open() shows it again)
+#ifdef __APPLE__
+bool ownsWindow(void* nsWindow);  // an NSWindow* is one of these windows
+#endif
 
 // ---- tiny JSON helpers for the mods' state and commands ------------------------------------------------
 

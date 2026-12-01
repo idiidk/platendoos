@@ -5,6 +5,12 @@ What changed per release, for people using platendoos. Downloads are on the
 installed platendoos in place (see [Installation](./installation#after-a-rekordbox-update)).
 
 
+## 0.7.8 (2026-12-01)
+
+- **The Preferences window stays in front** (**badge**; macOS). Choosing another audio device in it (and other
+  changes that make rekordbox lay out its window again) brought rekordbox's main window to the front, so the
+  Preferences window vanished behind it. Now it stays where it was.
+
 ## 0.7.7 (2026-12-01)
 
 - **A deck playing an input shows its tempo** (**linein**; macOS). Where the deck said INPUT THROUGH it now shows the

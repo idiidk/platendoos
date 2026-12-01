@@ -364,6 +364,10 @@ HOOK(qd_initWave, "__ZN6djplay12WidgetPlayer25operateWaveViewInitializeEiiPNS_8S
 // tracks; the mode linein puts decks 1/2 in for their BPM display gives way to the load)
 HOOK(linein_loadExternal, "__ZN6djplay8UiPlayer12loadSongFileEPKN2db20MovableItemBasicInfoENS_9eLoadTypeEbii", 0, 1, "__ZN6djplay15PlayerComponent15isExternalInputEi", -1)
 HOOK(linein_dropExternal, "__ZN6djplay8UiPlayer24handleMessageDragAndDropENS_9eSwitchIDENS_10eOperateIDElPNS_19DjplayCommonMessageE", 0, 1, "__ZN6djplay15PlayerComponent15isExternalInputEi", -1)
+
+// badge (badge_view_mac.mm): BrowseMain::resized -> bl Component::toFront (rekordbox's main window comes to the front on a
+// relayout: a tool window that was key goes back in front)
+HOOK(browse_toFront, "__ZN6browse10BrowseMain7resizedEv", 0, 1, "__ZN4juce9Component7toFrontEb", -1)
 #ifdef RBM_HOOK_OR_UNUSED
 #undef HOOK_OR
 #undef RBM_HOOK_OR_UNUSED

@@ -171,6 +171,12 @@ void close(Window* w) {
     if (w) [w->panel orderOut:nil];
 }
 
+bool ownsWindow(void* nsWindow) {
+    for (auto& kv : windows())
+        if ((__bridge void*)kv.second->panel == nsWindow) return true;
+    return false;
+}
+
 }  // namespace rbm::webui
 
 @implementation RBMWebHost
