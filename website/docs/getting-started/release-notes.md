@@ -5,6 +5,16 @@ What changed per release, for people using platendoos. Downloads are on the
 installed platendoos in place (see [Installation](./installation#after-a-rekordbox-update)).
 
 
+## 0.7.7 (2026-12-01)
+
+- **A deck playing an input shows its tempo** (**linein**; macOS). Where the deck said INPUT THROUGH it now shows the
+  tempo rekordbox detects from the input, with AUTO and TAP under it, as rekordbox's own decks 3 and 4 do for an
+  external input; the Beat FX follow the same tempo. The detected tempo was also about 3 % low with 128-sample audio
+  blocks; it is right now. Asked for in [issue #1](https://github.com/idiidk/platendoos/issues/1).
+- **SHIFT + LOAD unloads a deck that plays an input** (**flx4**), so a turntable is back without the mouse. A playing
+  deck isn't unloaded. `flx4_shift_load=unload` does it on every deck, `rekordbox` never. Also from
+  [issue #1](https://github.com/idiidk/platendoos/issues/1).
+
 ## 0.7.6 (2026-12-01)
 
 - **The chip says when something needs attention** (**badge**; macOS and Windows). Problems that used to reach only

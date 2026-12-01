@@ -41,6 +41,9 @@ using namespace rbm;
 namespace opt {
 const Setting keepTempo{"flx4_keep_tempo", true, {.label = "A deck you switch to keeps its tempo", .help = "Off: it takes the tempo rekordbox remembers its fader at."}};
 const Setting mixer{"flx4_mixer", "", {.label = "Mixer channels", .choices = {{"", "Follow the decks"}, {"fixed", "Stay on decks 1 and 2"}}}};
+const Setting shiftLoad{"flx4_shift_load", "", {.label = "SHIFT + LOAD",
+    .help = "Unloading a deck from the controller (rekordbox has no unload in its MIDI mapping): a deck that plays a turntable or other input (linein) then plays it again.",
+    .choices = {{"", "Unloads a deck set to play an input, else rekordbox's own"}, {"unload", "Unloads the deck"}, {"rekordbox", "rekordbox's own (Related tracks / Browse view)"}}}};
 const Setting device{"flx4_device", "DDJ-FLX4", {.label = "MIDI device", .help = "For another device that uses the same mapping.", .advanced = true}};
 const Setting log{"flx4_log", false, {.label = "Log every MIDI message", .debug = true}};
 const Setting meterlog{"flx4_meterlog", false, {.label = "Log the level meters", .debug = true}};
@@ -112,6 +115,8 @@ enum : uint8_t {
     N_SHIFT_OUT = 0x4E,
     N_SHIFT_SMART_FADER = 0x09,  // channel 7
     N_LOAD = 0x46,               // channel 7, + side
+    N_SHIFT_LOAD_L = 0x68,       // channel 7: SHIFT + LOAD left (rekordbox: Related tracks)
+    N_SHIFT_LOAD_R = 0x7A,       // channel 7: SHIFT + LOAD right (rekordbox: Browse view)
     CC_CFX = 0x17,               // channel 7, + side (decks 3/4: 0x19/0x1A)
 };
 static bool isPadModeButton(uint8_t n) {
@@ -1094,6 +1099,24 @@ static bool pickup(Side& s, int deck, int control, uint16_t key, uint8_t physCC,
     return false;
 }
 
+// SHIFT + LOAD (main thread): the side's deck unloaded, as a click on its artwork does. A playing deck isn't: pause it
+// first (an accidental press mid-mix would stop the music).
+static void unloadDeck(int side, int deck) {
+    auto input = service<bool (*)(int)>("linein.deckInput");
+    bool plays = input && input(deck);
+    if (!deckLoaded(deck) && !deckLoading(deck)) {
+        flx4ui::toast(side, "DECK EMPTY", plays ? fmt("Deck %d plays its input", deck + 1) : fmt("Deck %d has no track", deck + 1), deck);
+        return;
+    }
+    if (deckPlaying(deck)) {
+        flx4ui::toast(side, "DECK PLAYING", fmt("Deck %d · pause it, then SHIFT + LOAD unloads it", deck + 1), deck);
+        return;
+    }
+    logf("flx4: SHIFT + LOAD: deck %d unloaded%s", deck + 1, plays ? " (its input plays again)" : "");
+    deckUnload(deck);
+    flx4ui::toast(side, "UNLOADED", plays ? fmt("Deck %d plays its input again", deck + 1) : fmt("Deck %d is empty", deck + 1), deck);
+}
+
 // The controller's MIDI thread.
 extern "C" bool rbm_hook_midi_in(void* dev, MidiMessage& m) {
     using Orig = MidiInFn;
@@ -1164,6 +1187,15 @@ extern "C" bool rbm_hook_midi_in(void* dev, MidiMessage& m) {
     if (kind == 0x90 && ch == 6 && b[1] == N_SHIFT_SMART_FADER) {
         if (on) toggleLayout();
         return true;
+    }
+    if (kind == 0x90 && ch == 6 && (b[1] == N_SHIFT_LOAD_L || b[1] == N_SHIFT_LOAD_R)) {  // SHIFT + LOAD: unload
+        int side = b[1] == N_SHIFT_LOAD_L ? 0 : 1, d = g_side[side].deck;
+        std::string mode = opt::shiftLoad.text();
+        auto input = service<bool (*)(int)>("linein.deckInput");
+        if (mode == "unload" || (mode.empty() && input && input(d))) {
+            if (on) plat::onMain([side, d] { unloadDeck(side, d); });
+            return true;
+        }
     }
     if (kind == 0x90 && ch == 6 && (b[1] == N_LOAD || b[1] == N_LOAD + 1)) {
         int side = b[1] - N_LOAD;

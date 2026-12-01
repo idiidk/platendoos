@@ -223,6 +223,7 @@ DDJ-FLX4: Four decks and stems on a DDJ-FLX4, on SHIFT combinations the controll
 | `flx4_log` | `0` | Log every MIDI message (1 on, 0 off) |
 | `flx4_meterlog` | `0` | Log the level meters (1 on, 0 off) |
 | `flx4_mixer` | *(empty)* | Mixer channels (empty: Follow the decks; fixed: Stay on decks 1 and 2) |
+| `flx4_shift_load` | *(empty)* | SHIFT + LOAD. Unloading a deck from the controller (rekordbox has no unload in its MIDI mapping): a deck that plays a turntable or other input (linein) then plays it again. (empty: Unloads a deck set to play an input, else rekordbox's own; unload: Unloads the deck; rekordbox: rekordbox's own (Related tracks / Browse view)) |
 
 ### fontcache <span class="pd-tag">mac</span>
 

@@ -17,6 +17,7 @@ itself.
 | **SHIFT + LOOP IN** | The pads become STEMS pads: 1–4 turn vocal, inst, bass and drums on and off (lit while playing), 5–8 pick the stems the beat FX applies to. Press it again, or any pad mode button, to go back. |
 | **SHIFT + LOOP OUT** | The EQ knobs control the stems instead: HI vocal, MID inst, LOW drums. Press it again for EQ. |
 | **SHIFT + SMART FADER** | Switches between rekordbox's 2 and 4 deck layouts. |
+| **SHIFT + LOAD** | On a deck that plays an input ([linein](./linein)): unloads its track, so the input plays again. A playing deck isn't unloaded: pause it first. `flx4_shift_load` makes it unload on every deck, or leaves it rekordbox's own everywhere. |
 
 Each switch shows a short message over rekordbox, over the deck it's about. The step-by-step setup and a practice
 routine are in [DDJ-FLX4 with four decks](/guides/flx4-four-decks).
@@ -73,6 +74,7 @@ Tested on a real FLX4.
 | `flx4` | `1` | `0` switches the mod off (restart). |
 | `flx4_mixer` | *(empty)* | `fixed` keeps the mixer strips and beat FX on channels 1 and 2. |
 | `flx4_keep_tempo` | `1` | `0`: a deck a side switches to takes the tempo rekordbox remembers its fader at (rekordbox's behaviour). |
+| `flx4_shift_load` | *(empty)* | SHIFT + LOAD: *(empty)* unloads a deck set to play an input and is rekordbox's own elsewhere; `unload` unloads on every deck; `rekordbox` leaves it rekordbox's own. |
 | `flx4_device` | `DDJ-FLX4` | MIDI device to map (for testing with another device using the same mapping). |
 | `flx4_log` | `0` | `1` logs every MIDI message in and out. |
 | `flx4_meterlog` | `0` | `1` logs the level meters (for debugging). |

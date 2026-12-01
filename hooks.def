@@ -359,6 +359,11 @@ HOOK(meter_timer, "__ZN6djplay10LevelMeter17drawMetalTexturesEP12MetalContextRKN
 HOOK(qd_apply, "__ZN6djplay8UiPlayer23handleDBMSG_subRoutine1Ef", 0, 1, "__ZN6djplay8UiPlayer25handleDBMSG_subRoutine1_2EPNS_8BeatInfoEPNS_8SongInfoENS_17WaveNormalizeCoefE", -1)
 HOOK(qd_initWaveDJ, "__ZN6djplay14WidgetPlayerDJ25operateWaveViewInitializeEiiPNS_8SongInfoEPNS_8WaveDataEPNS_8BeatInfoEbNS_17WaveNormalizeCoefE", 0, 1, "__ZN6djplay14WidgetWaveView14initializeWaveEllPNS_8SongInfoEPNS_8WaveDataENS_8WaveTypeENS_9ColorTypeENS_8PartFlagEPNS_8BeatInfoEbN8djengine15EnPlayerChannelENS_17WaveNormalizeCoefE", -1)
 HOOK(qd_initWave, "__ZN6djplay12WidgetPlayer25operateWaveViewInitializeEiiPNS_8SongInfoEPNS_8WaveDataEPNS_8BeatInfoEbNS_17WaveNormalizeCoefE", 0, 1, "__ZN6djplay14WidgetWaveView14initializeWaveEllPNS_8SongInfoEPNS_8WaveDataENS_8WaveTypeENS_9ColorTypeENS_8PartFlagEPNS_8BeatInfoEbN8djengine15EnPlayerChannelENS_17WaveNormalizeCoefE", -1)
+
+// linein: UiPlayer::loadSongFile / handleMessageDragAndDrop -> bl PlayerComponent::isExternalInput (a deck in external input mode refuses
+// tracks; the mode linein puts decks 1/2 in for their BPM display gives way to the load)
+HOOK(linein_loadExternal, "__ZN6djplay8UiPlayer12loadSongFileEPKN2db20MovableItemBasicInfoENS_9eLoadTypeEbii", 0, 1, "__ZN6djplay15PlayerComponent15isExternalInputEi", -1)
+HOOK(linein_dropExternal, "__ZN6djplay8UiPlayer24handleMessageDragAndDropENS_9eSwitchIDENS_10eOperateIDElPNS_19DjplayCommonMessageE", 0, 1, "__ZN6djplay15PlayerComponent15isExternalInputEi", -1)
 #ifdef RBM_HOOK_OR_UNUSED
 #undef HOOK_OR
 #undef RBM_HOOK_OR_UNUSED

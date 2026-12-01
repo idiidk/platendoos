@@ -11,7 +11,8 @@ device your computer sees: a USB turntable, an audio interface with a turntable 
 
 It uses rekordbox's own **INPUT THROUGH** mode of a deck (what THROUGH in the DVS deck menu does), so:
 
-- the deck's display says **INPUT THROUGH**,
+- the deck's display says **INPUT THROUGH**; on a Mac it shows the input's **tempo** instead, with **AUTO** and
+  **TAP** under it, like rekordbox's own decks 3 and 4 with an external input,
 - rekordbox reads the tempo from what comes in, for the Beat FX,
 - the deck's own track, if one is loaded, is silent meanwhile.
 
@@ -25,7 +26,7 @@ It uses rekordbox's own **INPUT THROUGH** mode of a deck (what THROUGH in the DV
 3. The first time, macOS asks whether rekordbox may use the **microphone**. Say yes: that permission covers every
    audio input.
 
-Deck 1 now shows INPUT THROUGH and plays the turntable through its channel.
+Deck 1 now plays the turntable through its channel and shows its tempo (INPUT THROUGH on Windows).
 
 **Two devices of the same make** have the same name. Write `USB AUDIO CODEC #2` for the second one, or use the
 devices' UIDs: the log lists every input with its UID (the command file `command-linein` with the word `list` in it,
@@ -40,6 +41,7 @@ By default a deck plays its input only **while no track is loaded on it**. Load 
 the track like any deck; unload the track and the input is back. So nothing needs switching in the middle of a set.
 
 - `linein_empty=0`: the deck plays its input whatever is loaded (a loaded track stays silent).
+- On a DDJ-FLX4 with [flx4](./flx4), **SHIFT + LOAD** unloads the deck, so the input is back without the mouse.
 - `linein_1_on=0`: deck 1's input is off; the deck only plays tracks.
 
 ## Sound and latency
@@ -54,6 +56,17 @@ The deck plays about **12 ms behind the input** with the usual 128-sample blocks
 underrun for the rest of the session; `linein_extra_ms` adds a fixed amount from the start.
 
 `linein_1_gain` sets a gain in dB on top of the mixer's trim, for a quiet input.
+
+## The tempo
+
+rekordbox detects the input's tempo itself, for the Beat FX (an echo or delay on the input follows the record). On
+a Mac the deck shows it in the middle of the jog, where the track's tempo would be:
+
+- **AUTO** (lit): the tempo as detected, in whole BPM as rekordbox shows it on its own decks 3 and 4; it follows
+  the record within a few seconds.
+- **TAP**: tap the tempo in (or SHIFT + headphone CUE on a controller); hold TAP to go back to AUTO.
+
+On Windows the deck still says INPUT THROUGH and shows no tempo; the Beat FX follow the input there too.
 
 ## Options
 

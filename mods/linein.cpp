@@ -101,6 +101,13 @@ static const Offset O_graphUnits{0x530, "__ZN6rbxfrm16DjUnitAudioGraph15enableIn
 static const Offset O_unitThru{0x220, "__ZN6rbxfrm21RekordboxDjPlayerUnit15enableInputThruEb", "str x19", 0};       // RekordboxDjPlayerUnit: bool, input thru is on
 static const Offset O_bufChannels{0x10, "__ZN6rbxfrm21RekordboxDjPlayerUnit12processBlockERN4juce11AudioBufferIfEERNS1_10MidiBufferE", "ldr x19", 0};  // juce::AudioBuffer<float>: float** channels (numChannels, numSamples: its first two ints)
 static const Offset O_bufClear{0x120, "__ZN6rbxfrm21RekordboxDjPlayerUnit12processBlockERN4juce11AudioBufferIfEERNS1_10MidiBufferE", "ldr x19", 2};    // bool isClear
+#ifdef __APPLE__
+// RekordboxDjPlayerUnit's own juce::AudioBuffer<float> (numChannels, then size): processBlock copies each block into
+// it and runs the input's BPM detection over its whole size, which is the largest block it was prepared for (132
+// frames), not the block's (128): the detector heard 132 frames per 128 and read the tempo 3 % low (90 BPM -> 87.5).
+// Set to the block's length around the call. (Windows: not in its table yet, so not done there.)
+static const Offset O_unitBuf{0x238, "__ZN6rbxfrm21RekordboxDjPlayerUnit12processBlockERN4juce11AudioBufferIfEERNS1_10MidiBufferE", "add x0", 0};
+#endif
 static const Offset O_procRate{0x30, "__ZN4juce14AudioProcessor20setPlayConfigDetailsEiidi", "str x20", 0};  // juce::AudioProcessor: double, its sample rate
 // The decks' display: MainComponent -> its panels' holder -> PlayerComponent -> PlayerPanelL.
 static const Addr A_mainComponent{"__ZN13MainComponent11getInstanceEv"};
@@ -332,6 +339,8 @@ void (*g_origProcess)(void*, void*, void*);
 // RekordboxDjPlayerUnit::processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&). rekordbox's audio thread: no
 // lock waited for, no allocation, no logging. (The same three pointers on both systems: x0-x2, Windows rcx, rdx, r8.)
 void unitProcess(void* unit, void* buffer, void* midi) {
+    int* ownSize = nullptr;
+    int ownWas = 0;
     for (Deck& d : g_deck) {
         if (d.unit.load(std::memory_order_relaxed) != unit) continue;
         if (!d.feeding.load(std::memory_order_acquire) || !tryLock(d)) break;
@@ -344,11 +353,17 @@ void unitProcess(void* unit, void* buffer, void* midi) {
             }
             uint8_t& thru = *((uint8_t*)unit + O_unitThru);
             if (!thru) thru = 1, d.switchedOff.store(true, std::memory_order_relaxed);
+#ifdef __APPLE__
+            ownSize = (int*)((char*)unit + O_unitBuf + 4), ownWas = *ownSize;
+            if (n > 0 && n < ownWas) *ownSize = n;
+            else ownSize = nullptr;
+#endif
         }
         unlock(d);
         break;
     }
     g_origProcess(unit, buffer, midi);
+    if (ownSize) *ownSize = ownWas;
 }
 
 // ---- the devices -------------------------------------------------------------------------------------------------------
@@ -521,12 +536,147 @@ void* playerPanel() {
     char* players = holder ? *(char**)(holder + O_holderPlayers) : nullptr;
     return players ? *(void**)(players + O_playersPanel) : nullptr;
 }
+#ifdef __APPLE__
+// The input's tempo on the deck (macOS). rekordbox detects it itself (the deck's input BPM manager, auto mode, which
+// enableInputThru switches on), but shows it only on decks 3 and 4 as a controller's EXTERNAL input: there the deck's
+// virtual deck panel has a TAP / BPM display wired to that manager (VirtualDeckPanel::TapComp's constructor, decks
+// 3 and 4 only). Here every deck playing an input gets that display: its TapComp is wired to the deck's manager as
+// rekordbox wires decks 3/4 (manager pointer + an entry in the manager's listener array), and the panel is switched
+// to external input while the input plays. TAP on the deck (and SHIFT + headphone CUE on a controller) taps a tempo;
+// rekordbox's long press on TAP goes back to automatic.
+static const Addr A_thruBpmManager{"__ZNK8DjSystem22getInputThruBPMManagerEi"};
+static const Addr A_vdeckSetExternal{"__ZN6djplay16VirtualDeckPanel16setExternalInputEb"};
+static const Addr A_vdeckIsExternal{"__ZNK6djplay16VirtualDeckPanel15isExternalInputEv"};
+// The deck's "INPUT THROUGH" text (a label over the jog) would sit under the BPM display: hidden while the display is
+// up. (Not rekordbox's external input look, decks 3/4: a grey square with a black disc where the jog was.) The jog
+// shows it again whenever its state changes (mute, thru): hidden again by the next manage.
+static const Offset O_vdeckComp{0x240, "__ZN6djplay16VirtualDeckPanel12setInputThruEb", "ldr x19", 3};          // VirtualDeckPanel: its VirtualDeckComp*
+static const Offset O_compThruText{0x8b8, "__ZN6djplay15VirtualDeckComp16updateAudioStateEv", "ldr x19", 5};    // VirtualDeckComp: the INPUT THROUGH label
+static const Offset O_setVisible{0x60, "__ZN6djplay15VirtualDeckComp16updateAudioStateEv", "ldr x8", 7};       // juce::Component vtable: setVisible(bool)
+void showThruText(char* vdeck, bool on) {
+    char* comp = *(char**)(vdeck + O_vdeckComp);
+    char* text = comp ? *(char**)(comp + O_compThruText) : nullptr;
+    if (text) (*(void (**)(void*, bool))(*(char**)text + O_setVisible))(text, on);  // (juce: nothing when it is so already)
+}
+// The detector doesn't tell this manager what it finds (rekordbox's decks 3/4 get it some other way): the manager
+// kept the tempo it had (120, or the last track's). Handed over once a second (manage) while the display is up.
+static const Addr A_autoBpmCalculated{"__ZN6rbxfrm10BPMManager19onAutoBpmCalculatedEv"};
+static const Addr A_detectorBpm{"__ZN6rbxfrm19AutoBPMDetectorUnit6getBPMEv"};
+static const Offset O_managerDetector{0x1a0, "__ZN6rbxfrm10BPMManager19onAutoBpmCalculatedEv", "ldr x0", 1};  // BPMManager: its AutoBPMDetectorUnit*
+static const Addr A_tapBpmChanged{"__ZN6djplay16VirtualDeckPanel7TapComp12onBPMChangedEPKN6rbxfrm10BPMManagerE"};
+static const Offset O_panelVdecks{0x468, "__ZN6djplay15PlayerComponent20autoBpmExternalInputEi", "ldr x8", 0};  // PlayerPanelL: VirtualDeckPanel*[4]
+static const Offset O_vdeckTap{0x358, "__ZN6djplay16VirtualDeckPanel7autoBpmEv", "ldr x0", 0};               // VirtualDeckPanel: its TapComp*
+static const Offset O_tapManager{0x150, "__ZN6djplay16VirtualDeckPanel7autoBpmEv", "ldr x19", 2};            // TapComp: the BPMManager* it shows
+// The display's own layout (TapComp::resized: fixed sizes, the tempo 82 wide and the AUTO / TAP row 82 wide) is made
+// for rekordbox's external input look, a black disc as wide as the display; inside the jog's ring it overflows. Laid
+// out to fit the ring instead (sizes for the 98-point display, scaled): the tempo centred above the middle, AUTO and
+// TAP below it. rekordbox lays it out again on a resize: redone by the next manage (setBounds does nothing when
+// unchanged).
+static const Offset O_tapLabel{0x138, "__ZN6djplay16VirtualDeckPanel7TapComp7resizedEv", "ldr x19", 4};       // TapComp: its BpmLabel
+static const Offset O_tapAuto{0x140, "__ZN6djplay16VirtualDeckPanel7TapComp13buttonClickedEPN4juce6ButtonE", "ldr x0", 0};  // AUTO button
+static const Offset O_tapTap{0x148, "__ZN6djplay16VirtualDeckPanel7TapComp13buttonClickedEPN4juce6ButtonE", "ldr x19", 1};  // TAP button
+static const Addr A_localBounds{"__ZNK4juce9Component14getLocalBoundsEv"};
+static const Addr A_setBounds{"__ZN4juce9Component9setBoundsEiiii"};
+static const Addr A_justify{"__ZN4juce5Label20setJustificationTypeENS_13JustificationE"};
+void layoutInRing(char* tap) {
+    struct R { int x, y, w, h; };
+    R b = at<R (*)(void*)>(A_localBounds)(tap);
+    char* label = *(char**)(tap + O_tapLabel);
+    char* autoB = *(char**)(tap + O_tapAuto);
+    char* tapB = *(char**)(tap + O_tapTap);
+    if (b.w <= 0 || !label || !autoB || !tapB) return;
+    double k = b.w / 98.0;
+    int c = b.w / 2, lw = int(60 * k), lh = int(24 * k), bw = int(29 * k), bh = int(16 * k), gap = int(4 * k);
+    auto set = at<void (*)(void*, int, int, int, int)>(A_setBounds);
+    set(label, c - lw / 2, c - int(22 * k), lw, lh);
+    set(autoB, c - bw - gap / 2, c + int(4 * k), bw, bh);
+    set(tapB, c + (gap + 1) / 2, c + int(4 * k), bw, bh);
+    at<void (*)(void*, int)>(A_justify)(label, 36);  // (juce::Justification::centred)
+}
+static const Offset O_tapListener{0x130, "__ZN6djplay16VirtualDeckPanel7TapCompC1Ei", "add x19", 3};        // TapComp: its BPMManager::Listener base
+static const Offset O_managerListeners{0x1b8, "__ZN6djplay16VirtualDeckPanel7TapCompC1Ei", "ldr x0", 1};    // BPMManager: juce::Array<Listener*> (data, allocated, used)
+
+struct Wired { char* tap = nullptr; char* manager = nullptr; bool external = false; };
+Wired g_wired[kDecks];  // (main thread)
+
+// A listener in or out of a BPMManager's listener array (a juce::Array<Listener*>: data, int allocated, int used).
+// Main thread, as rekordbox's own changes to it (its onBPMChanged calls run there too).
+void listenerArray(char* manager, void* l, bool add) {
+    void**& data = *(void***)(manager + O_managerListeners);
+    int& allocated = *(int*)(manager + O_managerListeners + 8);
+    int& used = *(int*)(manager + O_managerListeners + 12);
+    for (int i = 0; i < used; i++)
+        if (data[i] == l) {
+            if (!add) memmove(data + i, data + i + 1, sizeof(void*) * (size_t)(used - i - 1)), used--;
+            return;
+        }
+    if (!add) return;
+    if (used >= allocated) {
+        int want = (used + 1 + (used + 1) / 2 + 8) & ~7;  // (juce's growth, so its own adds carry on from it)
+        void** more = (void**)realloc(data, sizeof(void*) * (size_t)want);
+        if (!more) return;
+        data = more, allocated = want;
+    }
+    data[used++] = l;
+}
+// The deck's TAP / BPM display wired to its input BPM manager (decks 1/2; 3/4 are already) and shown, or hidden.
+void showInputBpm(int deck, bool on) {
+    Wired& w = g_wired[deck];
+    char* panel = (char*)playerPanel();
+    char* vdeck = panel ? *(char**)(panel + O_panelVdecks + 8 * deck) : nullptr;
+    char* tap = vdeck ? *(char**)(vdeck + O_vdeckTap) : nullptr;
+    if (w.tap && w.tap != tap) {  // (the panel was made anew: the old display's entry goes, without touching it)
+        if (w.manager) listenerArray(w.manager, w.tap + O_tapListener, false);
+        w = Wired{};
+    }
+    if (!tap) return;
+    if (on) {
+        void* sys = djSystem();
+        char* manager = sys ? at<char* (*)(void*, int)>(A_thruBpmManager)(sys, deck) : nullptr;
+        if (!manager) return;
+        char*& shows = *(char**)(tap + O_tapManager);
+        if (shows != manager) {
+            if (shows) return;  // (another manager: rekordbox's, left alone)
+            listenerArray(manager, tap + O_tapListener, true);
+            shows = manager;
+            w.tap = tap, w.manager = manager;
+        }
+        if (!at<bool (*)(void*)>(A_vdeckIsExternal)(vdeck)) {
+            at<void (*)(void*, bool)>(A_vdeckSetExternal)(vdeck, true);
+            at<void (*)(void*, const void*)>(A_tapBpmChanged)(tap, manager);  // (the display shows the tempo found so far)
+            w.external = true;
+        }
+        if (w.external) {
+            showThruText(vdeck, false);
+            layoutInRing(tap);
+            void* detector = *(void**)(manager + O_managerDetector);
+            if (detector && at<double (*)(void*)>(A_detectorBpm)(detector) > 0) at<void (*)(void*)>(A_autoBpmCalculated)(manager);  // (TAP: does nothing)
+        }
+    } else if (w.external) {
+        w.external = false;
+        if (at<bool (*)(void*)>(A_vdeckIsExternal)(vdeck)) at<void (*)(void*, bool)>(A_vdeckSetExternal)(vdeck, false);
+        showThruText(vdeck, true);  // (while thru is still on: a track loading; switching thru off hides it again)
+    }
+}
+// At quit: the entries the mod added go, before the displays do.
+void unwireInputBpm() {
+    for (Wired& w : g_wired)
+        if (w.tap && w.manager) listenerArray(w.manager, w.tap + O_tapListener, false), *(char**)(w.tap + O_tapManager) = nullptr, w = Wired{};
+}
+#else
+void showInputBpm(int, bool) {}
+void unwireInputBpm() {}
+#endif
+
 void setThru(int deck, bool on) {
     if (void* sys = djSystem()) at<void (*)(void*, int, bool)>(A_enableThru)(sys, deck, on);
+    if (!on) showInputBpm(deck, false);  // (first: see showInputBpm)
     if (void* panel = playerPanel()) at<void (*)(void*, int, bool)>(A_showThru)(panel, deck, on);
+    if (on) showInputBpm(deck, true);
 }
 
 bool g_patched;
+double g_loadAt[kDecks];  // (when a track load on the deck went past its input display: the input waits for it)
 
 void detach(Deck& d, int deck, const char* why) {
     if (d.feeding.load()) {
@@ -589,7 +739,7 @@ void manage() {  // main thread, once a second
         if (trimmed(w.device).empty()) why = "";   // (nothing asked for: nothing to say)
         else if (!w.on) why = "switched off";
         else if (!unit) why = "rekordbox has no such deck now";
-        else if (emptyOnly && (deckLoaded(i) || deckLoading(i))) why = "a track is loaded";
+        else if (emptyOnly && (deckLoaded(i) || deckLoading(i) || mono() - g_loadAt[i] < 5)) why = "a track is loaded";
         else if (!sys::allowed(&why)) {}  // (macOS: waiting for its permission to use audio inputs)
         else if (!(in = findInput(all, w.device))) why = "'" + trimmed(w.device) + "' isn't connected";
         else if (!(cap = startCapture(*in, &err))) why = "'" + in->name + "': " + err;
@@ -633,6 +783,7 @@ void manage() {  // main thread, once a second
             d.thruOurs = true;
         } else if (void* panel = playerPanel()) {
             at<void (*)(void*, int, bool)>(A_showThru)(panel, i, true);  // (does nothing when the deck shows it already)
+            showInputBpm(i, true);                                        // (likewise)
         }
         d.showing = cap->name;
     }
@@ -723,10 +874,40 @@ void init() {
     // The devices stop before rekordbox's own shutdown: their IO threads must not run on into a quitting process.
     atQuit([] {
         for (auto& [uid, c] : g_captures) sys::stop(c.get());
+        unwireInputBpm();
     });
 }
 
 }  // namespace
+
+// rekordbox refuses to load a track onto a deck in external input mode ("loadSongFile" asks the deck's player panel
+// first). The mode linein puts a deck in for its TAP / BPM display (decks 1/2, macOS) gives way: the display goes,
+// the load goes on, and the deck plays the track (with linein_empty=0 the input keeps playing and the display comes
+// back). rekordbox's own external input mode (decks 3/4, its INPUT THROUGH) still refuses, as it always did.
+// windows-optional: linein_loadExternal   (Windows: linein shows no input BPM, so no deck is in that mode)
+// Both of rekordbox's checks: loadSongFile's, and the one when a track is dropped or sent onto the deck from the list.
+// (PlayerComponent::isExternalInput takes the deck's number, 1-4.)
+// windows-optional: linein_dropExternal
+static bool loadOverInput(bool external, int number) {
+#ifdef __APPLE__
+    int deck = number - 1;
+    if (external && deck >= 0 && deck < kDecks && g_wired[deck].external) {
+        if (opt::empty.integer() != 0) {
+            g_loadAt[deck] = mono();
+            showInputBpm(deck, false);
+            logf("linein: deck %d: a track is loading, the input gives way", deck + 1);
+        }
+        return false;
+    }
+#endif
+    return external;
+}
+extern "C" bool rbm_hook_linein_loadExternal(void* panel, int number) {
+    return loadOverInput(RBM_ORIG(linein_loadExternal, bool (*)(void*, int))(panel, number), number);
+}
+extern "C" bool rbm_hook_linein_dropExternal(void* panel, int number) {
+    return loadOverInput(RBM_ORIG(linein_dropExternal, bool (*)(void*, int))(panel, number), number);
+}
 
 // The window's sidebar area this mod is shown in (core/settings.h: the first declaration of an area counts).
 namespace { const rbm::settings::Area kArea{"decks", "Decks & sound",
@@ -738,3 +919,11 @@ RBM_MOD({.name = "linein", .init = init, .tick = tick, .enabled = &g_on,
          .about = "Play a turntable, a CD player or any audio input through a deck, with the mixer's EQ, filter, faders and headphone cue on it.",
          .area = "decks", .order = 10, .rekordboxPage = "Audio/Input/Output"});
 static int g_listed = (settings::list("linein.inputs", &listInputs), 0);
+// "linein.deckInput" bool (int deck 0-3): whether the deck is set to play an input (an input named and switched on),
+// whatever plays on it now. flx4 asks it for SHIFT + LOAD (unload the deck, so the input plays again).
+static bool deckInput(int deck) {
+    if (deck < 0 || deck >= kDecks) return false;
+    Wanted w = wanted(deck);
+    return w.on && !trimmed(w.device).empty();
+}
+RBM_PROVIDE("linein", "linein.deckInput", deckInput, &g_on);
