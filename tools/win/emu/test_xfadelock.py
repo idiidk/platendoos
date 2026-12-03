@@ -1,6 +1,6 @@
 """xfadelock (mods/xfadelock.cpp, mods/xfadelock_win.cpp) on Windows, in the emulator.
 
-Real code: the DLL's init (vtableSlot's .rdata/RTTI scan of the real rekordbox.exe, the slot swaps), the
+Real code: the DLL's init (core's msvcVtableSlot: the .rdata/RTTI scan of the real rekordbox.exe, the slot swaps), the
 replacements (mixerSetCtl, midiL, sliderChangedL), the lock's click path (the button's window procedure, clicked,
 setLocked), tick and the button placement (buttonRect, update), rbm::engine, dynamic_cast (the DLL's
 __RTDynamicCast on rekordbox's RTTI), and rekordbox's own DjMixerUnit::setCrossFaderPosition (the original the
@@ -206,14 +206,13 @@ def run(t):
         t.eq(where, {delta: [slot]}, f"{fn_name[:40]}... is only in slot {slot} of the subobject-{delta} vtable")
         expect[mine] = (vts[delta] + 8 * slot, fn)
 
-    # ---- vtableSlot (the DLL's) before init: the right slot, and nothing for another subobject or class --------
-    # (clang dropped the Addr& for its value: vtableSlot(vt value, fn, delta) is how init calls it in this build)
-    vslot = S("vtableSlot")
+    # ---- core's msvcVtableSlot (what init calls) before init: the right slot, nothing for another subobject or class --
+    vslot = r.sym("rbm::msvcVtableSlot")
     for fn_name, td_name, vt_addr, mine, orig, delta, slot in SLOTS:
         fn = A(fn_name)
-        t.eq(e.call(vslot, r.addr(vt_addr, M), fn, delta), expect[mine][0], f"vtableSlot finds {mine}'s slot")
-        t.eq(e.call(vslot, r.addr(vt_addr, M), fn, 0), 0, f"vtableSlot: nothing at subobject 0 for {mine}")
-    t.eq(e.call(vslot, r.addr("A_compVt", M), A(SLOTS[0][0]), 344), 0, "vtableSlot: the mixer's method isn't CrossFaderComp's")
+        t.eq(e.call(vslot, S(vt_addr), fn, delta), expect[mine][0], f"msvcVtableSlot finds {mine}'s slot")
+        t.eq(e.call(vslot, S(vt_addr), fn, 0), 0, f"msvcVtableSlot: nothing at subobject 0 for {mine}")
+    t.eq(e.call(vslot, S("A_compVt"), A(SLOTS[0][0]), 344), 0, "msvcVtableSlot: the mixer's method isn't CrossFaderComp's")
 
     # ---- init: the swaps -----------------------------------------------------------------------------------------
     e.call(S("init"))

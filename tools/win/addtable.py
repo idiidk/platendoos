@@ -6,7 +6,7 @@
 # An added line may only fill a gap: a name, field or hook the scanner found itself must agree with it (then the
 # added line is no longer needed), anything else stops with an error. Run it again whenever the signatures change
 # (a new Addr, Offset or hook in the mods): the shipped table is used as it is, the patcher doesn't scan a build
-# that has one.
+# that has one. A "wrong <scanned line>" line takes out a line the scanner found wrong (checked by hand).
 import sys, re
 
 def key(line):
@@ -19,6 +19,14 @@ def key(line):
 src = sys.stdin.read() if sys.argv[1] == '-' else open(sys.argv[1]).read()
 base = src.splitlines()
 add = [l.rstrip() for l in open(sys.argv[2]).read().splitlines()]
+# "wrong <line>": a line the scanner gives that was checked by hand and found wrong (a loose pattern that matched other
+# code); it is taken out, and the .add file may then give the right one. It must be in the scan exactly as written.
+wrong = [l[6:] for l in add if l.startswith('wrong ')]
+add = [l for l in add if not l.startswith('wrong ')]
+for w in wrong:
+    if w not in base: sys.exit('addtable: the scanner no longer gives "%s": take the wrong line out of the .add file' % w)
+    base.remove(w)
+    sys.stderr.write('addtable: took out the scanner\'s wrong line: %s\n' % w)
 build = next(l.split()[1] for l in base if l.startswith('build '))
 abuild = next((l.split()[1] for l in add if l.startswith('build ')), None)
 if abuild != build: sys.exit('addtable: the additions are for build %s, the table is for %s' % (abuild, build))

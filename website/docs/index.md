@@ -76,6 +76,6 @@ features:
 On macOS the patcher makes a separate copy of rekordbox, `~/Applications/platendoos.app`, that loads the mods; on
 Windows `platendoos.exe` starts your installed rekordbox with the mods loaded, without changing any of its files.
 Open rekordbox the usual way whenever you want it plain. A small **PLATENDOOS** chip next to the rekordbox logo
-tells you which one you're in. Made for rekordbox **7.2.19** and **7.2.20**. [Read the introduction →](/getting-started/introduction)
+tells you which one you're in. Made for rekordbox **7.2.19**, **7.2.20** and **7.3.0**. [Read the introduction →](/getting-started/introduction)
 
 </div>

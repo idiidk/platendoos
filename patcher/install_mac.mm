@@ -15,7 +15,17 @@
 namespace {
 
 const char* kTestedUuid = "D827BD186918357A9F57C506CF428700";  // rekordbox 7.2.19 arm64 (core/image_mac.mm)
-const char* kCheckedUuid = "4AF5D59D5EC937DCBD893FBC84D970AD";  // rekordbox 7.2.20 arm64: every mod was run on it
+// Later builds every mod was run on (arm64; core/image_mac.mm kCheckedBuilds)
+const struct { const char* uuid; const char* version; } kChecked[] = {
+    {"4AF5D59D5EC937DCBD893FBC84D970AD", "7.2.20"},
+    {"5E78305681EB3AE1A503C73EA815F2F7", "7.3.0"},
+};
+
+const char* checkedVersion(const std::string& uuid) {
+    for (const auto& c : kChecked)
+        if (uuid == c.uuid) return c.version;
+    return nullptr;
+}
 
 // entitlements.plist (keep in sync)
 const char* kEntitlements =
@@ -278,7 +288,8 @@ Target find() {
     t.build = r.uuid;
     t.tested = r.uuid == kTestedUuid;
     if (t.tested) add("ok", "Build", "the build platendoos was tested with (" + r.uuid.substr(0, 8) + "…)");
-    else if (r.uuid == kCheckedUuid) add("ok", "Build", "rekordbox 7.2.20: every mod was run on it (" + r.uuid.substr(0, 8) + "…)");
+    else if (const char* v = checkedVersion(r.uuid))
+        add("ok", "Build", std::string("rekordbox ") + v + ": every mod was run on it (" + r.uuid.substr(0, 8) + "…)");
     else {
         add("warn", "Build", "not the tested build (7.2.19): the mods find rekordbox's code by name, mods whose code changed switch themselves off");
         say("warn", "platendoos hasn't been tested with this rekordbox version yet. It should work: a mod that doesn't fit switches itself off.");

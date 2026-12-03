@@ -127,7 +127,7 @@ ins=($inputs/tables/*.tbl(N) $inputs/sigs/*.sig(N))
 cp $inputs/tables/*.tbl $pkg/rbmods/ 2>/dev/null || echo "note: no tables in ${inputs#$root/}/tables yet"
 # and their signatures: the patcher makes a table from them for a rekordbox build without one (patcher/retable.h)
 rm -rf $pkg/rbmods/sigs; mkdir -p $pkg/rbmods/sigs
-cp $inputs/sigs/*.sig $pkg/rbmods/sigs/ 2>/dev/null || echo "note: no signatures in ${inputs#$root/}/sigs (tools/win/makesigs.py)"
+cp $inputs/sigs/*.sig $pkg/rbmods/sigs/ 2>/dev/null || echo "note: no signatures in ${inputs#$root/}/sigs (build/makesigs: docs/windows.md)"
 cp $root/models/keycnn.bin $pkg/rbmods/ 2>/dev/null || echo "note: no models/keycnn.bin (tools/models/export_keycnn.py)"
 cp $root/models/*.onnx $pkg/rbmods/ 2>/dev/null || echo "note: no models/*.onnx yet (tools/models/make_onnx.sh)"
 edition_ui $pkg/rbmods

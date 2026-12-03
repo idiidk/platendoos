@@ -34,12 +34,18 @@ namespace rbm {
 // The x86_64 slices have LC_UUIDs of their own. The expected values (plus their X86{} differences) are 7.2.19's, and
 // tools/dev/recipes.py check --x86 confirmed every recipe in both builds.
 static const char* kTestedBuild = "08B8BB799BBF3D63B6D69B1C5A362F0B";   // LC_UUID of rekordbox 7.2.19 x86_64
-static const char* kCheckedBuild = "F5BE9C7D32853E11A3EBF4B4FD401904";  // rekordbox 7.2.20 x86_64
+static const char* kCheckedBuilds[] = {
+    "F5BE9C7D32853E11A3EBF4B4FD401904",  // rekordbox 7.2.20 x86_64
+    "ED8166B928D43C28872985F41C697256",  // rekordbox 7.3.0 x86_64
+};
 #else
 static const char* kTestedBuild = "D827BD186918357A9F57C506CF428700";  // LC_UUID of rekordbox 7.2.19 arm64
 static const uintptr_t kTestedSlot = 0x1053be860;                     // its dispatch slot (patchers before the marker)
-// rekordbox 7.2.20 arm64: every mod was run on it (2026-11-19, docs/rekordbox-updates.md).
-static const char* kCheckedBuild = "4AF5D59D5EC937DCBD893FBC84D970AD";
+// Later builds every mod was run on (docs/rekordbox-updates.md).
+static const char* kCheckedBuilds[] = {
+    "4AF5D59D5EC937DCBD893FBC84D970AD",  // rekordbox 7.2.20 arm64 (2026-11-19)
+    "5E78305681EB3AE1A503C73EA815F2F7",  // rekordbox 7.3.0 arm64 (2026-12-03)
+};
 #endif
 
 namespace {
@@ -678,8 +684,14 @@ bool immediate(const char* name, const char* kind, int nth, size_t* out) {
 
 std::string rekordboxBuild() { return image().uuid; }
 bool testedBuild() { return image().uuid == kTestedBuild; }
-// On arm64: 7.2.20, every mod was run on it. On x86_64: 7.2.20's x86_64 slice, every recipe and hook site checked.
-bool checkedBuild() { return testedBuild() || image().uuid == kCheckedBuild; }
+// On arm64: 7.2.20 and 7.3.0, every mod was run on them. On x86_64: their x86_64 slices, every recipe and hook site
+// checked.
+bool checkedBuild() {
+    if (testedBuild()) return true;
+    for (const char* b : kCheckedBuilds)
+        if (image().uuid == b) return true;
+    return false;
+}
 
 // The patcher's marker (HookMarker): the dispatch slot, which hooks it patched.
 void** dispatchSlot() {

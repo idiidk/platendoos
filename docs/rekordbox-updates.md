@@ -24,7 +24,7 @@ The log's first line says how it went:
 
 - "tested": the build the expected values were written for (`kTestedBuild` in `core/image_mac.mm`, rekordbox
   7.2.19). There a recipe that gives another value than expected is only logged ("field recipe … out of date").
-- "checked": a later build every mod was run on (`checkedBuild()`, 7.2.20). Same rules as an untested build, but
+- "checked": a later build every mod was run on (`checkedBuild()`, 7.2.20 and 7.3.0). Same rules as an untested build, but
   the chip and the patcher don't warn about it. Add a build there once the tests below have passed on it.
 - "untested": any other build. A mod with anything unresolved is switched off; the PLATENDOOS chip says
   "untested rekordbox build: some mods may be off" and its window lists every mod and whether it is on.
@@ -96,3 +96,17 @@ Checked and run on 2026-11-19, next to an installed 7.2.19.
   several Spotify lists really load at once.
 - Windows: see *Status (rekordbox 7.2.20)* in [windows.md](windows.md). All 27 mods load with the table made
   for it.
+
+## rekordbox 7.3.0
+
+Checked on 2026-12-03 (unpacked, next to an installed 7.2.20).
+
+- macOS: every hook found its site (159 of 159 on arm64, 158 on x86_64) and every address resolved, without a
+  `HOOK_OR`. 7.3.0 gave the effects' base class and `SignalGate` 0x110 bytes more each (an `IirFilter`), so most
+  of betterfx's fields moved by 0x110 or 0x220; the recipes follow them. One recipe gave a wrong value:
+  analyzer's track id, read in `analyzeCollectionLoad`, which 7.3.0 rearranged; it is now read from
+  `RowDataTrack::refID()` (the same 0x8 in every build). `CodeSingCheck::verifyCodeSignature` is unchanged.
+- Windows: checked and run on the Windows PC the same day: see *Status (rekordbox 7.3.0)* in
+  [windows.md](windows.md). The scanner found two names wrong rather than missing (a loose prologue, a short
+  jump), so a new build's scan is compared against the previous build's code before it is trusted;
+  `wrong <line>` in a `.add` file drops such a line.

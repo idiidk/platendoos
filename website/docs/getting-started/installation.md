@@ -78,7 +78,7 @@ The window checks everything before it changes anything.
 | Check | What it means |
 |---|---|
 | rekordbox | Found, with its path. Not found: install rekordbox 7 from rekordbox.com first, then press *Check again*. |
-| Build | Whether this is the build platendoos was tested with (7.2.19), one every mod was run on (7.2.20), or an untested one (a warning: the mods find rekordbox's code by name, and mods whose code changed switch themselves off). |
+| Build | Whether this is the build platendoos was tested with (7.2.19), one every mod was run on (7.2.20, 7.3.0), or an untested one (a warning: the mods find rekordbox's code by name, and mods whose code changed switch themselves off). |
 | Hook sites (macOS) | How many of the calls the mods take over were found in this rekordbox, e.g. *145 of 145 found*. |
 | Table (Windows) | Whether the patcher has an address table for this build, or made one from its signatures (it then says how many parts it found). |
 | Mods | The patcher's own files: the mods' library, models and windows. Missing: download the patcher again (on Windows, unzip the whole folder). |
@@ -108,7 +108,7 @@ nothing of rekordbox's own was changed; the log in the window says how far it go
 Run the patcher again. It rebuilds platendoos for the new rekordbox (the button then says *Update*). On macOS the
 copy is made from the updated rekordbox; on Windows the patcher writes the address table for the new build.
 
-- A version the patcher knows (7.2.19, 7.2.20): every mod on.
+- A version the patcher knows (7.2.19, 7.2.20, 7.3.0): every mod on.
 - A newer version: the window warns that platendoos hasn't been tested with it. On macOS, any mod whose code
   changed switches itself off and the rest keep working. On Windows the patcher makes a table on the spot and says
   how many of the parts it found; mods missing one are shown as off.

@@ -1,5 +1,5 @@
 // A Windows address table for a rekordbox build platendoos has no table for, made from signatures of a build it
-// has one for (tools/win/makesigs.py writes them; its header documents the line kinds). The patcher runs this when
+// has one for (build/makesigs writes them; tools/win/makesigs.cpp's header documents the line kinds). The patcher runs this when
 // rbmods/ has no rekordbox-<build>.tbl for the installed rekordbox: whatever the new build's code still has the
 // same way is found again, the rest is left out (and the mods that need it are off, as with any table).
 //   retable::Result r = retable::make(exeBytes, exeSize, sigText, progress);
@@ -465,6 +465,21 @@ inline Result make(const uint8_t* exe, size_t size, const std::string& sig, cons
             if (w.size() < 2 || !names.count(w[1])) continue;
             if (w[0] != "fn" && w[0] != "ref" && w[0] != "refin" && w[0] != "fnvt") continue;
             if (uint32_t v = lineValue(i)) votes[w[1]][v]++;
+        }
+        // A hook site found by its own bytes votes for the function it is in, as the caller its hookcall line
+        // names: a name whose only line is a loose prologue can match another function when the real one's
+        // prologue changed (7.3.0's analyzeCollectionLoad: another function with the same pushes and frame size
+        // matched, while its hooks' sites were found in the real one).
+        std::map<std::string, std::set<std::string>> callerOf;  // hook -> the anchors of its hookcall lines
+        for (auto& w : lines)
+            if (w[0] == "hookcall" && w.size() == 8 && w[3] != "*" && w[3][0] != '@' && names.count(w[3])) callerOf[w[1]].insert(w[3]);
+        for (size_t i = 0; i < lines.size(); i++) {
+            auto& w = lines[i];
+            if (w[0] != "hook" || w.size() != 6 || hits[i].size() != 1 || !callerOf.count(w[1])) continue;
+            uint32_t s = hits[i][0] + (uint32_t)parseDec(w[4]);
+            auto it = std::upper_bound(im.pdata.begin(), im.pdata.end(), std::make_pair(s, ~0u));
+            if (it == im.pdata.begin() || !(s < (--it)->second)) continue;
+            if (callerOf[w[1]].size() == 1) votes[*callerOf[w[1]].begin()][it->first]++;  // (one caller: all its sites are in it)
         }
         for (auto& [n, vs] : votes) {
             if (vs.size() < 2) continue;

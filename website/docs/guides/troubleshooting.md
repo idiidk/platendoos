@@ -16,7 +16,7 @@ found their way around in it, and which mods loaded or were switched off and why
 rbmods: rekordbox build 4AF5D59D5EC937DCBD893FBC84D970AD (checked): 420 addresses, 167 fields
 ```
 
-`tested` is the build platendoos was made for (7.2.19), `checked` a later one every mod was run on (7.2.20),
+`tested` is the build platendoos was made for (7.2.19), `checked` a later one every mod was run on (7.2.20, 7.3.0),
 `untested` any other.
 
 ## Common problems

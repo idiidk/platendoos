@@ -55,6 +55,7 @@ So the Mac has 33 mods and Windows 28. The chip's window lists what's on.
 |---|---|---|
 | **7.2.19** | Made for it and tested on it | Made for it and tested on it |
 | **7.2.20** | Checked the day it came out: every mod on | Checked the day it came out: every mod on (a hand-checked address table ships with the patcher) |
+| **7.3.0** | Checked the day it came out: every mod on | Checked the day it came out: every mod on (a hand-checked address table ships with the patcher) |
 | Later versions | The mods find their way around by themselves; a mod that can't is switched off and logged | The patcher makes an address table on the spot; mods it can't place are off |
 
 On macOS, after a rekordbox update the mods try to find their way around by themselves; any mod that can't is
@@ -67,7 +68,7 @@ off, and rekordbox runs as normal. More in [When rekordbox updates](/internals/r
 - **macOS:** a Mac with Apple Silicon and rekordbox 7 in `/Applications/rekordbox 7/`, macOS 13 or later.
   **Intel Macs are beta:** the patcher installs there too, but platendoos has only been tested under Rosetta so
   far, not on a real Intel Mac.
-- **Windows:** an x64 PC with rekordbox 7.2.19 or 7.2.20 installed (in `C:\Program Files\rekordbox`). The mods'
+- **Windows:** an x64 PC with rekordbox 7.2.19, 7.2.20 or 7.3.0 installed (in `C:\Program Files\rekordbox`). The mods'
   windows need WebView2, which Windows 11 has built in. A DirectX 12 graphics card is used when it's fast enough
   (see [Windows notes](/guides/windows)).
 - Enough disk space for the caches: by default up to 20 GB of Spotify audio and 10 GB of stems, both adjustable

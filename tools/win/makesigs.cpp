@@ -1,16 +1,81 @@
-// Signatures for finding a Windows address table's entries in another rekordbox build: a C++ port of
-// tools/win/makesigs.py (whose header documents the line format), byte-identical in output and several hundred
-// times faster (a 4-gram index of .text for the uniqueness searches, call/rip-reference indexes, the per-name
-// work spread over all cores where it doesn't depend on what earlier names found).
+// Signatures for finding a Windows address table's entries in another rekordbox build (patcher/retable.h reads
+// them): made from a build that has a verified table, so a new rekordbox version gets a table without the mac
+// matching work, as far as its code is unchanged. About 3 seconds: a 4-gram index of .text for the uniqueness
+// searches, call/rip-reference indexes, the per-name work spread over all cores where it doesn't depend on what
+// earlier names found. (It began as a port of a Python script, removed 2026-12-03: that took ~15 minutes per build
+// and could take over 13 GB of memory.)
 //   clang++ -std=c++17 -O2 -I/opt/homebrew/include -L/opt/homebrew/lib -lcapstone -o build/makesigs tools/win/makesigs.cpp
 //   build/makesigs <rekordbox.exe> <its .tbl> [workdir] > tools/win/sigs/rekordbox-<build>.sig
 // workdir (default ~/rbwin) holds verify/*.out.json and win_chunks.txt ("va size root" in hex per line: the .pdata-
-// independent function chunks the Python reads from win.pkl). tools/win/{sigfields,sigguards}.txt and
-// tools/win/verify/*.out.json are found next to this source (the repo root: $MAKESIGS_REPO, or the parent of the
-// binary's directory, or the current directory). The full edition (RBM_EDITION, full by default where the repo has
-// private/; docs/editions.md) adds private/tools/win/verify/*.out.json and private/tools/win/sigfields.txt, as
-// tools/win/verifydata.py does for the Python.
-// Needs capstone (5.0.x) with its detail mode: operand/encoding info like the Python's.
+// independent function chunks of the Windows analysis, written by tools/win/winchunks.py from win.pkl).
+// tools/win/{sigfields,sigguards}.txt and tools/win/verify/*.out.json are found next to this source (the repo root:
+// $MAKESIGS_REPO, or the parent of the binary's directory, or the current directory). The full edition
+// (RBM_EDITION, full by default where the repo has private/; docs/editions.md) adds private/tools/win/verify/*.out.json
+// and private/tools/win/sigfields.txt, as tools/win/verifydata.py does for maketable.py.
+// Needs capstone (5.0.x) with its detail mode.
+//
+// The .sig format:
+//
+// Patterns are hex bytes with ?? for bytes that move between builds (rip-relative displacements, call/jmp
+// targets), with a * before the ones that may (field and stack displacements, immediates, short jumps: "loose"
+// bytes, compared unless the exact pattern isn't found; the patterns are unique with them ignored where that can
+// be had), then any number of |<dispPos>,<insEnd>,<hex>: a masked reference in the match must point at those bytes
+// (a string literal: tells apart template copies whose code is the same). The bytes that carry registers are
+// marked too, because another build's compiler may pick other registers for the same code: % before an
+// instruction's ModRM byte or its SIB byte, ^ before its REX prefix (a masked or loose byte is never marked as
+// well; VEX/EVEX instructions get no marks). The first two passes compare marked bytes exactly. A third pass, only
+// when those found nothing, ignores the loose bytes and compares ModRM/SIB under mask 0xC0 (addressing mode and
+// scale stay, registers go) and REX under 0xF8 (the W bit stays). The marks are only written here: a pattern isn't
+// chosen for being unique at that level, the scanner just requires a unique match. A pattern must match exactly
+// once in the new build's .text (or in its range, for the scoped lines). Names are resolved over several passes, so a scoped
+// line's anchor may itself have been found by reference. Spaces in names and field keys are written as ~. Lines:
+//   build <build the signatures were made from>
+//   fn <name> <pattern>                         the function starts where the pattern matches
+//   ref <name> <pattern> <dispPos> <insEnd>     the address an instruction in the match refers to (rel32 or rip
+//                                               displacement at dispPos, relative to the instruction end insEnd)
+//   refin <name> <anchor> <range> <pattern> <dispPos> <insEnd>   the same, the pattern unique in the anchor's
+//                                               function (its .pdata extent; for a leaf [anchor, +range * 1.25 + 16))
+//                                               only (anchor: a fn line's name; @<rva> names are only anchors)
+//   vt <name> <delta> <decorated class> <offset>   a vtable by RTTI: the one whose locator has that subobject offset
+//   ti <name> <decorated class>                 a type descriptor by RTTI
+//   hook <name> <kind> <pattern> <sitePos> <target name|->   a hook site (the call/jmp at sitePos)
+//   hookin <name> <kind> <anchor> <range> <pattern> <sitePos> <target name|->   the same within [anchor, +range)
+//   hookcall <name> <kind> <anchor> <range> <target> <k> <n>   or (when the hook/hookin lines don't give every
+//                                               site) the k-th of the n call/jmp rel32 to the target in the anchor's
+//                                               function; for a hookreg hook only where one of its hook/hookin
+//                                               patterns matches loosely at the site (the register bytes exact)
+//   off <key> <value> <pattern> <dispPos> <dispSize>   a field read by an instruction: its displacement in the new
+//                                               build (several lines for one key must agree)
+//   offsame <key> <value> <fn name> <pattern>   or the same value when the function's code is unchanged
+//   offrel <key> <value> <other key> <other value>   or, when nothing else finds it, the other field's new value
+//                                               + the old difference (read through the same register, near it)
+//   offseq <key> <value> <fn> <range> <gap> <d0,d1,...>   or, when no other line finds the field, the v for which
+//                                               v+d0, v+d1, ... are dwords in that order in the function (each within
+//                                               gap bytes of the one before): the field and the reads through the
+//                                               same register around it, whose struct may have moved as a whole
+//   offvt <key> <value> <vtable name> <method name>   a vtable slot: where the method is in the new vtable
+//   offvtfn <key> <value> <vtable name> <pattern>   or the one slot of the new vtable whose function starts so
+//   fnvt <name> <vtable> <pattern>              a virtual method: the one slot of the vtable whose function starts so
+//                                               (vtable: a vt line's name, or rtti:<decorated class>:<offset>)
+//   hooksites <name> <n>                        the hook's site count: with fewer found it's left out
+//   fnvt <name> <vtable> <pattern> <k> <n>      or the k-th (slot order) of the n slots' functions starting so
+//   vtslots <vtable name> <n>                   the vtable's slot count: when an offvt/offvtfn method is in several
+//                                               slots (identical functions folded), the old slot is kept if it's one
+//                                               of them and the count is unchanged
+//   (A name may have several lines: the fn/ref one, then refin fallbacks through other found functions; the first
+//   that resolves it counts.)
+//   offany <key> <value> <pattern> <dispPos> <dispSize>   like off, for code that has identical copies: up to 8
+//                                               matches, which must all agree
+//   offadj[in|any] <key> <value> <fn name> <off / offin / offany tail>   a field of the whole object read through the
+//                                               subobject the function gets as this: the function's adjustment (worked
+//                                               out again from the new vtables) plus the displacement
+//   adj <name> <delta>                          a this adjustment: worked out again from the new build's vtables (the
+//                                               name is left out if that can't be done)
+//   hookreg <name> <reg> <arg>                  kept while the hook is found (the register is read at the site, whose
+//                                               bytes match exactly)
+//   guard <hooks> <value> <pattern> <dispPos> <dispSize>   a constant a mod has in its source (tools/win/sigguards.txt):
+//                                               if it isn't found unchanged, the hooks (comma-separated) are left out
+// The verification data and sigfields are the edition's (RBM_EDITION; tools/win/verifydata.py), like the table's.
 #include <capstone/capstone.h>
 
 #include <dirent.h>
@@ -882,7 +947,7 @@ static void vtnameSet(i64 vt, const string& n, bool onlyIfNew) {
 static bool emit_fnvt(const string& name, i64 a) {
     if (!inslotInit) {
         inslotInit = true;
-        vector<string> rs = rttiList;  // sorted, as the Python's sorted(rtti)
+        vector<string> rs = rttiList;  // sorted
         sort(rs.begin(), rs.end());
         for (auto& vn : rs) if (endsWith(vn, "+0x10")) vtnameSet(addrOf(vn), vn, false);
         for (auto& p : all_vtables()) vtnameSet(p.first, p.second, true);
@@ -1349,7 +1414,7 @@ int main(int argc, char** argv) {
         for (auto& kv : byaddr) if (in_text(kv.first) && !pset.count(kv.first)) lf.insert(kv.first);
         leafs.assign(lf.begin(), lf.end());
     }
-    out.push_back("# platendoos signatures from rekordbox.exe " + BUILD + " (tools/win/makesigs.py)");
+    out.push_back("# platendoos signatures from rekordbox.exe " + BUILD + " (tools/win/makesigs.cpp)");
     out.push_back("build " + BUILD);
 
     // ---- the chunks of the Windows analysis (win_chunks.txt: "va size root", hex)
@@ -1657,9 +1722,11 @@ int main(int argc, char** argv) {
         const string* like = likeOf(key);
         KR an;
         if (hasA) an = disp_anchors(a, value, 3, like);
-        if (an.empty() && !like) {
+        // the other functions the verification names, through the pinned instruction if the field has a pin (a read
+        // through the stack pointer elsewhere is a local, not the field: usbphrases' row type, 7.3.0)
+        if (an.empty() && (!like || hasA)) {
             auto vn = vnotes.find({fn, value});
-            an = anchors_in(vn == vnotes.end() ? set<i64>() : vn->second, value);
+            an = anchors_in(vn == vnotes.end() ? set<i64>() : vn->second, value, like);
         }
         // a pinned field read in a function the table has no address for (ListViewSorter::compareElements): only in
         // the function its verification names as "win_fn", and only through the pinned instruction

@@ -1,0 +1,62 @@
+build 6B07A990-6816000
+# rekordbox 7.3.0 (Windows, 7.3.0.0379): what its code changed since 7.2.19 where patcher/retable.h can't find it
+# from 7.2.19's signatures, or found it wrong. Each line was checked on 2026-12-03 by disassembling 7.2.20 and 7.3.0
+# side by side (same instructions with addresses masked, unless a line says otherwise); the scanner's other
+# function names were compared the same way (all 418 the same code or explained). tools/win/addtable.py merges these
+# lines into the scanned table (see its header for the command). Addresses are rvas, as in every table.
+
+# analyzer. DatabaseMediator::analyzeCollectionLoad (7.2.20: 2018060) is 2063fb0: the same code, one call less (a
+# free MSVC no longer makes) and other registers, so its loose prologue line can't tell it from 24fdb30, which has
+# the same pushes and frame (the scanner leaves the name out since its hook sites vote for 2063fb0). The row's
+# database id is still read as "mov edx,[rdi+8]" (206405e). Its two AnalysisSettingWindow::show calls (7.2.20:
+# 20180e6, 2018197 -> the 0x15-byte wrapper 1e416b0) are 2064027 and 20640d4 -> 1e8c3b0, the same wrapper with the
+# same eight callers (addAnalysis and the five analyzeCollectionTrack* among them).
+addr __ZN2db16DatabaseMediator21analyzeCollectionLoadERKNS_12RowDataTrackEb 2063fb0
+off __ZN2db16DatabaseMediator21analyzeCollectionLoadERKNS_12RowDataTrackEb|ldr x20|1 8
+hook load_askSettings0 call 2064027 1e8c3b0
+hook load_askSettings1 call 20640d4 1e8c3b0
+
+# analyzer, coll_cancel. execAnalyzeCollection (7.2.20: 20168a0, here 2062730) still calls CAnalyzerIF::
+# cancel_analyze(long) (12b20f0) once per queued track that needs it, but MSVC now inlines the CAnalyzerIF singleton
+# getter on one path and duplicates the call's tail: four call sites for the one call of 7.2.20 (2016e64), each with
+# rcx = the analyzer and edx = the track id (or 0, as 7.2.20's "xor edx,edx" path). The macOS build still has one.
+hook coll_cancel call 2062bfc 12b20f0
+hook coll_cancel call 2062df2 12b20f0
+hook coll_cancel call 2062e01 12b20f0
+hook coll_cancel call 2062e56 12b20f0
+
+# analyzer, itunes_reading. iTunesBridge::isReadingMusinApp is "xor al,al; ret" on Windows (7.2.20: 1f51810, here
+# 1f9cb90), called once, from execAnalyze (2065bb0) at 2066adb after the same test (7.2.20: 201ab7d). The scanner's
+# fallback line (a jne + call in execAnalyze) picks 12bf6c0 instead, which is the CAnalyzerIF singleton getter: 7.3.0
+# made the original jne a short one.
+wrong addr __ZN2db12iTunesBridge17isReadingMusinAppEv 12bf6c0
+addr __ZN2db12iTunesBridge17isReadingMusinAppEv 1f9cb90
+hook itunes_reading call 2066adb 1f9cb90
+
+# spotifyapi. Service::getPlaylistTracks and getLookupTracks are 7.2.20's code (7.2.20: 2fc6ca0, 2fc7020; see that
+# build's .add): 30a98a0 (its request function 312bca0 builds "/v2/experiences/" like 7.2.20's 30490a0) and 30a9c20
+# (request 312aed0, "/v2/experiences/lookup"). 30a8af0 has the same code as getPlaylistTracks but calls the search
+# request (312ac10, "/v2/experiences/search"). The lock is still taken once around the request through the import
+# slots 36d5818 / 36d5850 (EnterCriticalSection / LeaveCriticalSection; their unbound values minus the image base).
+addr __ZN9streaming7spotify7Service17getPlaylistTracksERKN4juce6StringEii 30a98a0
+addr __ZN9streaming7spotify7Service15getLookupTracksERKN4juce11StringArrayEii 30a9c20
+hook sp_tracks_enter icall 30a9939 -139ffa508
+hook sp_tracks_exit icall 30a9980 -139ffa472
+hook sp_lookup_enter icall 30a9cb8 -139ffa508
+hook sp_lookup_exit icall 30a9cfb -139ffa472
+
+# spotifyfix, the client token: the same two sites as 7.2.20 (305f432, 3061e90), the same code around them
+# ("cmp byte [r8+0xc2],0; je; lea rdx,[callback]; call 1ab5"), the callback 3146d30 the same code as 7.2.20's
+# 3064130, and the token request at 1ab5 unchanged (the Spotify library's code).
+hook spotify_token_set call 3142032 1ab5
+hook spotify_token_set call 3144a90 1ab5
+
+# spotifyfix, the logout guard. Service::requestLogOut is 30b2070: the same code as 7.2.20's 2fcf470, still slot 0xb0
+# of Service's vtable (59f1e68; the slots around it in the same order as 7.2.20's).
+addr __ZN9streaming7spotify7Service13requestLogOutEv 30b2070
+off __ZTVN9streaming7spotify7ServiceE|vt:__ZN9streaming7spotify7Service13requestLogOutEv|0 b0
+
+# stemcache. The function that asks isSeparatableUri (2e8f630) first, AudioPartSeparator::checkAndPrepare on the Mac,
+# is 2ef3b40 (7.2.20: 2e0ec70, the same code: uri at +0x228, model at +0x230); the other seven callers are hooked or
+# were not hooked in 7.2.20 either (2e9e650 = 7.2.20's 2db96b0).
+hook stem_sep4 call 2ef3b71 2e8f630

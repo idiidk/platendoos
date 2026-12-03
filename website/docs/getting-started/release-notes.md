@@ -5,6 +5,22 @@ What changed per release, for people using platendoos. Downloads are on the
 installed platendoos in place (see [Installation](./installation#after-a-rekordbox-update)).
 
 
+## 0.8.0 (2026-12-03)
+
+- **Played marks for tracks from a USB stick** (new mod **usbplayed**; macOS and Windows). In Performance mode a track
+  played straight from a USB stick now gets rekordbox's played colour in the stick's track lists, as a track played
+  from the collection does: by rekordbox's own rule (played for the played time set in Preferences > Browse), in every
+  list of the stick that has it, and gone again with rekordbox's own reset (Preferences > View). Nothing is imported or
+  written to your collection or the stick; the marks are remembered across restarts (`usbplayed_keep=0`: this session
+  only). Tested with a real stick on macOS and Windows. Asked for in
+  [issue #2](https://github.com/idiidk/platendoos/issues/2).
+- **rekordbox 7.3.0 supported** (macOS and Windows): every mod was run on it, and the Windows patcher carries a
+  hand-checked table for it. 7.2.19 and 7.2.20 keep working.
+- **platendoos no longer closes by itself a few seconds after starting** (macOS). rekordbox 7.2.20 checks its own
+  signature at startup and quits quietly when the app's files changed after signing, which an update of the mods does.
+  That one check now passes when only the mods' files changed; every other signature check is left as it is.
+<!--@private rn-080-spotify-->
+
 ## 0.7.8 (2026-12-01)
 
 - **The Preferences window stays in front** (**badge**; macOS). Choosing another audio device in it (and other

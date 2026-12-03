@@ -1,5 +1,5 @@
 # The function chunks of the Windows analysis (win.pkl, from tools/win/match) as text, for the C++ makesigs
-# (tools/win/makesigs.cpp reads <workdir>/win_chunks.txt; the Python makesigs reads win.pkl itself).
+# (tools/win/makesigs.cpp reads <workdir>/win_chunks.txt).
 #   python3 -I tools/win/winchunks.py [workdir]        (default ~/rbwin; writes <workdir>/win_chunks.txt)
 import os, pickle, sys
 

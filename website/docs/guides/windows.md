@@ -86,7 +86,7 @@ A newly loaded, never-analysed track shows its waveforms and rekordbox's beat gr
 
 ## A new rekordbox version
 
-Every rekordbox build for Windows needs its own address table. The patcher carries tables for 7.2.19 and 7.2.20;
+Every rekordbox build for Windows needs its own address table. The patcher carries tables for 7.2.19, 7.2.20 and 7.3.0;
 for another version it makes one on the spot from the signatures it carries, says how many parts it found, and the
 mods missing one are off. Run the patcher again after every rekordbox update.
 

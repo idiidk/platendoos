@@ -51,8 +51,8 @@ The table is made by matching the two builds (tools in `tools/win/match/`):
 
 **A rekordbox update without a table**: the patcher makes one itself (`patcher/retable.h`) from signatures of
 the verified build, so the mods carry over as far as the new build's code is unchanged:
-- `build/makesigs <rekordbox.exe> <its .tbl> > tools/win/sigs/rekordbox-<build>.sig` (about 3 seconds; the C++
-  port of `tools/win/makesigs.py`, same output; build it with `clang++ -std=c++17 -O2 -I/opt/homebrew/include
+- `build/makesigs <rekordbox.exe> <its .tbl> > tools/win/sigs/rekordbox-<build>.sig` (about 3 seconds; the line
+  kinds are listed at the top of `tools/win/makesigs.cpp`; build it with `clang++ -std=c++17 -O2 -I/opt/homebrew/include
   -L/opt/homebrew/lib -lcapstone -o build/makesigs tools/win/makesigs.cpp`, capstone from Homebrew). It reads
   `~/rbwin/win_chunks.txt`: `python3 -I tools/win/winchunks.py` writes it from win.pkl. The Python original
   (about 14 minutes; capstone, pefile, numpy) stays as the reference; the line format is at its top. Regenerate

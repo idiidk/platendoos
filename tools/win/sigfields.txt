@@ -1,6 +1,6 @@
 # Table fields that makesigs should find only through particular instructions (a common displacement like 0xa8 is
 # read by other instructions in the same function too): <table key, spaces as ~> <regex for "mnemonic operands">.
-# Read by tools/win/makesigs.py. A field without a line here is anchored on any instruction with its value.
+# Read by tools/win/makesigs.cpp. A field without a line here is anchored on any instruction with its value.
 # analyzer.cpp: CBeatAnalyzeThread job flags and the track-info vtable slots (tools/win/verify/analyzer.out.json)
 __ZN8analyzer18CBeatAnalyzeThread7analyzeEv|win:info~slot~keyById|0 mov r8, qword ptr \[rax \+ 0xa8\]
 __ZN8analyzer18CBeatAnalyzeThread7analyzeEv|win:info~slot~keyFromInfo|0 mov r8, qword ptr \[rax \+ 0x188\]
@@ -17,3 +17,8 @@ __ZN8analyzer18CBeatAnalyzeThread7analyzeEv|win:reader~setPosition~slot|0 mov r8
 __ZN6browse14ListViewSorter15compareElementsEii|ldr~x0|0 ^mov rcx, qword ptr \[r\w+ \+ 8\]$
 __ZN6browse14ListViewSorter15compareElementsEii|add~x19|0 ^lea r\w+, \[r\w+ \+ 0x10\]$
 __ZN6browse14ListViewSorter15compareElementsEii|ldr~x19|1 ^cmp dword ptr \[r\w+ \+ 0x60\], 0$
+# usbphrases.cpp: the row's type and flag word, read in getSongStructInfo only through the stack row ([rsp+0x70]):
+# anchored on the other functions its verification names, but never on a stack slot that has the same displacement
+# (7.3.0 moved DatabaseMediator::overwrite_export's locals: lea r9,[rsp+0x50] became +0x58) (tools/win/verify/usbphrases.out.json)
+__ZN2db16DatabaseMediator17getSongStructInfoEjRN8analyzer14SongStructInfoE|ldr|2 \[r(?!sp\b|bp\b)\w+ \+ 0x50\]
+__ZN2db16DatabaseMediator17getSongStructInfoEjRN8analyzer14SongStructInfoE|win:row~flags~dword|0 \[r(?!sp\b|bp\b)\w+ \+ 0x400\]

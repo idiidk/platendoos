@@ -9,7 +9,7 @@
 /models/*
 !/models/README.md
 
-# Windows address tables and signatures, made from rekordbox.exe (tools/win/maketable.py, makesigs.py)
+# Windows address tables and signatures, made from rekordbox.exe (tools/win/maketable.py, build/makesigs from tools/win/makesigs.cpp)
 /tools/win/tables/
 /tools/win/sigs/
 

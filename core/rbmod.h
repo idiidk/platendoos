@@ -123,6 +123,13 @@ uintptr_t symbol(const char* name);                          // 0 if none
 // Only for a pointer the mod made the mac way: one rekordbox's Windows code hands over (e.g. getMixerState's
 // IDjMixerState) already points at the subobject that Windows function takes.
 intptr_t thisDelta(const Addr& a);
+#ifdef _WIN32
+// The slot of method fn (its address) in a class's MSVC vtable for its subobject at `delta` (vt: the class's primary
+// vtable Addr, the mac __ZTV symbol). A method overriding a virtual of a secondary base (mac: a __ZThn<N>_ thunk) sits
+// only in that base's vtable on Windows; it is found by scanning rekordbox's read-only data for the method's address
+// and taken only where the vtable's RTTI locator names the class and that offset (nullptr if none, or twice).
+void** msvcVtableSlot(const Addr& vt, uintptr_t fn, intptr_t delta);
+#endif
 uint32_t insn(uintptr_t a);
 uintptr_t callSite(const char* caller, const char* target, int nth);  // the nth "bl target" in caller, 0 if none
 uintptr_t adrpAddBefore(uintptr_t site, int reg);            // address put in x<reg> by adrp + add just before site

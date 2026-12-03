@@ -263,39 +263,7 @@ template <class F> static bool swap(const Addr& vt, const Offset& slot, F mine, 
     return swapSlot((void**)(at<char*>(vt) + 0x10 + slot), mine, orig);
 }
 #else
-// The slot of method fn in the class's vtable for its subobject at `delta` (vt: the class's primary vtable Addr).
-// MSVC puts a vtable's RTTI complete object locator {signature 1, subobject offset, cd offset, type descriptor,
-// hierarchy, self} in the word before it, all image-relative; the slot is found by scanning rekordbox's read-only
-// data for the method's address, and only taken when the vtable it is in is that class's at that offset.
-static void** vtableSlot(const Addr& vt, uintptr_t fn, intptr_t delta) {
-    auto* col = *(const uint32_t**)(at<char*>(vt) + 0x10 - 8);
-    if (!col || col[0] != 1) return nullptr;
-    char* base = (char*)col - col[5];
-    auto* dos = (IMAGE_DOS_HEADER*)base;
-    auto* nt = (IMAGE_NT_HEADERS64*)(base + dos->e_lfanew);
-    char *ro = nullptr, *roEnd = nullptr;
-    IMAGE_SECTION_HEADER* sec = IMAGE_FIRST_SECTION(nt);
-    for (int i = 0; i < nt->FileHeader.NumberOfSections; i++)
-        if (!memcmp(sec[i].Name, ".rdata", 7)) ro = base + sec[i].VirtualAddress, roEnd = ro + sec[i].Misc.VirtualSize;
-    if (!ro) return nullptr;
-    auto isLocator = [&](uintptr_t w) {
-        if (w < (uintptr_t)ro || w + 24 > (uintptr_t)roEnd || (w & 3)) return false;
-        auto* c = (const uint32_t*)w;
-        return c[0] == 1 && (char*)w - base == (intptr_t)c[5];
-    };
-    void** found = nullptr;
-    for (auto** p = (void**)(((uintptr_t)ro + 7) & ~(uintptr_t)7); (char*)(p + 1) <= roEnd; p++) {
-        if ((uintptr_t)*p != fn) continue;
-        void** q = p - 1;  // back to the vtable's start: the locator before it (the slots point into code)
-        while (q >= (void**)ro && p - q < 512 && !isLocator((uintptr_t)*q)) q--;
-        if (q < (void**)ro || !isLocator((uintptr_t)*q)) continue;
-        auto* c = (const uint32_t*)*q;
-        if (c[3] != col[3] || (intptr_t)c[1] != delta) continue;  // another class's, or another subobject's
-        if (found) return nullptr;                                  // (twice: not sure which)
-        found = p;
-    }
-    return found;
-}
+static void** vtableSlot(const Addr& vt, uintptr_t fn, intptr_t delta) { return msvcVtableSlot(vt, fn, delta); }
 #endif
 
 static void init() {

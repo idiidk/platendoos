@@ -525,6 +525,16 @@ Phrases from USB sticks: A track loaded straight from a USB stick shows its phra
 |---|---|---|
 | `usbphrases` | `1` | `0` switches the mod off, `1` on. Applies after a restart of rekordbox. |
 
+### usbplayed
+
+Played marks for USB tracks: A track played straight from a USB stick gets rekordbox's played colour in the stick's lists, as a collection track does (Performance mode). Nothing is written to your collection or the stick. [More →](/mods/usbplayed)
+
+| Option | Default | Meaning |
+|---|---|---|
+| `usbplayed` | `1` | `0` switches the mod off, `1` on. Applies after a restart of rekordbox. |
+| `usbplayed_keep` | `1` | Remember played tracks after a restart. As rekordbox does for collection tracks. Off: the marks last until rekordbox quits. (1 on, 0 off) |
+| `usbplayed_log` | `0` | Log each countdown and list update (1 on, 0 off) |
+
 ### xfadelock
 
 Crossfader lock: A small lock next to the on-screen crossfader holds it exactly in the middle. [More →](/mods/xfadelock)

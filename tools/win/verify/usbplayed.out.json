@@ -1,0 +1,71 @@
+[
+ {
+  "item": "__ZN2db21rekordboxDBController20clearAllPlayedStatusEv",
+  "kind": "sym",
+  "verdict": "ok",
+  "win": "0x1421847b0",
+  "confidence": "high",
+  "why": "usbplayed (7.2.19). Leaf, mac's exactly: state [rcx+0x44] must be 0 or 3, row cache [rcx+0x88] (juce::Array<RowDataTrack*>*, count [+0xc]), loop clears bit 3 (test byte [row+0x3f8],8 / and ~8) of every cached row, returns whether one was set. Reached from DatabaseIF::clearAllDjPlayedStatus 0x141f33c70 (mov rcx,[rcx]; jne 0x141f53500) -> DatabaseMediator::clearAllDjPlayedStatus 0x141f53500: mainDBController 0x142020260 then this call, then removeSelector(1, 0) and notifyTrackListModified as mac"
+ },
+ {
+  "item": "__ZN30ViewBrowsePlayedColorComponent13buttonClickedEPN4juce6ButtonE",
+  "kind": "sym",
+  "verdict": "ok",
+  "win": "0x141d8c5e0",
+  "confidence": "high",
+  "why": "usbplayed (7.2.19). Slot 1 of ViewBrowsePlayedColorComponent's juce::Button::Listener vtable 0x143bead38 (its RTTI locator 0x1458bb2f0: subobject offset 0xf0, mac __ZThn240_; slot 0 the destructor thunk, slot 2 Listener::buttonStateChanged). this = the subobject (lea rdx,[rcx-0xf0]). Reset button branch: two juce::AlertWindow::showOkCancelBox calls 0x142b7b5c0 (synchronous, bool in al), the first (ApplicationMode link) -> DatabaseIF::clearAllLinkPlayedStatus 0x141f33c90, the second (isMode(2)) -> DatabaseIF::clearAllDjPlayedStatus 0x141f33c70; the other button: Value -> bool, SettingIF played-colour setters, as mac. The primary vtable 0x143beaba0 has no buttonClicked slot (MSVC)"
+ },
+ {
+  "item": "O_historyId",
+  "kind": "offset",
+  "fn": "__ZN6djplay8UiPlayer18PlayHistoryManager13timerCallbackEv",
+  "kind_recipe": "ldr x19",
+  "nth": 0,
+  "verdict": "ok",
+  "win_fn": "0x1425a2130",
+  "value": "0x2c",
+  "confidence": "high",
+  "why": "usbplayed (7.2.19). timerCallback 0x1425a2130 (rbx = this): cmp dword [rbx+0x2c],0 (the loaded track's id); jbe out; cmp dword [rbx+0x30],2; je out; DatabaseIF::addTrackToPlayHistory(edx = [rbx+0x2c]); then qword [rbx+0x2c] = 0. Same as mac"
+ },
+ {
+  "item": "O_historyType",
+  "kind": "offset",
+  "fn": "__ZN6djplay8UiPlayer18PlayHistoryManager13timerCallbackEv",
+  "kind_recipe": "ldr x19",
+  "nth": 1,
+  "verdict": "ok",
+  "win_fn": "0x1425a2130",
+  "value": "0x30",
+  "confidence": "high",
+  "why": "usbplayed (7.2.19). timerCallback 0x1425a2130: cmp dword [rbx+0x30],2 (browse type: 2 = a device, then no play history), as mac's ldr w8,[x19,#0x30]; cmp w8,#2"
+ },
+ {
+  "item": "O_ctlState",
+  "kind": "offset",
+  "fn": "__ZN2db21rekordboxDBController20clearAllPlayedStatusEv",
+  "kind_recipe": "ldr",
+  "nth": 0,
+  "verdict": "ok",
+  "win_fn": "0x1421847b0",
+  "value": "0x44",
+  "confidence": "high",
+  "why": "usbplayed (7.2.19). clearAllPlayedStatus 0x1421847b0: mov eax,[rcx+0x44]; test eax,eax; je; cmp eax,3; jne -> return false (mac ldr w8,[x0,#0x44]; cmp 3; ccmp 0)"
+ },
+ {
+  "item": "O_ctlCache",
+  "kind": "offset",
+  "fn": "__ZN2db21rekordboxDBController20clearAllPlayedStatusEv",
+  "kind_recipe": "ldr",
+  "nth": 1,
+  "verdict": "ok",
+  "win_fn": "0x1421847b0",
+  "value": "0x88",
+  "confidence": "high",
+  "why": "usbplayed (7.2.19). clearAllPlayedStatus 0x1421847b0: mov rdx,[rcx+0x88]; test rdx,rdx; then count dword [rdx+0xc], rows [rdx] (mac ldr x10,[x0,#0x88]; ldr w8,[x10,#0xc])"
+ },
+ {
+  "item": "NOTE usbplayed: the deck of a PlayHistoryManager (Windows)",
+  "kind": "note",
+  "why": "UiPlayer::createObject's inlined part 0x14254ddb0: operator new(0x38), then by the UiPlayer's deck [rdi+0x458]: 0 -> PlayHistoryManager(1), 1 -> 2, 2 -> 3, 3 -> 4, else r12d (0); stored at UiPlayer+0x5c8 (mac +0x5f8). The ctor 0x1425a2070 stores edx at +0x28. So +0x28 is ePlayerID + 1 on Windows too (mac: csinc w1,wzr,w8,hs): analyzer's rbm_history_add subtracts 1 on both."
+ }
+]

@@ -31,7 +31,13 @@ namespace fs = std::filesystem;
 namespace {
 
 const char* kTestedBuild = "6A97B2E4-6573000";  // rekordbox 7.2.19 (core/image_win.cpp)
-const char* kCheckedBuild = "6AFC1795-66AA000";  // rekordbox 7.2.20: every mod was run on it with its shipped table
+// Later builds every mod was run on with its shipped table (core/image_win.cpp checkedBuild): build -> version
+const std::pair<const char*, const char*> kCheckedBuilds[] = {{"6AFC1795-66AA000", "7.2.20"}, {"6B07A990-6816000", "7.3.0"}};
+const char* checkedVersion(const std::string& build) {
+    for (auto& [b, v] : kCheckedBuilds)
+        if (build == b) return v;
+    return nullptr;
+}
 const wchar_t* kUninstallKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\platendoos";
 
 std::wstring wide(const std::string& s) {
@@ -296,7 +302,7 @@ bool invertedIcon(const fs::path& exe, const fs::path& out) {
 }
 
 // A table for a build platendoos has none for, made from the signatures of a build it has one for
-// (rbmods\sigs\*.sig, tools/win/makesigs.py): the best of them. Kept per build, find() runs again after an install.
+// (rbmods\sigs\*.sig, tools/win/makesigs.cpp): the best of them. Kept per build, find() runs again after an install.
 struct Made { retable::Result r; std::string sig; };
 Made makeTable(const fs::path& exe, const std::string& build) {
     static std::map<std::string, Made> cache;
@@ -443,14 +449,14 @@ Target find() {
     else if (!t.table.empty()) add("warn", "Build", t.build + ": platendoos has no table for it, made one from " + made.sig);
     else if (haveTable && text.find("made by the patcher") != std::string::npos)  // (this is the installed copy)
         add("warn", "Build", t.build + ": not the tested build; its table was made by the patcher");
-    else if (haveTable && t.build == kCheckedBuild) add("ok", "Build", "rekordbox 7.2.20: every mod was run on it (" + t.build + ")");
+    else if (haveTable && checkedVersion(t.build)) add("ok", "Build", std::string("rekordbox ") + checkedVersion(t.build) + ": every mod was run on it (" + t.build + ")");
     else if (haveTable) add("warn", "Build", t.build + ": not the tested build, but platendoos has a table for it");
     else add("fail", "Build", t.build + ": platendoos doesn't know this rekordbox build yet");
     if (!haveTable) say("fail", "platendoos doesn't support this rekordbox version (" + t.version + ") yet. Ask for an updated patcher.");
     else if (!t.table.empty())
         say("warn", "platendoos wasn't made for this rekordbox version (" + t.version + "). It found " + std::to_string(made.r.found) +
                         " of the " + std::to_string(made.r.total) + " parts of rekordbox it uses, so some mods may be off (see the list below). An updated patcher may have them all.");
-    else if (!t.tested && t.build != kCheckedBuild) say("warn", "platendoos hasn't been tested with this rekordbox version yet.");
+    else if (!t.tested && !checkedVersion(t.build)) say("warn", "platendoos hasn't been tested with this rekordbox version yet.");
     if (haveTable)
         add(t.table.empty() ? "ok" : "warn", "Address table", std::to_string(hooks) + " hook sites, " + std::to_string(addrs) + " addresses, " + std::to_string(offs) + " fields" +
             (t.table.empty() ? "" : " (made here: " + std::to_string(made.r.found) + " of " + std::to_string(made.r.total) + " parts found)"));

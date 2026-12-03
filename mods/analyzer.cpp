@@ -93,14 +93,14 @@ static const Addr A_isRunning{"__ZN8analyzer11CAnalyzerIF9isRunningEl"};  // ana
 static const Addr A_dataPathVptr{"__ZTV8DataPath", 0x10};  // DataPath's vtable pointer
 static const Addr A_isDownloaded{"__ZNK8DataPath12IsDownloadedEv"};  // DataPath::IsDownloaded()
 static const size_t    S_rowDataTrack    = 0x4e0;
-static const Offset O_rowId{0x8, "__ZN2db16DatabaseMediator21analyzeCollectionLoadERKNS_12RowDataTrackEb", "ldr x20", 1};  // RowDataTrack: database id
+static const Offset O_rowId{0x8, "__ZNK2db12RowDataTrack5refIDEv", "add x0", 0};  // RowDataTrack: database id (refID() returns its address; 7.3.0 rewrote analyzeCollectionLoad)
 static const Offset O_rowStatusLow{0x3fc, "__ZN2db21rekordboxDBController16getAnalyzeStatusEjRNS_14sAnalyzeStatusEPNS_12RowDataTrackE", "ldr x20", 2};  // RowDataTrack: analyse status, low byte (signed: < 0 = streaming data)
 static const Offset O_dataPathString{0x10, "__ZNK8DataPath12IsDownloadedEv", "add x19", 0};  // DataPath: the path (juce::String)
 static const Offset V_dataPathIsDownloaded{0xb8, "__ZTV8DataPath", "vt:__ZNK8DataPath12IsDownloadedEv", 0};  // DataPath vtable: IsDownloaded
 static const Offset V_sourcePath{0x28, "__ZTVN8analyzer10DataSourceE", "vt:__ZNK8analyzer10DataSource7GetPathEv", 0};  // DataSource vtable: path (juce::String const&)
 static const Offset O_threadId{0x258, "__ZN8analyzer18CBeatAnalyzeThread7analyzeEv", "ldr x20", 12};  // CBeatAnalyzeThread: track id
 static const Offset O_threadInfo{0x2a0, "__ZN8analyzer18CBeatAnalyzeThread7analyzeEv", "ldr x20", 3};  // CBeatAnalyzeThread: track-info interface
-static const Offset O_historyDeck{0x28, "__ZN6djplay8UiPlayer18PlayHistoryManagerC1Ei", "str x0", 1};  // UiPlayer::PlayHistoryManager: deck (ePlayerID)
+static const Offset O_historyDeck{0x28, "__ZN6djplay8UiPlayer18PlayHistoryManagerC1Ei", "str x0", 1};  // UiPlayer::PlayHistoryManager: deck, ePlayerID + 1 (UiPlayer::createObject passes it so; 0 for ePlayerID >= 4)
 static const Offset O_uiPlayerDeck{0x450, "__ZN6djplay8UiPlayer17onBeatGridChangedEPN6rbxfrm14IControlClientERKNS1_14IDjPlayerStateE", "ldr x0", 1};  // djplay::UiPlayer: deck (ePlayerID)
 
 struct Slot {
@@ -982,7 +982,7 @@ extern "C" void rbm_hook_analyze_completed(const char* player, unsigned id, long
 
 // PlayHistoryManager::timerCallback -> DatabaseIF::addTrackToPlayHistory(id); x19 is the manager (rbx on x86_64).
 extern "C" void rbm_history_add(void* db, unsigned id, const char* manager) {
-    int ch = *(const int*)(manager + O_historyDeck);
+    int ch = *(const int*)(manager + O_historyDeck) - 1;  // the manager keeps ePlayerID + 1
     if (g_on && ch >= 0 && ch < 8 && !g_owned[ch].empty()) {
         std::string p = deckPath(ch);
         if (p.empty() || p == g_owned[ch]) {

@@ -1,4 +1,4 @@
-# The Windows tables' verification data for one edition (docs/editions.md): what maketable.py and makesigs.py read.
+# The Windows tables' verification data for one edition (docs/editions.md): what maketable.py reads (makesigs.cpp reads the same files itself).
 #   - verify/*.out.json from tools/win/verify (kept with the code) and the work dir (~/rbwin: a newer batch that isn't
 #     in the repository yet; a file there replaces the repository's of the same name);
 #   - overrides.json's "drop" (the work dir's, else the repository's);
