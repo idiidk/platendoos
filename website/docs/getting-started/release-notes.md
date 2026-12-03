@@ -5,6 +5,13 @@ What changed per release, for people using platendoos. Downloads are on the
 installed platendoos in place (see [Installation](./installation#after-a-rekordbox-update)).
 
 
+## 0.8.1 (2026-12-03)
+
+- **The chip no longer warns about swap that is left over** (**audiomem**; macOS). It said "this Mac is short of
+  memory" whenever 2 GB or more of swap was in use, but macOS leaves swapped memory there long after a shortage ended.
+  Now it says so only while the Mac is short of memory now: macOS's memory pressure is up, or it is writing memory out
+  to swap.
+
 ## 0.8.0 (2026-12-03)
 
 - **Played marks for tracks from a USB stick** (new mod **usbplayed**; macOS and Windows). In Performance mode a track

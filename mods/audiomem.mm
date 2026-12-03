@@ -26,8 +26,9 @@
 // heap) can still be away when it is needed. On a Mac that swaps heavily a larger buffer size in rekordbox's audio
 // settings (256 or 512) is the wider margin: most of the waits are shorter than 5 ms.
 // The log says what was pinned and, once a minute while it happens, how much deck audio had to be brought back.
-// From 2 GB of swap in use the chip says so (rbmod.h "needs attention"): a warning, a problem while deck audio has
-// had to be brought back in the last two minutes.
+// From 2 GB of swap in use the chip says so (rbmod.h "needs attention") while the Mac is short of memory now
+// (macOS's pressure level warning or critical, or memory being written out to swap): a warning, a problem while deck audio
+// has had to be brought back in the last two minutes. Old swap alone (it stays after a shortage) says nothing.
 //   config: audiomem=0 to disable (restart)
 //           audiomem_fx=0 | audiomem_decks=0 | audiomem_code=0 | audiomem_lazy=0   one part off (restart)
 //           audiomem_ahead=20      seconds of audio kept ready ahead of a playing deck
@@ -344,6 +345,18 @@ double swapUsedGb() {
     return sysctlbyname("vm.swapusage", &x, &n, nullptr, 0) == 0 ? x.xsu_used / 1073741824.0 : 0;
 }
 
+// macOS's own memory pressure level: 1 normal, 2 warning, 4 critical (what Activity Monitor's graph shows).
+int pressureLevel() {
+    int level = 0; size_t n = sizeof level;
+    return sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &n, nullptr, 0) == 0 ? level : 0;
+}
+
+// Pages written out to swap since the Mac started.
+uint64_t swapOuts() {
+    vm_statistics64_data_t v; mach_msg_type_number_t n = HOST_VM_INFO64_COUNT;
+    return host_statistics64(mach_host_self(), HOST_VM_INFO64, (host_info64_t)&v, &n) == KERN_SUCCESS ? v.swapouts : 0;
+}
+
 void summary(const char* when) {
     size_t bufs, bytes = 0;
     {
@@ -382,12 +395,21 @@ void keeper() {
             lastBack = b, backAt = now(), takenAt = now();
         } else if (now() - backAt > 60) lastBack = b, backAt = now();
         if (now() - swapAt >= 30) {  // (a sysctl: cheap, but there is no need for it more often)
+            // Swap in use alone says little: macOS leaves swapped pages where they are until they are needed, so
+            // after a heavy hour the number stays up long after the shortage ended (12-03: 3.7 GB with pressure
+            // normal). Short of memory now = macOS says so (pressure warning or critical), or it writes memory out to
+            // swap (over 8 MB in the last 30 s), or deck audio was taken. Pages read back alone are old swap being
+            // paid back as apps touch it (12-03: 7 MB in 30 s read back, nothing written out, pressure normal).
+            static uint64_t lastOuts = swapOuts();
+            uint64_t outs = swapOuts();
+            bool swapping = outs - lastOuts > (8u << 20) / kPage;
+            lastOuts = outs;
             swapAt = now();
             double swap = swapUsedGb();
             char text[96];
             snprintf(text, sizeof text, "%.1f GB of swap in use: this Mac is short of memory", swap);
             bool taken = now() - takenAt < 120;
-            if (swap >= 2)
+            if (swap >= 2 && (taken || swapping || pressureLevel() >= 2))
                 attention::raise("audiomem.swap", taken ? attention::Problem : attention::Warn, text,
                                  taken ? "macOS took deck audio out of memory: close other apps, or set a larger audio buffer (256 or 512) in rekordbox."
                                        : "Close other apps before a set: audio is the first thing to notice.",
@@ -404,7 +426,10 @@ void init() {
     int a = opt::ahead.integer();
     g_ahead = a < 2 ? 2 : a > 120 ? 120 : a;
     double swap = swapUsedGb();
-    if (swap >= 2) logf("audiomem: %.1f GB of swap in use: this Mac is short of memory, and audio is the first thing to notice. Closing other apps before a set helps", swap);
+    if (swap >= 2 && pressureLevel() >= 2)
+        logf("audiomem: %.1f GB of swap in use: this Mac is short of memory, and audio is the first thing to notice. Closing other apps before a set helps", swap);
+    else if (swap >= 2)
+        logf("audiomem: %.1f GB of swap in use, left from before (memory pressure normal): not a shortage now", swap);
     std::thread(keeper).detach();
 }
 

@@ -38,7 +38,9 @@ Measured with 3 GB of other memory in use on top:
 
 ## When the log warns
 
-When the log says `audiomem: N GB of swap in use`, close other apps before a set. A larger buffer size in
+When the chip or the log says `N GB of swap in use: this Mac is short of memory`, close other apps before a set. It
+says so only while the Mac is short of memory now (macOS's memory pressure up, or memory being written out to swap):
+swap left over from earlier stays in use long after a shortage ended, and on its own isn't a reason to worry. A larger buffer size in
 rekordbox's audio settings (256 or 512 instead of 128) gives more margin too: four in five of the waits are shorter
 than 5.8 ms. The log also says, once a minute while it happens, how much deck audio had to be brought back.
 
