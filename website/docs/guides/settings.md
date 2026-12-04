@@ -223,6 +223,7 @@ DDJ-FLX4: Four decks and stems on a DDJ-FLX4, on SHIFT combinations the controll
 | `flx4_log` | `0` | Log every MIDI message (1 on, 0 off) |
 | `flx4_meterlog` | `0` | Log the level meters (1 on, 0 off) |
 | `flx4_mixer` | *(empty)* | Mixer channels (empty: Follow the decks; fixed: Stay on decks 1 and 2) |
+| `flx4_move` | `1` | SHIFT + the other side's LOAD moves a playing track there. The track playing on the SHIFT side continues on a free deck of the other side without a break; the first deck is unloaded. (1 on, 0 off) (macOS only) |
 | `flx4_shift_load` | *(empty)* | SHIFT + LOAD. Unloading a deck from the controller (rekordbox has no unload in its MIDI mapping): a deck that plays a turntable or other input (linein) then plays it again. (empty: Unloads a deck set to play an input, else rekordbox's own; unload: Unloads the deck; rekordbox: rekordbox's own (Related tracks / Browse view)) |
 
 ### fontcache <span class="pd-tag">mac</span>
@@ -488,6 +489,14 @@ Faster reading: Reads a track's audio faster during analysis. [More →](/mods/s
 |---|---|---|
 | `streamio` | `1` | `0` switches the mod off, `1` on. Applies after a restart of rekordbox. |
 | `streamio_phrase` | `1` | Reuse the audio for phrase analysis (1 on, 0 off) |
+
+### syncrate <span class="pd-tag">mac</span>
+
+Sync rate follows the master: A synced deck that dropped to half or double tempo goes back by itself once the master's tempo allows it. [More →](/mods/syncrate)
+
+| Option | Default | Meaning |
+|---|---|---|
+| `syncrate` | `1` | `0` switches the mod off, `1` on. Applies after a restart of rekordbox. |
 
 ### tfpool
 

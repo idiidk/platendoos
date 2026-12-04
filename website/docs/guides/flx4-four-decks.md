@@ -19,6 +19,7 @@ on SHIFT combinations it doesn't use itself.
 | **SHIFT + LOOP IN** | STEMS pads: 1–4 turn vocal, inst, bass and drums on and off (lit while playing), 5–8 pick the stems the beat FX applies to. Again, or any pad mode button, goes back. |
 | **SHIFT + LOOP OUT** | The EQ knobs control the stems: HI vocal, MID inst, LOW drums. Again for EQ. |
 | **SHIFT + SMART FADER** | rekordbox's 2 or 4 deck layout. |
+| **SHIFT + the other side's LOAD** (macOS) | Moves the track playing on the SHIFT side to a free deck of the LOAD side, without a break. |
 
 Each switch shows a short message over rekordbox ("DECK 4: the right side and its mixer strip control deck 4").
 

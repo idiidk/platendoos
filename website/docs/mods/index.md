@@ -47,6 +47,7 @@ patcher); a restart of rekordbox applies that. Mods marked <span class="pd-tag">
 | [audiomem](./audiomem) <span class="pd-tag">mac</span> | Keeps the memory rekordbox's audio works with in RAM, so playback doesn't click when the Mac runs short of memory. |
 | [betterfx](./betterfx) <span class="pd-tag">mac</span> | Better-sounding mixer effects: the Color FX Filter, the EQ and isolator, Reverb, Echo, Roll. |
 | [keepmaster](./keepmaster) | Changing the sync master never changes the tempo of a deck you hear. |
+| [syncrate](./syncrate) <span class="pd-tag">mac</span> | A synced deck that dropped to half or double tempo goes back by itself once the master's tempo allows it. |
 | [tidymenu](./tidymenu) | A calmer track menu: no greyed-out items, and the mods' items in one *platendoos* submenu. |
 | [multisort](./multisort) | Sort the track list by several columns at once. |
 | [keycolumn](./keycolumn) | A **Key @ Master** column: each track's key as it would sound at the master deck's tempo. |

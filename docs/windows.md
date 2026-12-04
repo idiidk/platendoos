@@ -8,7 +8,7 @@ The same mods run in rekordbox for Windows. This explains what's different and h
   through `core/plat.h` (threads, timers, paths, files, memory patching) and a few small backend headers.
 - Platform code sits next to it, by file name: `*_mac.mm` is built only on macOS (`compile.sh`), `*_win.cpp` only
   for Windows (`tools/win/build.sh`). The rest of the `.mm` files are mac-only mods (midipoll, screeninfo,
-  fontcache, relayout, quickframe, idlewake, and for now outputsync and betterfx).
+  fontcache, relayout, quickframe, idlewake, and for now outputsync, betterfx and syncrate).
 - Backends behind headers: `engines/dsp.h` (Accelerate / portable C++), `engines/beatthis_backend.h` and
   `mods/betterstems_backend.h` (Core ML / ONNX Runtime), `mods/audiofile.h` (AudioToolbox / Media Foundation,
   and `mods/aiff.h` for AIFF, which Windows doesn't read),
@@ -420,6 +420,7 @@ loads in pieces and re-sorts.
 | fontcache, midipoll, screeninfo | mac-only: fixes for macOS APIs (Core Text, CoreMIDI, NSScreen) |
 | relayout | mac-only for now. Its first part is an AppKit notification; the other two are rekordbox's own code and would apply on Windows: button images kept in a layout pass (`CustomTextButton::setDrawablePosition`, two call sites) and hidden panels that wait with `resized()` / `lookAndFeelChanged()` (vtable slots of seven classes; MSVC's vtables need their slots found as xfadelock does). Not ported, not measured there |
 | idlewake | mac-only for now: the MIDI output thread's wait (`MidiOutputHelper::run`), the level meters' timer restart (`LevelMeter::drawMetalTextures`; Windows draws them through `drawTextures`) and the envelope followers on silence (`EnvelopeGeneratorArray::processBlock`, a vtable slot). All rekordbox's own code; not ported, not measured there |
+| syncrate | mac-only for now (2026-12-04): rekordbox's own sync-rate pick (`SlaveDjPlayerStateReqirements::getSyncRate`) and `DjSyncSlaveBehaveDispatcher::reqResetToggleSyncRate`, read through recipes on the macOS binary; the Windows table has none of its fields yet |
 | quickframe | mac-only: settings of rekordbox's CAMetalLayer; the Windows build draws through OpenGL (its frame pacing was not looked at) |
 | outputsync | mac-only for now (Core Audio device latencies) |
 

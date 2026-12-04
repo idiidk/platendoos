@@ -1322,6 +1322,35 @@ static void latchSwitches() {
         if (m.enabled) *m.enabled = modEnabled(m.name);
 }
 
+// Once, before rekordbox's own shutdown (from NSApplicationWillTerminate core's observer comes before juce's).
+static void quitNow() {
+    if (g_quitting.exchange(true)) return;
+    logf("rbmods: rekordbox quits: the mods' own threads stop");
+    for (void (*fn)() : quitters()) fn();
+}
+#ifndef _WIN32
+// rekordbox can also leave its message loop and return from main, without that notification (2026-12-04: exit()
+// destroyed the mods' mutexes under their threads, and it aborted). Both ways run RekordboxApplication::shutdown.
+static const Addr A_appShutdown{"__ZN20RekordboxApplication8shutdownEv"};
+static void (*g_appShutdown)(void*);
+static void appShutdown(void* app) {
+    quitNow();
+    g_appShutdown(app);
+}
+static void watchShutdown() {
+    uintptr_t table = symbol("__ZTV20RekordboxApplication");
+    void** vt = table ? at<void**>(table) : nullptr;
+    void* fn = A_appShutdown ? (void*)at<void*>(A_appShutdown) : nullptr;
+    for (int i = 2; vt && fn && i < 40; i++)
+        if (vt[i] == fn) {
+            g_appShutdown = (void (*)(void*))fn;
+            if (!patchSlot(&vt[i], (void*)&appShutdown)) break;
+            return;
+        }
+    logf("rbmods: rekordbox's shutdown isn't watched (not found)");
+}
+#endif
+
 // Called by the platform's entry point (image_mac.mm, the Windows DLL) once rekordbox's image is known and
 // the hooks are in place.
 void start() {
@@ -1330,14 +1359,13 @@ void start() {
     // macOS: start() runs from image_mac.mm's constructor, before the mods' static RBM_MOD registrations, so
     // mods() is still empty here; the main-thread step below does it for them.
     latchSwitches();
-    plat::onQuit([] {
-        g_quitting = true;
-        logf("rbmods: rekordbox quits: the mods' own threads stop");
-        for (void (*fn)() : quitters()) fn();  // (atQuit: before rekordbox's own shutdown, which is the next observer)
-    });
+    plat::onQuit(&quitNow);
     // Mods' init runs on the main thread once the app is up (all static registrations are done by then).
     plat::onMain([] {
         checkBuild();
+#ifndef _WIN32
+        watchShutdown();
+#endif
         latchSwitches();  // after checkBuild, whose versionOff modEnabled counts
         addConfigList();
         std::string names;

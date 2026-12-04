@@ -1,4 +1,4 @@
-// flx4's toasts and mixer marks on Windows (see flx4_overlay.h), drawn as on the mac (flx4_overlay_mac.mm).
+// flx4's toasts, mixer marks and tempo gauges on Windows (see flx4_overlay.h), drawn as on the mac (flx4_overlay_mac.mm).
 //
 // Each is a layered popup window owned by rekordbox's main window: above it (and hidden with it when minimised),
 // click-through (WS_EX_TRANSPARENT), never activated, drawn with GDI+ into a premultiplied DIB (per-pixel alpha).
@@ -219,6 +219,86 @@ void drawMarks(Gdiplus::Graphics& g) {
     }
 }
 
+// The tempo gauge (flx4_overlay.h), in its own 150 x 220 logical pixels with y down; as the mac's RBMFlx4Gauge draws it.
+constexpr float kGaugeW = 150, kGaugeH = 220;
+constexpr float kTrackX = 44, kTrackTop = 56, kTrackLen = 100;
+Layer g_gauge[2];
+flx4ui::TempoGauge g_gaugeDrawn[2];  // as drawn, and where (the layer's own position)
+bool g_gaugeUp[2];
+
+// Up to two lines: the first bold.
+void gaugeText(Gdiplus::Graphics& g, const std::string& text, float x, float y, const Gdiplus::Color& color) {
+    using namespace Gdiplus;
+    FontFamily family(L"Segoe UI");
+    Font bold(&family, 11, FontStyleBold, UnitPixel), regular(&family, 11, FontStyleRegular, UnitPixel);
+    SolidBrush brush(color);
+    std::wstring all = wide(text);
+    size_t nl = all.find(L'\n');
+    std::wstring first = all.substr(0, nl), second = nl == std::wstring::npos ? L"" : all.substr(nl + 1);
+    g.DrawString(first.c_str(), -1, &bold, PointF(x, y), &brush);
+    if (!second.empty()) g.DrawString(second.c_str(), -1, &regular, PointF(x, y + 13.5f), &brush);
+}
+
+void drawGauge(Gdiplus::Graphics& g, const flx4ui::TempoGauge& t) {
+    using namespace Gdiplus;
+    Color orange = rgb(1, 0.55, 0.1), blue = rgb(0.16, 0.47, 0.92), grey = rgb(0.6, 0.6, 0.6), white(255, 255, 255, 255);
+    GraphicsPath box;
+    roundedRect(box, 0, 0, kGaugeW, kGaugeH, 8);
+    SolidBrush bg(rgb(0.08, 0.08, 0.08, 0.92));
+    g.FillPath(&bg, &box);
+    GraphicsPath edge;
+    roundedRect(edge, 1, 1, kGaugeW - 2, kGaugeH - 2, 7);
+    Pen edgePen(t.caught ? blue : orange, 2);
+    g.DrawPath(&edgePen, &edge);
+    FontFamily family(L"Segoe UI");
+    StringFormat center;
+    center.SetAlignment(StringAlignmentCenter);
+    SolidBrush whiteBrush(white), greyBrush(grey), orangeBrush(orange), blueBrush(blue);
+    Font title(&family, 12, FontStyleBold, UnitPixel), mark(&family, 12, FontStyleRegular, UnitPixel), hint(&family, 10.5f, FontStyleRegular, UnitPixel);
+    std::wstring head = wide(t.title);
+    g.DrawString(head.c_str(), -1, &title, RectF(6, 9, kGaugeW - 12, 16), &center, &whiteBrush);
+    // the track, "−" (slower) at its top end, "+" at its bottom end, a tick at its middle (0 %)
+    GraphicsPath track;
+    roundedRect(track, kTrackX - 2, kTrackTop, 4, kTrackLen, 2);
+    SolidBrush trackBrush(rgb(0.3, 0.3, 0.3)), tick(rgb(0.5, 0.5, 0.5));
+    g.FillPath(&trackBrush, &track);
+    g.FillRectangle(&tick, kTrackX - 7, kTrackTop + kTrackLen / 2 - 0.5f, 14.f, 1.f);
+    g.DrawString(L"−", -1, &mark, RectF(kTrackX - 10, kTrackTop - 18, 20, 16), &center, &greyBrush);
+    g.DrawString(L"+", -1, &mark, RectF(kTrackX - 10, kTrackTop + kTrackLen + 3, 20, 16), &center, &greyBrush);
+    float yDeck = kTrackTop + kTrackLen * (float)t.target, yFader = kTrackTop + kTrackLen * (float)t.fader;
+    const float textX = 66, textH = 28, lo = 28, hi = kGaugeH - 36 - textH;
+    if (t.caught) {
+        g.FillRectangle(&blueBrush, kTrackX - 15, yDeck - 1.5f, 30.f, 3.f);
+        gaugeText(g, t.deckText, textX, std::clamp(yDeck - textH / 2, lo, hi), blue);
+    } else {
+        // Where the two sit close, the upper one's text goes above its bar and the lower one's below its own.
+        bool close = fabsf(yDeck - yFader) < textH + 4, deckUpper = yDeck < yFader;
+        float deckTop = yDeck - textH / 2, faderTop = yFader - textH / 2;
+        if (close) {
+            float upperTop = std::min(yDeck, yFader) - 3 - textH, lowerTop = std::max(yDeck, yFader) + 3;
+            deckTop = deckUpper ? upperTop : lowerTop;
+            faderTop = deckUpper ? lowerTop : upperTop;
+        }
+        // the line from the fader to the deck's tempo, an arrowhead at the deck's
+        float dist = yDeck - yFader;
+        if (fabsf(dist) > 9) {
+            float dir = dist > 0 ? 1.f : -1.f, tip = yDeck - dir * 3;
+            Pen line(orange, 1.5f);
+            g.DrawLine(&line, kTrackX, yFader + dir * 2, kTrackX, tip - dir * 5);
+            PointF head3[3] = {{kTrackX, tip}, {kTrackX - 4, tip - dir * 7}, {kTrackX + 4, tip - dir * 7}};
+            g.FillPolygon(&orangeBrush, head3, 3);
+        }
+        g.FillRectangle(&whiteBrush, kTrackX - 11, yDeck - 1.5f, 22.f, 3.f);
+        g.FillRectangle(&orangeBrush, kTrackX - 15, yFader - 1.5f, 30.f, 3.f);
+        gaugeText(g, t.deckText, textX, std::clamp(deckTop, lo, hi), white);
+        gaugeText(g, t.faderText, textX, std::clamp(faderTop, lo, hi), orange);
+    }
+    std::wstring hintText = wide(t.hint);
+    StringFormat hintFormat;
+    hintFormat.SetAlignment(StringAlignmentCenter);
+    g.DrawString(hintText.c_str(), -1, &hint, RectF(8, kGaugeH - 34, kGaugeW - 16, 28), &hintFormat, &greyBrush);
+}
+
 }  // namespace
 
 namespace flx4ui {
@@ -333,6 +413,48 @@ void setMixerMarks(const MixerMarks& m) {
     delete bmp;
     g_mixer.alpha = 255;
     g_mixer.show((int)lround(x0 * s), (int)lround(y0 * s));
+}
+
+void setTempoGauge(int side, const TempoGauge& t) {
+    if (!t.shown && !g_gaugeUp[side]) return;  // (the usual case: nothing to do)
+    HWND host = mainWindow();
+    if (!t.shown || !host || IsIconic(host)) {
+        g_gauge[side].hide();
+        g_gaugeUp[side] = false;
+        return;
+    }
+    Layer& l = g_gauge[side];
+    if (!l.ensure(host)) return;
+    double s = scaleOf(host);
+    int w = (int)lround(kGaugeW * s), h = (int)lround(kGaugeH * s);
+    // In the deck at its right edge (where the FLX4's fader is), else over the side's half of the decks, as the toast
+    RECT cr;
+    GetClientRect(host, &cr);
+    POINT o{0, 0};
+    ClientToScreen(host, &o);
+    // (the deck isn't known, as in the two-deck layout: beside where the side's toasts go, 300 wide, not over them)
+    int x = o.x + (int)lround(cr.right * (side ? 0.75 : 0.25)) + (int)lround(160 * s);
+    int y = o.y + (int)lround(cr.bottom * 0.6 * 0.6) - h / 2;
+    if (t.deck >= 0 && t.deck < 4 && g_decks[t.deck].w > 0) {
+        Rect d = g_decks[t.deck];
+        x = (int)lround((d.x + d.w - 10 - kGaugeW) * s), y = (int)lround((d.y + d.h / 2.0) * s) - h / 2;
+    }
+    bool same = g_gaugeUp[side] && t == g_gaugeDrawn[side] && l.w == w && l.h == h && l.x == x && l.y == y;
+    if (same) return;
+    g_gaugeUp[side] = true;
+    g_gaugeDrawn[side] = t;
+    Gdiplus::Bitmap* bmp = l.canvas(w, h);
+    if (!bmp) return;
+    {
+        Gdiplus::Graphics g(bmp);
+        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
+        g.ScaleTransform((Gdiplus::REAL)s, (Gdiplus::REAL)s);
+        drawGauge(g, t);
+    }
+    delete bmp;
+    l.alpha = 255;
+    l.show(x, y);
 }
 
 }  // namespace flx4ui

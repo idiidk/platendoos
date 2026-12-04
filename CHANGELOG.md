@@ -3,6 +3,20 @@
 What changed per release, for people using platendoos. The details of each mod are in the
 [README](README.md); how things work inside, in [docs/](docs/).
 
+## 0.9.0 (2026-12-04)
+
+- **Move a playing track to the other side of the DDJ-FLX4** (**flx4**; Apple Silicon Macs). Hold SHIFT on the side the
+  track is on and press LOAD on the other side: it plays on there without a break, with its faders, EQ, filter, stems,
+  loop and sync. Handy when two tracks play on the same side and you want to ride both basses.
+- **See where to move the tempo fader** (**flx4**). When the FLX4's tempo fader isn't where the deck's tempo is, a live
+  gauge over the deck shows both, until the fader has caught the tempo. It replaces the "TEMPO HELD" message.
+- **A synced deck no longer stays at half tempo** (new mod **syncrate**; macOS). Pushing the sync master very far up
+  makes rekordbox drop the other deck to half its tempo; it now goes back once the master does.
+- **Fixed: rekordbox could crash when a DDJ-FLX4 was unplugged** while one of its sides was on deck 3 or 4 (**flx4**).
+- **Fixed: rekordbox could report a crash after it was closed** (macOS).
+- **Fixed: the tempo could jump** when the FLX4's tempo fader was moved with SHIFT held and then without, or when the
+  deck's tempo was outside the fader's range (**flx4**).
+
 ## 0.8.1 (2026-12-03)
 
 - **The chip no longer warns about swap that is left over** (**audiomem**; macOS). It said "this Mac is short of

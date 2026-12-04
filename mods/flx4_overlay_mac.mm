@@ -22,6 +22,20 @@ NSRect onWindowRect(NSView* host, flx4ui::Rect r) {
     return [host convertRect:[host.window convertRectFromScreen:s] fromView:nil];
 }
 
+// The middle of a side's half of rekordbox's decks, for a view of `size`: between the window's top and rekordbox's
+// browser (a view of its own, found as the wide one; `self` is skipped).
+NSPoint sideHalfOrigin(NSView* host, int side, NSSize size, NSView* self) {
+    NSRect hb = host.bounds;
+    double decksEnd = hb.size.height * 0.6;  // from the top
+    for (NSView* v in host.subviews)
+        if (v != self && !v.hidden && v.frame.size.width > hb.size.width * 0.8)
+            decksEnd = host.isFlipped ? NSMinY(v.frame) : hb.size.height - NSMaxY(v.frame);
+    double x = hb.size.width * (side ? 0.75 : 0.25) - size.width / 2;
+    double y = decksEnd * 0.6 - size.height / 2;
+    if (!host.isFlipped) y = hb.size.height - y - size.height;
+    return NSMakePoint(x, y);
+}
+
 }  // namespace
 
 @interface RBMFlx4Toast : NSView
@@ -50,6 +64,8 @@ NSRect onWindowRect(NSView* host, flx4ui::Rect r) {
 @end
 
 static RBMFlx4Toast* g_toast[2];
+static NSView* g_overlay;  // the mixer marks' view (RBMFlx4Mixer)
+static NSView* g_gauge[2];  // the tempo gauges (RBMFlx4Gauge)
 static flx4ui::Rect g_decks[4];  // where the decks are (setMixerMarks), for the toasts
 static int g_toastShown[2];  // counts showings, so a toast shown again isn't faded out by the one before
 
@@ -67,15 +83,9 @@ void toast(int side, const std::string& titleText, const std::string& detailText
     t.title = title;
     t.detail = detail;
     NSSize size = NSMakeSize(300, !detail.length ? 56 : [detail containsString:@"\n"] ? 100 : 84);
-    // Over the side's half of the decks: between the window's top and rekordbox's browser (a view of its own).
-    NSRect hb = host.bounds;
-    double decksEnd = hb.size.height * 0.6;  // from the top
-    for (NSView* v in host.subviews)
-        if (v != t && !v.hidden && v.frame.size.width > hb.size.width * 0.8)
-            decksEnd = host.isFlipped ? NSMinY(v.frame) : hb.size.height - NSMaxY(v.frame);
-    double x = hb.size.width * (side ? 0.75 : 0.25) - size.width / 2;
-    double y = decksEnd * 0.6 - size.height / 2;
-    if (!host.isFlipped) y = hb.size.height - y - size.height;
+    // Over the side's half of the decks
+    NSPoint o = sideHalfOrigin(host, side, size, t);
+    double x = o.x, y = o.y;
     if (deck >= 0 && deck < 4 && g_decks[deck].w > 0) {  // over that deck
         NSRect d = onWindowRect(host, g_decks[deck]);
         x = NSMidX(d) - size.width / 2, y = NSMidY(d) - size.height / 2;
@@ -93,6 +103,174 @@ void toast(int side, const std::string& titleText, const std::string& detailText
             t.animator.alphaValue = 0;
         }];
     });
+}
+
+}  // namespace flx4ui
+
+// ---- the tempo gauge --------------------------------------------------------------------------
+
+namespace {
+const double kGaugeW = 150, kGaugeH = 220;
+const double kTrackX = 44, kTrackTop = 56, kTrackLen = 100;  // the track (view coordinates, y down)
+
+NSColor* orangeColor() { return [NSColor colorWithSRGBRed:1 green:0.55 blue:0.1 alpha:1]; }
+NSColor* blueColor() { return [NSColor colorWithSRGBRed:0.16 green:0.47 blue:0.92 alpha:1]; }
+}  // namespace
+
+@interface RBMFlx4Gauge : NSView
+@property flx4ui::TempoGauge gauge;
+@end
+
+@implementation RBMFlx4Gauge
+- (BOOL)isFlipped {
+    return YES;  // y down, as the layout is written
+}
+- (NSView*)hitTest:(NSPoint)p {
+    return nil;  // only shows; the mouse goes to rekordbox
+}
+// Up to two lines: the first bold.
+- (void)text:(NSString*)text at:(NSRect)r color:(NSColor*)color {
+    NSArray* lines = [text componentsSeparatedByString:@"\n"];
+    for (NSUInteger i = 0; i < lines.count; i++) {
+        NSFont* font = i == 0 ? [NSFont boldSystemFontOfSize:11] : [NSFont systemFontOfSize:11];
+        [lines[i] drawAtPoint:NSMakePoint(r.origin.x, r.origin.y + 13.5 * i) withAttributes:@{NSFontAttributeName: font, NSForegroundColorAttributeName: color}];
+    }
+}
+- (void)drawRect:(NSRect)dirty {
+    const flx4ui::TempoGauge g = self.gauge;
+    NSColor* edge = g.caught ? blueColor() : orangeColor();
+    NSColor* grey = [NSColor colorWithWhite:0.6 alpha:1];
+    [[NSColor colorWithWhite:0.08 alpha:0.92] setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:8 yRadius:8] fill];
+    [edge setStroke];
+    NSBezierPath* frame = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 1, 1) xRadius:7 yRadius:7];
+    frame.lineWidth = 2;
+    [frame stroke];
+    NSMutableParagraphStyle* center = [NSMutableParagraphStyle new];
+    center.alignment = NSTextAlignmentCenter;
+    [[NSString stringWithUTF8String:g.title.c_str()] drawInRect:NSMakeRect(6, 9, kGaugeW - 12, 16)
+        withAttributes:@{NSFontAttributeName: [NSFont boldSystemFontOfSize:12], NSForegroundColorAttributeName: NSColor.whiteColor,
+                         NSParagraphStyleAttributeName: center, NSKernAttributeName: @0.5}];
+    // the track, "−" (slower) at its top end, "+" at its bottom end, a tick at its middle (0 %)
+    [[NSColor colorWithWhite:0.3 alpha:1] setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(kTrackX - 2, kTrackTop, 4, kTrackLen) xRadius:2 yRadius:2] fill];
+    [[NSColor colorWithWhite:0.5 alpha:1] setFill];
+    NSRectFill(NSMakeRect(kTrackX - 7, kTrackTop + kTrackLen / 2 - 0.5, 14, 1));
+    NSDictionary* mark = @{NSFontAttributeName: [NSFont systemFontOfSize:12], NSForegroundColorAttributeName: grey, NSParagraphStyleAttributeName: center};
+    [@"−" drawInRect:NSMakeRect(kTrackX - 10, kTrackTop - 18, 20, 16) withAttributes:mark];
+    [@"+" drawInRect:NSMakeRect(kTrackX - 10, kTrackTop + kTrackLen + 3, 20, 16) withAttributes:mark];
+    double yDeck = kTrackTop + kTrackLen * g.target, yFader = kTrackTop + kTrackLen * g.fader;
+    NSString* deckText = [NSString stringWithUTF8String:g.deckText.c_str()];
+    NSString* faderText = [NSString stringWithUTF8String:g.faderText.c_str()];
+    const double textX = 66, textH = 28, lo = 28, hi = kGaugeH - 36 - textH;
+    if (g.caught) {
+        [blueColor() setFill];
+        NSRectFill(NSMakeRect(kTrackX - 15, yDeck - 1.5, 30, 3));
+        [self text:deckText at:NSMakeRect(textX, std::clamp(yDeck - textH / 2, lo, hi), 80, textH) color:blueColor()];
+    } else {
+        // Where the two sit close, the upper one's text goes above its bar and the lower one's below its own.
+        bool close = fabs(yDeck - yFader) < textH + 4, deckUpper = yDeck < yFader;
+        double deckTop = yDeck - textH / 2, faderTop = yFader - textH / 2;
+        if (close) {
+            double upperY = std::min(yDeck, yFader), lowerY = std::max(yDeck, yFader);
+            double upperTop = upperY - 3 - textH, lowerTop = lowerY + 3;
+            deckTop = deckUpper ? upperTop : lowerTop;
+            faderTop = deckUpper ? lowerTop : upperTop;
+        }
+        // the line from the fader to the deck's tempo, an arrowhead at the deck's
+        double dist = yDeck - yFader;
+        if (fabs(dist) > 9) {
+            double dir = dist > 0 ? 1 : -1, tip = yDeck - dir * 3;
+            [orangeColor() setStroke];
+            NSBezierPath* line = [NSBezierPath bezierPath];
+            [line moveToPoint:NSMakePoint(kTrackX, yFader + dir * 2)];
+            [line lineToPoint:NSMakePoint(kTrackX, tip - dir * 5)];
+            line.lineWidth = 1.5;
+            [line stroke];
+            NSBezierPath* head = [NSBezierPath bezierPath];
+            [head moveToPoint:NSMakePoint(kTrackX, tip)];
+            [head lineToPoint:NSMakePoint(kTrackX - 4, tip - dir * 7)];
+            [head lineToPoint:NSMakePoint(kTrackX + 4, tip - dir * 7)];
+            [head closePath];
+            [orangeColor() setFill];
+            [head fill];
+        }
+        [NSColor.whiteColor setFill];
+        NSRectFill(NSMakeRect(kTrackX - 11, yDeck - 1.5, 22, 3));
+        [orangeColor() setFill];
+        NSRectFill(NSMakeRect(kTrackX - 15, yFader - 1.5, 30, 3));
+        [self text:deckText at:NSMakeRect(textX, std::clamp(deckTop, lo, hi), 80, textH) color:NSColor.whiteColor];
+        [self text:faderText at:NSMakeRect(textX, std::clamp(faderTop, lo, hi), 80, textH) color:orangeColor()];
+    }
+    NSMutableParagraphStyle* hintStyle = [center mutableCopy];
+    hintStyle.lineBreakMode = NSLineBreakByWordWrapping;
+    [[NSString stringWithUTF8String:g.hint.c_str()] drawInRect:NSMakeRect(8, kGaugeH - 34, kGaugeW - 16, 28)
+        withAttributes:@{NSFontAttributeName: [NSFont systemFontOfSize:10.5], NSForegroundColorAttributeName: grey, NSParagraphStyleAttributeName: hintStyle}];
+}
+@end
+
+static flx4ui::TempoGauge g_gaugeDrawn[2];  // as drawn (main thread)
+static int g_gaugeState[2];                  // 0 hidden, 1 shown, 2 fading out
+static int g_gaugeShown[2];                  // counts showings and hidings, so a fade doesn't remove a gauge shown again
+
+namespace flx4ui {
+
+void setTempoGauge(int side, const TempoGauge& gauge) {
+    if (!gauge.shown && !g_gaugeState[side]) return;  // (the usual case: nothing to do)
+    NSView* host = mainWindow().contentView;
+    RBMFlx4Gauge* v = (RBMFlx4Gauge*)g_gauge[side];
+    if (!gauge.shown || !host) {
+        if (g_gaugeState[side] != 1) return;
+        g_gaugeState[side] = 2;
+        int shown = ++g_gaugeShown[side];
+        if (!host) {
+            [v removeFromSuperview];
+            g_gaugeState[side] = 0;
+            return;
+        }
+        [NSAnimationContext runAnimationGroup:^(NSAnimationContext* c) {
+            c.duration = 0.35;
+            v.animator.alphaValue = 0;
+        } completionHandler:^{
+            if (g_gaugeShown[side] != shown) return;
+            [v removeFromSuperview];
+            g_gaugeState[side] = 0;
+        }];
+        return;
+    }
+    if (!v) v = (RBMFlx4Gauge*)(g_gauge[side] = [[RBMFlx4Gauge alloc] initWithFrame:NSZeroRect]);
+    NSSize size = NSMakeSize(kGaugeW, kGaugeH);
+    // (the deck isn't known, as in the two-deck layout: beside where the side's toasts go, 300 wide, not over them)
+    NSPoint o = sideHalfOrigin(host, side, size, v);
+    o.x += size.width / 2 + 160;
+    if (gauge.deck >= 0 && gauge.deck < 4 && g_decks[gauge.deck].w > 0) {  // in the deck at its right edge, where the FLX4's fader is
+        NSRect d = onWindowRect(host, g_decks[gauge.deck]);
+        o = NSMakePoint(NSMaxX(d) - 10 - size.width, NSMidY(d) - size.height / 2);
+    }
+    NSRect frame = NSMakeRect(round(o.x), round(o.y), size.width, size.height);
+    NSView* top = host.subviews.lastObject;
+    bool onTop = v.superview == host && (top == v || top == g_gauge[1 - side] || top == g_overlay || top == g_toast[0] || top == g_toast[1]);
+    if (!onTop) {  // above rekordbox's own views, like the toast
+        [v removeFromSuperview];
+        [host addSubview:v positioned:NSWindowAbove relativeTo:nil];
+    }
+    if (!NSEqualRects(v.frame, frame)) v.frame = frame, v.needsDisplay = YES;
+    if (g_gaugeState[side] != 1) {  // shown again, also during a fade: fully visible at once
+        ++g_gaugeShown[side];
+        g_gaugeState[side] = 1;
+        [v.layer removeAllAnimations];
+        [NSAnimationContext runAnimationGroup:^(NSAnimationContext* c) {
+            c.duration = 0;
+            v.animator.alphaValue = 1;
+        }];
+        v.alphaValue = 1;
+        v.needsDisplay = YES;
+    }
+    if (!(gauge == g_gaugeDrawn[side]) || !onTop) {
+        g_gaugeDrawn[side] = gauge;
+        v.gauge = gauge;
+        v.needsDisplay = YES;
+    }
 }
 
 }  // namespace flx4ui
@@ -183,7 +361,6 @@ static flx4ui::MixerMarks g_marks;  // as drawn (main thread)
 }
 @end
 
-static RBMFlx4Mixer* g_overlay;
 static std::vector<int> g_drawn;  // what the overlay shows, to redraw only when it changes
 
 namespace flx4ui {
@@ -217,8 +394,8 @@ void setMixerMarks(const MixerMarks& m) {
     g_marks = m;
     if (!g_overlay) g_overlay = [[RBMFlx4Mixer alloc] initWithFrame:NSZeroRect];
     NSRect frame = NSInsetRect(area, -12, -12);
-    NSView* top = host.subviews.lastObject;  // above rekordbox's own views (e.g. its browser), below a toast
-    if (g_overlay.superview != host || (top != g_overlay && top != g_toast[0] && top != g_toast[1])) {
+    NSView* top = host.subviews.lastObject;  // above rekordbox's own views (e.g. its browser), below a toast or gauge
+    if (g_overlay.superview != host || (top != g_overlay && top != g_toast[0] && top != g_toast[1] && top != g_gauge[0] && top != g_gauge[1])) {
         [g_overlay removeFromSuperview];
         [host addSubview:g_overlay positioned:NSWindowAbove relativeTo:nil];
     }

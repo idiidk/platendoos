@@ -395,7 +395,7 @@ void start();               // (core: starts the disk check)
 // 0.5 s.) Something that needs a model sooner loads it itself, as before.
 void startupTask(std::function<void()> fn);
 
-// rekordbox is quitting (macOS: from NSApplicationWillTerminate on). exit() then destroys the dylib's statics (its
+// rekordbox is quitting (macOS: from NSApplicationWillTerminate or its own shutdown on). exit() then destroys the dylib's statics (its
 // mutexes too: a lock after that aborts), so a thread of a mod's own that runs for the app's lifetime calls
 // parkIfQuitting() in its loop and stops there for good. Windows: never set (ExitProcess ends the threads first).
 bool quitting();

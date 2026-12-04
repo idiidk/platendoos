@@ -1,5 +1,5 @@
-// What flx4 shows over rekordbox's window: toasts for the controller's switches, and the marks on rekordbox's
-// on-screen mixer. They are native views, so each platform draws them (macOS: flx4_overlay_mac.mm); flx4.cpp only
+// What flx4 shows over rekordbox's window: toasts for the controller's switches, the marks on rekordbox's
+// on-screen mixer, and a tempo gauge per side. They are native views, so each platform draws them (macOS: flx4_overlay_mac.mm); flx4.cpp only
 // says what to show. Rectangles are in juce's screen coordinates (origin at the main screen's top left).
 #pragma once
 #include <string>
@@ -28,11 +28,31 @@ struct MixerMarks {
     }
 };
 
+// A side's tempo gauge: the FLX4's tempo fader as a vertical track with two markers, where the hardware fader is (orange)
+// and where the deck's tempo is on that travel (white), drawn over the deck while the fader has yet to pick it up.
+// Assumed, not yet confirmed with the real controller: the fader is slower (-) away from the DJ = top, faster (+)
+// towards the DJ = bottom, and it sends MIDI value 0 at its - end (rekordbox's mapping has no inversion: higher is +).
+struct TempoGauge {
+    bool shown = false;
+    int deck = -1;           // over this deck (as the toasts: MixerMarks::deck), else the side's half
+    double fader = 0;        // the FLX4's tempo fader along its travel: 0 = its - end (top), 1 = its + end (bottom)
+    double target = 0;       // where the deck's tempo is on that travel, 0-1 (pinned at an end if beyond)
+    bool beyond = false;     // the deck's tempo is outside the fader's range
+    bool caught = false;     // just picked up (shown briefly, in blue)
+    std::string title;       // "TEMPO · DECK 1"
+    std::string deckText;    // by the deck's marker, up to two lines
+    std::string faderText;   // by the fader's marker, up to two lines
+    std::string hint;        // under the track
+    bool operator==(const TempoGauge&) const = default;  // (to redraw only on a change)
+};
+
 bool windowAvailable();   // rekordbox's main window is there to draw on (main thread)
 // Shows a message for a moment (main thread): over the deck if it's known (MixerMarks::deck), else over the side's half
 // of rekordbox's decks.
 void toast(int side, const std::string& title, const std::string& detail, int deck = -1);
 // Draws the marks (main thread, every tick; cheap when unchanged).
 void setMixerMarks(const MixerMarks& marks);
+// The tempo gauge of a side (main thread; cheap when unchanged). shown == false hides it.
+void setTempoGauge(int side, const TempoGauge& gauge);
 
 }  // namespace flx4ui

@@ -5,13 +5,20 @@
 //   SHIFT + LOOP OUT      the EQ knobs control the stems instead (HI vocal, MID inst, LOW drums); per mixer channel,
 //                         as rekordbox's PART ISOLATOR: a side switching deck takes the new channel's
 //   SHIFT + SMART FADER   rekordbox's 2 or 4 deck layout (to 2: a side on deck 3 or 4 goes back to 1 or 2)
+//   SHIFT + the other side's LOAD (macOS)   the track playing on the SHIFT side moves to a free deck of the LOAD side
+//                         without a break in the sound: flx4_move.mm does it with rekordbox's Instant Double (the copy
+//                         is made silent, takes the mixer settings, stems and BEAT SYNC, then the faders swap inside one
+//                         audio block); the LOAD side then controls the copy, and the SHIFT side goes to its other deck
+//                         if that plays. The target: the LOAD side's selected deck if empty, its other deck if empty,
+//                         then one that is loaded but not playing; a playing deck is never replaced.
 // The beat FX CH SELECT lever (1, 2, 1&2) picks sides, not channels: 1 is the deck the left side controls, 2 the
 // right side's, so the beat FX follows a side to deck 3 or 4 (the FLX4 drives FX1 at 1, FX2 at 2).
 // Each switch shows briefly over rekordbox's window. A side's mixer strip (TRIM, EQ, CFX filter, fader) controls its
 // deck's channel; with four decks rekordbox's on-screen mixer opens, showing every channel's settings, and the two
 // channels the strips control are outlined there. Absolute controls (tempo, faders, knobs) only take over a deck once
 // moved to where that deck has them (as on screen), so nothing jumps; until then the on-screen mixer marks where the
-// FLX4's knob or fader is (orange).
+// FLX4's knob or fader is (orange). The tempo fader has no knob on that mixer: a gauge over the deck shows its travel
+// with the fader and the deck's tempo on it, live, until the fader has picked the tempo up.
 // How: the FLX4 talks on channels 1/2 for its decks; its four-deck sibling, the DDJ-FLX6, uses 3/4 for decks 3/4. The
 // mod rewrites a switched side's messages to those channels (and back for its LEDs), and build.sh gives
 // rekordbox an FLX4 mapping with the FLX6's deck 3/4 columns plus rows for stems (tools/flx4_mapping.py).
@@ -19,20 +26,30 @@
 //           flx4_device=<MIDI device> (default DDJ-FLX4; for testing with another device using the same mapping);
 //           flx4_log=1 to log every MIDI message in and out (level meters: counted per channel instead)
 //           flx4_keep_tempo=1   0: a deck a side switches to takes the tempo rekordbox remembers its fader at
+//           flx4_move=1         0: SHIFT + the other side's LOAD is rekordbox's (macOS)
 //   development: flx4_inject=93 1E 7F,93 1E 00 sends messages to rekordbox as if from the controller (then cleared);
 //           flx4_dump=1 logs the on-screen mixer's components (then cleared)
+//           command-flx4 (config folder, macOS): "move 3 2" moves deck 3's track to deck 2 as the gesture would; "move" logs whether it is available
 #include "../core/rbmod.h"
 #include "flx4_overlay.h"
+#ifndef _WIN32
+#include "flx4_move.h"
+#endif
 #include <stdarg.h>
 #include <string.h>
+#ifndef _WIN32
+#include <pthread.h>
+#endif
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <climits>
 #include <deque>
 #include <cmath>
 #include <map>
 #include <mutex>
 #include <new>
+#include <thread>
 #include <vector>
 
 using namespace rbm;
@@ -44,6 +61,8 @@ const Setting mixer{"flx4_mixer", "", {.label = "Mixer channels", .choices = {{"
 const Setting shiftLoad{"flx4_shift_load", "", {.label = "SHIFT + LOAD",
     .help = "Unloading a deck from the controller (rekordbox has no unload in its MIDI mapping): a deck that plays a turntable or other input (linein) then plays it again.",
     .choices = {{"", "Unloads a deck set to play an input, else rekordbox's own"}, {"unload", "Unloads the deck"}, {"rekordbox", "rekordbox's own (Related tracks / Browse view)"}}}};
+const Setting move{"flx4_move", true, {.label = "SHIFT + the other side's LOAD moves a playing track there",
+    .help = "The track playing on the SHIFT side continues on a free deck of the other side without a break; the first deck is unloaded.", .platform = "mac"}};
 const Setting device{"flx4_device", "DDJ-FLX4", {.label = "MIDI device", .help = "For another device that uses the same mapping.", .advanced = true}};
 const Setting log{"flx4_log", false, {.label = "Log every MIDI message", .debug = true}};
 const Setting meterlog{"flx4_meterlog", false, {.label = "Log the level meters", .debug = true}};
@@ -83,7 +102,9 @@ struct Side {
     std::atomic<bool> stems{false};      // pads are STEMS pads
     std::atomic<bool> shift{false};
     std::atomic<int> padMode{0};         // the FLX4's pad mode (the high nibble of its pad notes)
-    std::atomic<bool> tempoHeldShown{false};  // "TEMPO HELD" was shown for this hold of the tempo fader (pickup)
+    std::atomic<double> tempoMovedAt{0};   // when the tempo fader last moved while held back, or the side switched to a deck its fader is away from (the gauge)
+    std::atomic<double> tempoCaughtAt{0};  // when it picked up while the gauge was up
+    std::atomic<int> tempoCC{0};           // the tempo CC last moved: 0x00, or 0x05 with SHIFT
     std::atomic<int> phys[128];          // last physical value of each CC (MSB), -1 unknown (set on the MIDI thread)
     std::atomic<bool> engaged[128];      // that control has picked its deck up and passes through
     bool dropLsb[128];                   // the MSB was held back by pickup, so its LSB is too (MIDI thread)
@@ -111,6 +132,7 @@ enum : uint8_t {
 enum : uint8_t {
     N_SHIFT = 0x3F,
     N_SHIFT_PLAY = 0x0E,
+    N_TEMPO_RANGE = 0x60,  // SHIFT + BEAT SYNC
     N_SHIFT_IN = 0x4C,
     N_SHIFT_OUT = 0x4E,
     N_SHIFT_SMART_FADER = 0x09,  // channel 7
@@ -295,11 +317,15 @@ static std::atomic<int> g_onScreen[4][C_COUNT];    // each channel's mixer contr
 // last sent: else a fader left far from it set the deck there at the first touch, and on a sync master every synced
 // deck went along (190 BPM).
 static bool isTempoCC(uint8_t msb) { return msb == 0x00 || msb == 0x05; }
+static std::atomic<bool> g_tempoBeyond[4];                  // that tempo is outside the fader's range: no position picks it up (tick)
 static std::atomic<int> g_tempoAt[4] = {-1, -1, -1, -1};    // each deck's tempo as a fader MSB, -1 unknown (tick)
 static std::atomic<int> g_tempoSent[4] = {-1, -1, -1, -1};  // the last tempo MSB passed to each deck
 static std::atomic<double> g_tempoSentAt[4];
 static std::atomic<float> g_tempoPct[4];   // each deck's tempo % and its fader's ± range %, 0 unknown (tick): for the toast
 static std::atomic<int> g_tempoRange[4];
+static std::atomic<int> g_tempoLastSent[4][2] = {{-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}};  // the last tempo MSB sent per deck and CC (0x00, 0x05), -1 none: g_lastValue's, for the gauge (main thread)
+static const double kTempoHold = 2.5;    // the tempo gauge stays this long after the fader's last held-back move
+static const double kTempoCaught = 0.9;  // and this long, in blue, after the fader picked up
 static double tempoPct(int msb, int range) {  // a tempo fader MSB as rekordbox's tempo %
     int v = msb * 128 - 8192;
     return v * (double)range / (v > 0 ? 8191.0 : 8192.0);
@@ -322,6 +348,36 @@ static MidiMessage message(uint8_t a, uint8_t b, uint8_t c, double timestamp = 0
     return m;
 }
 
+// rekordbox frees the controller's device and its MIDI output when it is unplugged, and tick notices up to 0.1 s later:
+// a level meter sent in between crashed rekordbox (12-04, the FLX4 unplugged after a set, its sides on decks 3/4).
+// rekordbox takes the device off its list and frees it inside one hold of the list's lock
+// (DeviceManager::disconnectMidiDevice), so with that lock held a device on the list is alive. Only tried, not waited
+// for: rekordbox waits for its MIDI threads inside it, and one of those may be what is sending here.
+static char* volatile g_deviceManager;  // djplay::DeviceManager (a singleton, found in tick)
+#ifdef _WIN32
+extern "C" __declspec(dllimport) int __stdcall TryEnterCriticalSection(struct _RTL_CRITICAL_SECTION*);
+static bool tryUnitsLock(char* dm) { return TryEnterCriticalSection((struct _RTL_CRITICAL_SECTION*)(dm + O_unitsLock)); }
+#else
+static bool tryUnitsLock(char* dm) { return pthread_mutex_trylock((pthread_mutex_t*)(dm + O_unitsLock)) == 0; }  // (as juce's tryEnter)
+#endif
+namespace {
+struct DeviceHold {  // the controller's device, alive while this is
+    char* dm = g_deviceManager;
+    void* dev = nullptr;
+    explicit DeviceHold(int triesMs) {
+        if (!dm || !g_dev) { dm = nullptr; return; }
+        for (int i = 0; !tryUnitsLock(dm); i++) {
+            if (i >= triesMs * 5) { dm = nullptr; return; }
+            std::this_thread::sleep_for(std::chrono::microseconds(200));
+        }
+        for (auto& [name, unit] : *(std::map<std::string, void*>*)(dm + O_units))
+            if (unit == g_dev) dev = unit;
+    }
+    ~DeviceHold() { if (dm) at<void (*)(void*)>(A_exit)(dm + O_unitsLock); }
+    DeviceHold(const DeviceHold&) = delete;
+};
+}  // namespace
+
 // ---- to rekordbox ---------------------------------------------------------------------------
 
 using MidiInFn = bool (*)(void*, MidiMessage&);
@@ -329,11 +385,15 @@ using MidiInFn = bool (*)(void*, MidiMessage&);
 // A message as if from the controller (MIDI thread): handled there if rekordbox handles it on that thread, else on the main thread.
 static void inject(void* dev, uint8_t a, uint8_t b, uint8_t c) {
     MidiMessage m = message(a, b, c);
+    // (from the main thread, where rekordbox also frees an unplugged controller, dev may be gone since tick last looked;
+    // on the MIDI thread the message being handled keeps it)
+    if (plat::isMainThread() && DeviceHold(20).dev != dev) return;
     logMessage("in+", m.inl, 3);
     if (RBM_ORIG(midi_in, MidiInFn)(dev, m)) return;
     plat::onMain([=] {
         MidiMessage copy = m;
-        if (dev == g_dev) at<void (*)(void*, MidiMessage&)>(A_midiInData)(dev, copy);
+        bool alive = [&] { return DeviceHold(3).dev == dev; }();  // (unplugged since?)
+        if (dev == g_dev && alive) at<void (*)(void*, MidiMessage&)>(A_midiInData)(dev, copy);
     });
 }
 static void press(void* dev, int ch, uint8_t note) {
@@ -347,8 +407,10 @@ using SendFn = void (*)(void*, const MidiMessage&);  // juce::MidiOutput::sendMe
 
 // Straight to the controller, not routed (any thread).
 static void sendOut(uint8_t a, uint8_t b, uint8_t c) {
-    void* out = g_output;
-    if (!out) return;
+    DeviceHold hold((a & 0xF0) == 0xB0 ? 0 : 3);  // (a level meter isn't worth waiting for: the next comes in 30 ms)
+    void* helper = hold.dev ? *(void**)((char*)hold.dev + O_outHelper) : nullptr;
+    void* out = helper ? *(void**)((char*)helper + O_output) : nullptr;
+    if (!out || out != g_output) return;
     MidiMessage m = message(a, b, c);
     if (!((a & 0xF0) == 0xB0 && b == 0x02)) logMessage("out+", m.inl, 3);  // (not the level meters)
     else if (g_log && nowSeconds() < g_meterLogUntil) logf("flx4: meter mod %02X %02X", a, c);
@@ -965,7 +1027,11 @@ static void selectDeck(void* dev, int side, int to, bool toast = true) {
     int from = s.deck;
     if (s.shift && from != to) inject(dev, 0x90 | from, N_SHIFT, 0x00), inject(dev, 0x90 | to, N_SHIFT, 0x7F);  // SHIFT is still held
     s.deck = to;
-    s.tempoHeldShown = false;
+    s.tempoCaughtAt = 0;
+    // The gauge shows for a moment right after a switch to a deck whose tempo is away from the fader: before it is touched.
+    int pos = s.phys[0x00], want = g_tempoAt[to];
+    if (pos >= 0 && want >= 0 && abs(pos - want) > 1) s.tempoCC = 0x00, s.tempoMovedAt = nowSeconds();
+    else s.tempoMovedAt = 0;
     s.stems = g_deckStems[to].load();  // the new deck's pads as it left them (STEMS or its pad mode)
     g_meterResend[side] = 1, g_meterLogUntil = nowSeconds() + 2;
     press(dev, to, N_DECK_SELECT);
@@ -1050,51 +1116,61 @@ static void toggleLayout() {
     });
 }
 
+// The deck move (macOS) and pickup. While a track moves to a deck, the strip and tempo fader on that deck do nothing: its
+// channel is down, and a fader that is down as well would pick it up there and bring the copy in over the source. Kept
+// until tick has seen the values the copy got (a moment after the move).
+static std::atomic<int> g_moveTo{-1};
+// The target channel's controls as the move set them (0-127) + 1, 0 none: pickup's value while rekordbox's on-screen mixer isn't shown
+// (two decks). The last value the FLX4 sent there is its own knob's place, and the first touch jumped the channel to it.
+static std::atomic<int> g_movedAt[4][C_COUNT];
+
 // Pickup: whether an absolute control's new value may go to rekordbox (MIDI thread). It may once it is where rekordbox
 // has that control (as on screen, else as last sent) or has moved across it, and from then on
 // until the side switches deck or the value is changed on screen. key: (status, CC) as sent; control: on the mixer, or -1.
 static bool pickup(Side& s, int deck, int control, uint16_t key, uint8_t physCC, uint8_t v) {
     int prev = s.phys[physCC].exchange(v);
-    if (s.engaged[physCC]) return true;
     bool tempo = control < 0 && isTempoCC(physCC);
+    // The tempo fader is one fader with two CCs (0x05 while SHIFT is held; rekordbox maps both to the tempo): one
+    // position and one pickup for both, or a move with SHIFT left the plain CC's position stale and the next plain
+    // move counted as crossing the deck's tempo from there (the deck jumped).
+    uint8_t twin = tempo ? physCC ^ 0x05 : physCC;
+    if (tempo) s.phys[twin] = v;
+    if (g_moveTo == deck) return false;
+    if (s.engaged[physCC]) return true;
     int want = control >= 0 ? g_onScreen[deck][control].load() : tempo ? g_tempoAt[deck].load() : -1;
+    if (want < 0 && control >= 0) want = g_movedAt[deck][control] - 1;  // (stored + 1: 0 is none)
     if (want < 0) {
         auto it = g_lastValue.find(key);
-        if (it == g_lastValue.end()) return s.engaged[physCC] = true;
+        if (it == g_lastValue.end()) return s.engaged[twin] = s.engaged[physCC] = true;
         want = it->second;
     }
+    // A deck whose tempo is outside the fader's range (it followed a sync master there, or the range was narrowed)
+    // has no fader position to pick it up at: the fader's end is not it, and letting the fader through there set the
+    // deck to the end of the range (+30 % became +6 %). Held back until the range is widened; the gauge says so.
+    bool beyond = tempo && g_tempoAt[deck] >= 0 && g_tempoBeyond[deck];
     // Picked up: close to it; or the knob was at it before this move or crossed it; or, if this is the first the mod
     // hears of the knob (e.g. still where it was when rekordbox started), one quick turn's step (the FLX4 skips values) away.
     int tol = tempo ? 1 : 2;  // a tempo step is up to 1.6 % (range ±100 %)
     bool near = abs(v - want) <= tol;
     bool from = prev >= 0 && (abs(prev - want) <= tol || (prev - want) * (v - want) < 0);
     bool first = prev < 0 && abs(v - want) <= 8;
-    int side = int(&s - g_side);
-    if (near || from || first) {
+    if (!beyond && (near || from || first)) {
         if (tempo) {
             logf("flx4: deck %d's tempo picked up by the tempo fader (%d)", deck + 1, v);
-            if (s.tempoHeldShown.exchange(false))  // (replaces the "TEMPO HELD" toast)
-                plat::onMain([=] { flx4ui::toast(side, "TEMPO", fmt("Deck %d · the tempo fader has it", deck + 1), deck); });
+            if (nowSeconds() - s.tempoMovedAt < kTempoHold) s.tempoCaughtAt = nowSeconds();  // (the gauge was up: it says so)
+            s.tempoMovedAt = 0;
         }
-        return s.engaged[physCC] = true;
+        if (control >= 0) g_movedAt[deck][control] = 0;  // (from here the last value sent is right again)
+        return s.engaged[twin] = s.engaged[physCC] = true;
     }
     if (tempo && (prev < 0 || abs(prev - v) > 0)) {
-        static double loggedAt;
-        if (nowSeconds() - loggedAt > 2) loggedAt = nowSeconds(), logf("flx4: tempo fader at %d, deck %d's tempo at %d: held until it gets there", v, deck + 1, want);
-        // On screen once per hold (the tempo slider is in the deck's panel, not on the mixer the marks are drawn on).
-        // rekordbox's sign: + is a higher value from the fader (the mapping has no inversion).
-        if (!s.tempoHeldShown.exchange(true)) {
-            int range = g_tempoRange[deck];
-            const char* way = want > v ? "+" : "−";
-            // (a deck without a track: what the fader last set it to stands in for its tempo)
-            bool loaded = g_tempoAt[deck] >= 0;
-            double deckPct = loaded ? (double)g_tempoPct[deck] : tempoPct(want, range);
-            std::string detail = range > 0
-                ? fmt("Deck %d · fader at %+.1f %%, %s %+.1f %%\nMove the fader towards %s to take over", deck + 1, tempoPct(v, range),
-                      loaded ? "deck at" : "last set to", deckPct, way)
-                : fmt("Deck %d · move the fader towards %s to take over", deck + 1, way);
-            plat::onMain([=] { flx4ui::toast(side, "TEMPO HELD", detail, deck); });
-        }
+        static double loggedAt[2];  // (per side)
+        double& at = loggedAt[&s - g_side];
+        if (nowSeconds() - at > 2)
+            at = nowSeconds(), logf(beyond ? "flx4: tempo fader at %d, deck %d's tempo is outside the fader's range (nearest %d): held until the range is widened"
+                                           : "flx4: tempo fader at %d, deck %d's tempo at %d: held until it gets there", v, deck + 1, want);
+        // The gauge (updateTempoGauge, main thread) is on screen while the fader moves like this.
+        s.tempoCC = physCC, s.tempoMovedAt = nowSeconds();
     }
     return false;
 }
@@ -1116,6 +1192,95 @@ static void unloadDeck(int side, int deck) {
     deckUnload(deck);
     flx4ui::toast(side, "UNLOADED", plays ? fmt("Deck %d plays its input again", deck + 1) : fmt("Deck %d is empty", deck + 1), deck);
 }
+
+#ifndef _WIN32
+// ---- SHIFT + the other side's LOAD: the track that plays on this side moves to the other (macOS) -----------------------------
+// flx4_move.mm does the move itself and knows nothing of the controller; this is the controller's part: which decks, the
+// mixer strip's isolator, and what the two sides control afterwards.
+static std::atomic<bool> g_moveHeld[2];  // the LOAD press of this side was a move's: its release is too (MIDI thread)
+static bool playsInput(int d) {  // the deck plays a turntable or other input (linein): it counts as playing
+    auto input = service<bool (*)(int)>("linein.deckInput");
+    return input && input(d);
+}
+// The deck on side `side` a track moves to, or -1: first that fits of its selected deck if empty, its other deck if
+// empty, its selected deck if loaded but not playing, its other deck if so. A playing deck is never replaced.
+static int moveTarget(int side) {
+    int sel = g_side[side].deck, n = std::min(deckCount(), 4);
+    auto empty = [&](int d) { return d < n && !deckLoaded(d) && !deckLoading(d) && !playsInput(d); };
+    auto idle = [&](int d) { return d < n && deckLoaded(d) && !deckPlaying(d) && !playsInput(d); };
+    for (int d : {sel, sel ^ 2})
+        if (empty(d)) return d;
+    for (int d : {sel, sel ^ 2})
+        if (idle(d)) return d;
+    return -1;
+}
+// A channel's PART ISOLATOR as the strip's SHIFT + LOOP OUT sets it (toggleIsolator's way: the mapping's button toggles it).
+static void setIsolator(void* dev, int d, bool on) {
+    g_isolator[d] = on;
+    if ((ledValue((0x90 | d) << 8 | N_ISOLATOR) != 0) != on) press(dev, d, N_ISOLATOR);
+}
+// The move of deck src's track to deck dst (main thread), then the sides: dst's side controls it, and the side src was
+// on goes to its other deck if that plays.
+static void beginMove(int src, int dst) {
+    if (flx4move::running()) return;
+    int from = src & 1, to = dst & 1;  // the sides (decks 1/3 left, 2/4 right)
+    bool wasIsolator = g_isolator[dst];
+    if (g_dev && g_isolator[src] != wasIsolator) setIsolator(g_dev, dst, g_isolator[src]);  // (before the copy's EQ is set)
+    flx4ui::toast(to, "MOVING", fmt("Deck %d → deck %d", src + 1, dst + 1), dst);
+    g_moveTo = dst;
+    flx4move::start(src, dst, [=](bool ok, const std::string& why) {
+        void* dev = g_dev;
+        // dst's strip and tempo fader pick the deck up again, once tick has seen its values
+        for (int side = 0; side < 2; side++)
+            for (int cc = 0; cc < 128; cc++)
+                if (g_side[side].deck == dst || mixerDeck(side) == dst) g_side[side].engaged[cc] = false;
+        plat::onMainAfter(0.3, [dst] { int d = dst; g_moveTo.compare_exchange_strong(d, -1); });
+        float got[C_COUNT];
+        if (ok && flx4move::channel(dst, got))
+            for (int c = 0; c < C_COUNT; c++) {
+                bool eq = c == C_HI || c == C_MID || c == C_LOW;  // (with the isolator on those knobs are the stems')
+                g_movedAt[dst][c] = eq && g_isolator[dst] ? 0 : 1 + (int)std::lround(std::clamp(got[c], 0.f, 1.f) * 127);
+            }
+        if (!ok) {
+            if (dev && g_isolator[dst] != wasIsolator) setIsolator(dev, dst, wasIsolator);
+            flx4ui::toast(from, "NOT MOVED", deckPlaying(src) ? fmt("%s · deck %d keeps playing", why.c_str(), src + 1) : why, src);
+            return;
+        }
+        g_deckStems[dst] = g_deckStems[src].load();
+        g_padModeButton[dst] = g_padModeButton[src].load();
+        std::string detail = fmt("Deck %d → deck %d", src + 1, dst + 1);
+        if (dev && from != to) {
+            // The tempo rekordbox remembers for dst's fader is made its tempo (the copy got that from the Instant Double, not from
+            // the fader), before selectDeck has rekordbox set it from there. The side takes dst, also if it has it already:
+            // its LEDs, pads, beat FX and pickup start over for the copy.
+            if (void* player = at<void* (*)(int)>(A_getUiPlayer)(dst)) keepTempo(player, dst);
+            selectDeck(dev, to, dst, false);
+            detail += fmt(" · the %s side has it", sideName(to));
+            int other = src ^ 2;  // (only if the side is still on the deck it moved from: it may have been switched meanwhile)
+            if (g_side[from].deck == src && other < deckCount() && deckLoaded(other) && deckPlaying(other)) {
+                selectDeck(dev, from, other, false);
+                detail += fmt(" · %s side: deck %d", sideName(from), other + 1);
+            }
+        }
+        flx4ui::toast(to, "MOVED", detail, dst);
+    });
+}
+static void moveTrack(int from, int to) {
+    if (flx4move::running()) return;
+    int src = g_side[from].deck;
+    if (!deckLoaded(src) || !deckPlaying(src)) {
+        flx4ui::toast(from, "NOTHING TO MOVE", fmt("Deck %d isn't playing", src + 1), src);
+        return;
+    }
+    int dst = moveTarget(to);
+    if (dst < 0) {
+        int a = g_side[to].deck;
+        flx4ui::toast(to, "NO FREE DECK", fmt("Decks %d and %d are both in use", std::min(a, a ^ 2) + 1, std::max(a, a ^ 2) + 1), a);
+        return;
+    }
+    beginMove(src, dst);
+}
+#endif
 
 // The controller's MIDI thread.
 extern "C" bool rbm_hook_midi_in(void* dev, MidiMessage& m) {
@@ -1158,6 +1323,19 @@ extern "C" bool rbm_hook_midi_in(void* dev, MidiMessage& m) {
             else if (on && n == N_SHIFT_OUT) toggleIsolator(dev, ch);
             return true;
         }
+#ifndef _WIN32
+        // SHIFT + BEAT SYNC (tempo range) on a deck whose tempo is outside the fader's range, as the gauge asks for: only the
+        // range changes. rekordbox scales the tempo with it (a deck at +9 % went to +10, +16 and then +100 %).
+        if (n == N_TEMPO_RANGE && on && g_tempoBeyond[s.deck] && flx4move::canSetTempoRange()) {
+            plat::onMain([d = (int)s.deck] {
+                float pct = std::fabs(g_tempoPct[d]);
+                int range = pct <= 10 ? 10 : pct <= 16 ? 16 : 100;
+                flx4move::setTempoRange(d, range);
+                logf("flx4: deck %d's tempo range is ±%d %% (its tempo %+.2f %% was outside the fader's range)", d + 1, range, (float)g_tempoPct[d]);
+            });
+            return true;
+        }
+#endif
         if (isPadModeButton(n) && on) {
             // rekordbox's FLX4 support answers a pad mode button with that button's note at 7F, which switches the
             // controller's pads to that mode; only for decks 1/2 (MidiMapDDJFLX4::getMidiInputData), so the mod
@@ -1188,6 +1366,19 @@ extern "C" bool rbm_hook_midi_in(void* dev, MidiMessage& m) {
         if (on) toggleLayout();
         return true;
     }
+#ifndef _WIN32
+    // SHIFT on one side + LOAD on the other: a move. The FLX4 may send that LOAD as the plain note or as the shifted one,
+    // so both count; its release goes with it (rekordbox must not load the browser's track or open Related tracks).
+    if (kind <= 0x90 && ch == 6 && (b[1] == N_LOAD || b[1] == N_LOAD + 1 || b[1] == N_SHIFT_LOAD_L || b[1] == N_SHIFT_LOAD_R)) {
+        int to = b[1] == N_LOAD || b[1] == N_SHIFT_LOAD_L ? 0 : 1;
+        if (on && g_side[1 - to].shift && !g_side[to].shift && opt::move.integer() && flx4move::available()) {
+            g_moveHeld[to] = true;
+            plat::onMain([to] { moveTrack(1 - to, to); });
+            return true;
+        }
+        if (off && g_moveHeld[to].exchange(false)) return true;
+    }
+#endif
     if (kind == 0x90 && ch == 6 && (b[1] == N_SHIFT_LOAD_L || b[1] == N_SHIFT_LOAD_R)) {  // SHIFT + LOAD: unload
         int side = b[1] == N_SHIFT_LOAD_L ? 0 : 1, d = g_side[side].deck;
         std::string mode = opt::shiftLoad.text();
@@ -1230,7 +1421,7 @@ extern "C" bool rbm_hook_midi_in(void* dev, MidiMessage& m) {
                 s.dropLsb[msb] = !pickup(s, d, controlOf(msb), b[0] << 8 | b[1], msb, b[2]);
                 if (s.dropLsb[msb]) return true;
                 g_lastValue[b[0] << 8 | b[1]] = b[2];
-                if (isTempoCC(msb)) g_tempoSent[d] = b[2], g_tempoSentAt[d] = nowSeconds();
+                if (isTempoCC(msb)) g_tempoSent[d] = b[2], g_tempoSentAt[d] = nowSeconds(), g_tempoLastSent[d][msb == 0x05] = b[2];
             } else if (s.dropLsb[msb]) return true;
         }
     }
@@ -1304,6 +1495,21 @@ static void devTools() {
             at0 = end + 1;
         }
     }
+#ifndef _WIN32
+    // "move <src> <dst>" (decks 1-4): as the gesture, with the decks named; "move": what is available.
+    std::string cmd = devCommand("flx4");
+    if (!cmd.empty()) {
+        int a = 0, b = 0;
+        if (sscanf(cmd.c_str(), "move %d %d", &a, &b) == 2) {
+            if (a < 1 || a > 4 || b < 1 || b > 4 || a == b) logf("flx4: command: move takes two different decks, 1-4");
+            else beginMove(a - 1, b - 1);
+        } else if (cmd == "move") {
+            logf("flx4: move: %s, %s", flx4move::available() ? "available" : "not available in this rekordbox", flx4move::running() ? "running" : "not running");
+        } else {
+            logf("flx4: unknown command '%s' (move [<src> <dst>])", cmd.c_str());
+        }
+    }
+#endif
     if (cfgInt("flx4_dump", 0)) {
         setCfg("flx4_dump", "0");
         void* main = at<void* (*)()>(A_mainComponent)();
@@ -1426,11 +1632,15 @@ static void sendMeters() {  // main thread, every 30 ms (as rekordbox's meters)
         sendOut(0xB0 | side, 0x02, (uint8_t)v);
     }
 }
+static void updateTempoGauge(int side);
 static void startMeters() {
     static bool started;
     if (started) return;
     started = true;
-    plat::everyOnMain(0.03, [] { sendMeters(); });
+    plat::everyOnMain(0.03, [] {
+        sendMeters();
+        for (int side = 0; side < 2; side++) updateTempoGauge(side);
+    });
 }
 
 // Finds the controller among rekordbox's devices.
@@ -1441,6 +1651,7 @@ static void updateTempo() {
     for (int d = 0; d < 4; d++) {
         int msb = -1;
         float pct = 0;
+        bool beyond = false;
         // (the ± range is the deck's setting, also without a track: read for every deck, for the toast)
         void* player = e && d < deckCount() ? at<void* (*)(int)>(A_getUiPlayer)(d) : nullptr;
         int range = player ? *(const int*)((const char*)player + O_tempoRange) : 0;
@@ -1448,21 +1659,69 @@ static void updateTempo() {
             pct = at<float (*)(void*, int)>(A_getTempo)(e, d);
             double v = 8192 + pct * 8191.0 / range;
             msb = (int)std::clamp(std::floor(v / 128), 0.0, 127.0);
+            beyond = v < -64 || v > 16383 + 64;  // (more than half a fader step past an end)
         }
+        g_tempoBeyond[d] = beyond;
         g_tempoAt[d] = msb;
         g_tempoPct[d] = pct, g_tempoRange[d] = range;
     }
     for (int side = 0; side < 2; side++) {
         Side& s = g_side[side];
         int d = s.deck, sent = g_tempoSent[d], cur = g_tempoAt[d];
-        if (sent < 0 || cur < 0 || abs(sent - cur) <= 1 || nowSeconds() - g_tempoSentAt[d] < 0.5) continue;
+        // (a tempo past the fader's end reads as that end: let go there too, or a fader resting at its end kept the deck)
+        if (sent < 0 || cur < 0 || (abs(sent - cur) <= 1 && !g_tempoBeyond[d]) || nowSeconds() - g_tempoSentAt[d] < 0.5) continue;
         for (uint8_t cc : {0x00, 0x05}) {
             if (!s.engaged[cc].exchange(false)) continue;
-            s.tempoHeldShown = false;
             logf("flx4: deck %d's tempo moved without its fader (%d -> %d): the fader picks it up again", d + 1, sent, cur);
         }
         g_tempoSent[d] = cur;  // (once)
     }
+}
+
+// The side's tempo gauge (main thread, every 30 ms): while its tempo fader is held back and moving, where the fader is
+// and where the deck's tempo is on the fader's travel, so it is clear where to move it; a moment in blue once it has
+// picked up. Only atomics are read until a gauge is due. (g_lastValue belongs to the MIDI thread: g_tempoLastSent is
+// its copy for the main thread.)
+static void updateTempoGauge(int side) {
+    Side& s = g_side[side];
+    double now = nowSeconds(), movedAt = s.tempoMovedAt, caughtAt = s.tempoCaughtAt;
+    int cc = s.tempoCC, pos = s.phys[cc];
+    bool held = g_dev && !s.engaged[cc] && pos >= 0 && now - movedAt < kTempoHold;
+    bool caught = g_dev && now - caughtAt < kTempoCaught && caughtAt > movedAt;
+    if (!held && !caught) return flx4ui::setTempoGauge(side, {});
+    int deck = s.deck;
+    void* e = engine();
+    void* player = e && deck < deckCount() ? at<void* (*)(int)>(A_getUiPlayer)(deck) : nullptr;
+    int range = player ? *(const int*)((const char*)player + O_tempoRange) : 0;
+    if (range <= 0 || pos < 0) return flx4ui::setTempoGauge(side, {});
+    bool loaded = deckLoaded(deck);
+    double pct = loaded ? at<float (*)(void*, int)>(A_getTempo)(e, deck) : 0, target;
+    if (loaded) {  // where rekordbox maps it on the fader's 14 bit travel
+        double v = pct * (pct > 0 ? 8191.0 : 8192.0) / range;
+        target = (8192 + v) / 16383;
+    } else {  // a deck without a track: what the fader last set it to stands in for its tempo (as pickup does)
+        int last = g_tempoLastSent[deck][cc == 0x05];
+        if (last < 0) return flx4ui::setTempoGauge(side, {});
+        target = last / 127.0, pct = tempoPct(last, range);
+    }
+#ifdef _WIN32
+    const bool canWiden = false;  // (rekordbox's own range button changes the tempo along with the range)
+#else
+    const bool canWiden = flx4move::canSetTempoRange();
+#endif
+    double step = 0.5 / 127;
+    flx4ui::TempoGauge g;
+    g.shown = true, g.deck = deck, g.caught = caught && !held;
+    g.beyond = target < -step || target > 1 + step;
+    g.target = std::clamp(target, 0.0, 1.0);
+    g.fader = g.caught ? g.target : pos / 127.0;
+    g.title = fmt("TEMPO · DECK %d", deck + 1);
+    g.deckText = loaded ? fmt("%.1f BPM\n%+.1f %%", deckBpm(deck, true), pct) : fmt("last set\n%+.1f %%", pct);
+    g.faderText = fmt("fader\n%+.1f %%", tempoPct(pos, range));
+    g.hint = g.caught ? "The fader has the tempo"
+           : g.beyond ? fmt("Outside the fader's ±%d %% range%s", range, canWiden ? ":\nSHIFT + BEAT SYNC widens it" : "")
+           : g.fader < g.target ? "Move the fader down ▼" : "Move the fader up ▲";
+    flx4ui::setTempoGauge(side, g);
 }
 
 static void tick() {
@@ -1474,6 +1733,7 @@ static void tick() {
     char* dm = (char*)at<void* (*)(uintptr_t)>(A_deviceManagerGet)(A_deviceManager + g_slide);
     static bool once;
     if (!once) once = true, logf("flx4: looking for %s (device manager %s)", want.c_str(), dm ? "found" : "missing");
+    g_deviceManager = dm;
     if (dm) {
         at<void (*)(void*)>(A_enter)(dm + O_unitsLock);
 #ifdef _WIN32
@@ -1497,9 +1757,10 @@ static void tick() {
         // Each side's deck and STEMS pads (g_deckStems, g_padModeButton) are kept while the FLX4 is gone (a loose
         // cable mid-set): a reconnected side goes back to its deck. Where its knobs and faders are is not known any more.
         for (Side& s : g_side) {
-            s.shift = s.tempoHeldShown = false;  // (g_isolator stays: rekordbox's own state)
+            s.shift = false;  // (g_isolator stays: rekordbox's own state)
             for (int i = 0; i < 128; i++) s.phys[i] = -1, s.engaged[i] = false, s.dropLsb[i] = false;
             memset(s.held, 0, sizeof s.held);
+            s.tempoMovedAt = s.tempoCaughtAt = 0;  // (the gauge goes)
         }
         static bool connectedBefore;
         if (!connectedBefore) g_side[0].deck = 0, g_side[1].deck = 1;
