@@ -3,6 +3,9 @@
 // rekordbox's own files stay as they are; only the FLX4 mapping, when asked for, is replaced by the extended one
 // (with Windows' permission prompt; the original is kept next to it as .original and put back on uninstall).
 // The patcher sits in the platendoos folder it installs from and is copied along, as the uninstaller.
+// A portable copy (makePortable) is a folder of its own anywhere (a USB stick): platendoos.exe and the mods, a copy
+// of this PC's rekordbox folder in rekordbox\ (the extended FLX4 mapping written into it, not into Program Files),
+// portable.txt, and data\ for everything it writes (tools/win/portable.cpp). Nothing on this PC is changed for it.
 #define WIN32_LEAN_AND_MEAN
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -171,7 +174,8 @@ std::vector<std::string> rekordboxRunning() {
 // build/win/platendoos), never whatever else is in the folder the patcher was started from (say Downloads).
 // The patcher itself is copied separately, as the uninstaller.
 std::vector<fs::path> payloadFiles(const fs::path& from, uint64_t* total) {
-    static const wchar_t* kFiles[] = {L"platendoos.exe", L"rbmods.dll", L"rbmods.pdb", L"LICENSE", L"NOTICE.md"};  // (.pdb: dev builds only)
+    // (.pdb: dev builds only; rbportable.dll: only a portable copy loads it, installed too so the installed patcher can make one)
+    static const wchar_t* kFiles[] = {L"platendoos.exe", L"rbmods.dll", L"rbportable.dll", L"rbmods.pdb", L"LICENSE", L"NOTICE.md"};
     std::vector<fs::path> out;
     std::error_code ec;
     *total = 0;
@@ -400,6 +404,7 @@ Target find() {
         add("fail", "rekordbox", "not found in C:\\Program Files\\rekordbox (install rekordbox 7 from rekordbox.com first)");
         say("fail", "rekordbox isn't installed. Install rekordbox 7 from rekordbox.com, then press Check again.");
         t.mods = modChecks({}, false);
+        t.portableProblem = "A portable copy is made from the rekordbox on this PC: install rekordbox 7 first.";
         return t;
     }
     t.found = true;
@@ -413,6 +418,7 @@ Target find() {
         add("fail", "Program", t.problem);
         say("fail", t.problem);
         t.mods = modChecks({}, false);
+        t.portableProblem = t.problem;
         return t;
     }
     t.tested = t.build == kTestedBuild;
@@ -489,6 +495,12 @@ Target find() {
         add("ok", "platendoos", "this is the installed copy of the patcher (Uninstall removes it)");
         say("ok", "This is the installed copy of the patcher: it can uninstall platendoos. To update, run the new patcher.");
     }
+
+    // A portable copy needs the same, but not the disk space here (it goes elsewhere) and not rekordbox closed (only
+    // its program files are copied); the installed copy of the patcher can make one too.
+    if (!payOk || !fs::exists(pay / L"rbportable.dll", ec)) t.portableProblem = "The patcher is incomplete.";
+    else if (!haveTable) t.portableProblem = "This rekordbox version isn't supported yet.";
+    t.portable = t.portableProblem.empty();
 
     if (!payOk) t.problem = "The patcher is incomplete.";
     else if (!haveTable) t.problem = "This rekordbox version isn't supported yet.";
@@ -658,6 +670,192 @@ std::string uninstall(const Target& t, const Step& step) {
     return "";
 }
 
+namespace {
+
+// What portable.txt says (its presence is what makes the folder portable: platendoos.exe looks for it).
+const char* kPortableNote =
+    "This folder is a portable platendoos, made by the platendoos patcher.\r\n"
+    "\r\n"
+    "Start platendoos.exe. It starts the rekordbox in the rekordbox folder here with the mods, and everything\r\n"
+    "rekordbox and the mods write stays in the data folder here: the library, the settings, the login, the mods'\r\n"
+    "config and caches. A rekordbox installed on the computer keeps its own and never sees this one's. The folder\r\n"
+    "can be renamed or moved, and the drive letter may differ on every computer.\r\n"
+    "\r\n"
+    "This file is what makes it portable: without it, platendoos.exe starts the computer's own rekordbox with that\r\n"
+    "rekordbox's settings. To update the copy, make the portable copy again into this folder: the data stays.\r\n";
+
+// Files of rekordbox's folder a portable copy leaves out: its controller drivers' installers, the runtime's
+// installer and the uninstaller (which would remove the PC's rekordbox), and the FLX4 mapping that an install
+// with the extended mapping kept (written fresh below).
+bool leftOut(const fs::path& rel) {
+    std::wstring first = rel.begin()->wstring(), name = rel.filename().wstring();
+    return !_wcsicmp(first.c_str(), L"drivers") || !_wcsicmp(name.c_str(), L"vc_redist.x64.exe") ||
+           !_wcsicmp(name.c_str(), L"Uninstall rekordbox.exe") || rel.extension() == L".original";
+}
+
+// Copies the files of from into to, skipping those already there unchanged (same size and time: an update of a
+// portable copy on a slow stick copies only what changed); files in to that from doesn't have go. bytes: how much
+// is copied, for the progress. "" or what went wrong.
+std::string mirror(const fs::path& from, const fs::path& to, const std::function<bool(const fs::path&)>& skip,
+                   const std::function<void(uint64_t)>& copied) {
+    std::error_code ec;
+    std::set<std::wstring> keep;
+    for (auto it = fs::recursive_directory_iterator(from, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+        fs::path rel = fs::relative(it->path(), from, ec);
+        if (skip(rel)) {
+            if (it->is_directory(ec)) it.disable_recursion_pending();
+            continue;
+        }
+        fs::path d = to / rel;
+        keep.insert(d.wstring());
+        if (it->is_directory(ec)) {
+            fs::create_directories(d, ec);
+            continue;
+        }
+        uint64_t size = it->file_size(ec);
+        if (!(fs::exists(d, ec) && fs::file_size(d, ec) == size && fs::last_write_time(d, ec) == it->last_write_time(ec))) {
+            fs::create_directories(d.parent_path(), ec);
+            if (!fs::copy_file(it->path(), d, fs::copy_options::overwrite_existing, ec))
+                return "Copying " + u8(rel) + " failed: " + ec.message() + (ec.value() == ERROR_SHARING_VIOLATION ? " (is the portable platendoos running?)" : "");
+        }
+        copied(size);
+    }
+    if (ec) return "Reading " + u8(from) + " failed: " + ec.message();
+    std::vector<fs::path> gone;
+    for (auto it = fs::recursive_directory_iterator(to, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec))
+        if (!keep.count(it->path().wstring())) {
+            gone.push_back(it->path());
+            if (it->is_directory(ec)) it.disable_recursion_pending();
+        }
+    for (auto& g : gone) fs::remove_all(g, ec);
+    return "";
+}
+
+uint64_t treeBytes(const fs::path& dir, const std::function<bool(const fs::path&)>& skip) {
+    uint64_t n = 0;
+    std::error_code ec;
+    for (auto it = fs::recursive_directory_iterator(dir, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+        if (skip(fs::relative(it->path(), dir, ec))) {
+            if (it->is_directory(ec)) it.disable_recursion_pending();
+            continue;
+        }
+        if (it->is_regular_file(ec)) n += it->file_size(ec);
+    }
+    return n;
+}
+
+}  // namespace
+
+std::string portableConfigFile(const std::string& made) {
+    return u8(fs::path(wide(made)) / L"data" / L"AppData" / L"Roaming" / L"rekordbox-mods" / L"config.txt");
+}
+
+std::string makePortable(const Target& t, const Options& o, const std::string& folder, const Step& step, std::string* made) {
+    std::error_code ec;
+    if (!t.portable) return t.portableProblem;
+    fs::path chosen = fs::absolute(fs::path(wide(folder)), ec);
+    // the chosen folder itself when it is a portable copy already (an update), else a platendoos folder in it
+    fs::path to = fs::exists(chosen / L"portable.txt", ec) ? chosen : chosen / L"platendoos";
+    fs::path rb = fs::path(wide(t.app)).parent_path(), from = payload();
+    // (by name: the install folder may not exist yet, and a portable.txt there would make the install portable)
+    auto same = [](const fs::path& a, const fs::path& b) {
+        std::error_code e;
+        return !_wcsicmp(fs::weakly_canonical(a, e).wstring().c_str(), fs::weakly_canonical(b, e).wstring().c_str());
+    };
+    if (same(to, dest()) || same(to, from) || same(to, rb))
+        return u8(to) + " is where platendoos or rekordbox is installed: choose another folder for the portable copy.";
+    if (fs::exists(to, ec) && !fs::exists(to / L"portable.txt", ec) && !fs::is_empty(to, ec))
+        return u8(to) + " is in the way (a folder that isn't a portable platendoos): choose another folder, or remove it.";
+    *made = u8(to);
+
+    uint64_t paySize = 0;
+    std::vector<fs::path> files = payloadFiles(from, &paySize);
+    uint64_t rbSize = treeBytes(rb, leftOut), total = paySize + rbSize, done = 0;
+    ULARGE_INTEGER freeBytes{};
+    fs::path root = chosen.root_path();
+    GetDiskFreeSpaceExW(root.c_str(), &freeBytes, nullptr, nullptr);
+    uint64_t have = fs::exists(to, ec) ? treeBytes(to, [](const fs::path&) { return false; }) : 0;
+    if (freeBytes.QuadPart && freeBytes.QuadPart + have < total + (200ull << 20))
+        return "Not enough space on " + u8(root) + ": about " + humanSize((double)(total + (200ull << 20))) + " is needed, " +
+               humanSize((double)(freeBytes.QuadPart + have)) + " is there.";
+
+    step("Making a portable copy in " + *made + " (" + humanSize((double)total) + ")", 0.01);
+    fs::create_directories(to, ec);
+    if (ec) return "The folder couldn't be made: " + ec.message();
+    double last = 0;
+    auto progress = [&](uint64_t n) {
+        done += n;
+        double p = 0.02 + 0.85 * (total ? (double)done / total : 1);
+        if (p - last > 0.01) step("", p), last = p;
+    };
+
+    step("Copying platendoos", 0.02);
+    for (const fs::path& rel : files) {  // (as install: the models only when they changed)
+        fs::path s = from / rel, d = to / rel;
+        fs::create_directories(d.parent_path(), ec);
+        uint64_t size = fs::file_size(s, ec);
+        if (!(fs::exists(d, ec) && fs::file_size(d, ec) == size && fs::last_write_time(d, ec) == fs::last_write_time(s, ec)) &&
+            !fs::copy_file(s, d, fs::copy_options::overwrite_existing, ec))
+            return "Copying " + u8(rel) + " failed: " + ec.message() + (ec.value() == ERROR_SHARING_VIOLATION ? " (is the portable platendoos running?)" : "");
+        progress(size);
+    }
+    for (auto& e : fs::recursive_directory_iterator(to / L"rbmods" / L"ui", ec))  // (old pages, as install)
+        if (e.is_regular_file(ec) && !fs::exists(from / fs::relative(e.path(), to, ec), ec)) fs::remove(e.path(), ec);
+    if (!t.table.empty() && !writeFile(to / L"rbmods" / wide("rekordbox-" + t.build + ".tbl"), t.table))
+        return "The address table couldn't be written to " + *made;
+
+    step("Copying rekordbox " + t.version + " from " + u8(rb), 0.1);
+    std::string err = mirror(rb, to / L"rekordbox", leftOut, progress);
+    if (!err.empty()) return err;
+    // rekordbox's program needs the Visual C++ runtime, which its installer puts in Windows: a PC without rekordbox may
+    // not have it, so this PC's goes along (Microsoft allows it next to the program).
+    wchar_t sys[MAX_PATH];
+    GetSystemDirectoryW(sys, MAX_PATH);
+    for (const wchar_t* dll : {L"msvcp140.dll", L"vcruntime140.dll", L"vcruntime140_1.dll"})
+        if (!fs::exists(rb / dll, ec) && fs::exists(fs::path(sys) / dll, ec))
+            fs::copy_file(fs::path(sys) / dll, to / L"rekordbox" / dll, fs::copy_options::overwrite_existing, ec);
+
+    // The FLX4 mapping in the copy's own MidiMappings (never Program Files): the extended one, or rekordbox's own
+    // (from the .original an install with the extended mapping keeps)
+    fs::path csv = rb / L"MidiMappings" / L"DDJ-FLX4.midi.csv", orig = csv;
+    orig += L".original";
+    std::string base, why;
+    if (!readFile(orig, &base) && !readFile(csv, &base)) step("  no DDJ-FLX4 mapping in rekordbox: skipped", 0.9);
+    else {
+        std::string m = o.flx4 ? flx4map::make(base, &why) : base;
+        if (o.flx4 && m.empty()) step("  FLX4 mapping skipped: " + why, 0.9), m = base;
+        else if (o.flx4) step("Adding the DDJ-FLX4 mapping (four decks, stems) to the copy's rekordbox", 0.9);
+        if (!writeFile(to / L"rekordbox" / L"MidiMappings" / L"DDJ-FLX4.midi.csv", m)) return "The DDJ-FLX4 mapping couldn't be written to the copy.";
+    }
+
+    invertedIcon(fs::path(wide(t.app)), to / L"platendoos.ico");  // (rekordbox's window and taskbar icon, as an install's)
+    fs::create_directories(to / L"data", ec);
+    if (!writeFile(to / L"portable.txt", kPortableNote)) return "portable.txt couldn't be written to " + *made;
+    step("Done: start platendoos.exe in " + *made + ". At its first start rekordbox asks you to log in.", 1);
+    return "";
+}
+
+void pickFolder(std::function<void(const std::string&)> done) {
+    std::string out;
+    IFileOpenDialog* d = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&d)))) {
+        DWORD opts = 0;
+        d->GetOptions(&opts);
+        d->SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+        d->SetTitle(L"Where should the portable copy go? (a platendoos folder is made in it)");
+        d->SetOkButtonLabel(L"Make it here");
+        IShellItem* item = nullptr;
+        if (SUCCEEDED(d->Show(nullptr)) && SUCCEEDED(d->GetResult(&item))) {
+            PWSTR p = nullptr;
+            if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &p))) out = narrow(p);
+            CoTaskMemFree(p);
+            item->Release();
+        }
+        d->Release();
+    }
+    done(out);
+}
+
 void launch(const Target& t) {
     std::wstring exe = (fs::path(wide(t.dest)) / L"platendoos.exe").wstring();
     ShellExecuteW(nullptr, L"open", exe.c_str(), nullptr, fs::path(exe).parent_path().c_str(), SW_SHOWNORMAL);
@@ -727,7 +925,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
             freopen("CONOUT$", "w", stdout);
             freopen("CONOUT$", "w", stderr);
         }
-        int status = patcher::cli(narrow(argv[1]));
+        int status = patcher::cli(narrow(argv[1]), argc >= 3 ? narrow(argv[2]) : "");
         removeOnExit();
         return status;
     }

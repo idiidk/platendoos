@@ -89,6 +89,7 @@
   <div id="foot">
     <button id="uninstall" class="danger">Uninstall</button>
     <button id="again">Check again</button>
+    <button id="portable" title="A platendoos folder for a USB stick, with its own copy of rekordbox and its own settings and library: it runs on another computer without touching the rekordbox there">Portable copy…</button>
     <span class="ver" id="ver"></span>
     <button id="close">Close</button>
     <button id="reveal" class="hidden"></button>
@@ -107,9 +108,10 @@
     }).join('');
   }
   var lastSteps = 0;
+  var portableTitle = $('portable').title;
   rbm.onState = function (s) {
     var mac = s.platform === 'macOS';
-    var finding = s.phase === 'finding', working = s.phase === 'working';
+    var finding = s.phase === 'finding', working = s.phase === 'working', portable = s.job === 'portable';
     $('intro').innerHTML = 'Installs <b>platendoos</b> for the rekordbox on this ' + (mac ? 'Mac' : 'PC') + '. ' +
       (mac ? 'rekordbox itself stays as it is: platendoos is a patched copy next to it, in ~/Applications.'
            : 'rekordbox\'s own files stay as they are: platendoos starts it with the mods.');
@@ -119,7 +121,7 @@
     $('rbPath').textContent = finding ? '' : s.app;
     var st = $('status');
     st.className = finding || working ? 'busy' : s.supported ? 'ready' : s.notes.some(function (n) { return n.state === 'fail'; }) ? 'blocked' : '';
-    st.innerHTML = finding ? '<span class="spin"></span>Checking' : working ? 'Installing' :
+    st.innerHTML = finding ? '<span class="spin"></span>Checking' : working ? (portable ? 'Copying' : s.job === 'uninstall' ? 'Removing' : 'Installing') :
       s.supported ? (s.installed ? 'Ready to update' : 'Ready to install') : st.className === 'blocked' ? 'Can\'t install' : '';
     $('notes').innerHTML = finding ? '' : s.notes.map(function (n) {
       return '<div class="row ' + rbm.esc(n.state) + '"><span class="ic">' + (icons[n.state] || '') + '</span><span class="det">' + rbm.esc(n.detail) + '</span></div>';
@@ -163,6 +165,9 @@
     var b = $('banner');
     b.className = '';
     if (s.phase === 'failed') { b.className = 'fail'; b.innerHTML = 'It didn\'t work: ' + rbm.esc(s.error) + '<div class="sub">Nothing of rekordbox\'s own was changed. The log above says how far it got.</div>'; }
+    else if (s.phase === 'done' && portable) { b.className = 'done'; b.innerHTML = 'The portable copy is ready: ' + rbm.esc(s.made) + '<div class="sub">' +
+      'Start ' + (mac ? 'platendoos.app' : 'platendoos.exe') + ' in that folder, on this or any other ' + (mac ? 'Mac' : 'PC') + '. It keeps its own rekordbox ' +
+      'library, settings and login, and the mods\' settings, in its data folder: rekordbox on the computer isn\'t touched. At its first start rekordbox asks you to log in.</div>'; }
     else if (s.phase === 'done') { b.className = 'done'; b.innerHTML = 'platendoos is installed.' + '<div class="sub">' +
       (mac ? 'Start it as "platendoos" from ~/Applications (or with the button). Your rekordbox library and settings are shared with rekordbox.'
            : 'Start it as "platendoos" from the Start menu (or with the button). Your rekordbox library and settings are shared with rekordbox.') + '</div>'; }
@@ -171,9 +176,12 @@
     var done = s.phase === 'done';
     $('install').classList.toggle('hidden', done);
     $('install').disabled = !s.supported || working || finding;
-    $('install').innerHTML = working ? '<span class="spin"></span>Installing' : rbm.esc(s.installed ? 'Update' : 'Install');
-    $('open').classList.toggle('hidden', !(done && s.installed));
-    $('reveal').classList.toggle('hidden', !s.installed || working);
+    $('install').innerHTML = working && s.job === 'install' ? '<span class="spin"></span>Installing' : rbm.esc(s.installed ? 'Update' : 'Install');
+    $('open').classList.toggle('hidden', !(done && s.installed && !portable));
+    $('reveal').classList.toggle('hidden', !(done && portable) && (!s.installed || working));
+    $('portable').classList.toggle('hidden', working || done || !s.found);
+    $('portable').disabled = finding || !s.canPortable;
+    $('portable').title = !s.canPortable && s.portableProblem ? s.portableProblem : portableTitle;
     $('reveal').textContent = mac ? 'Show in Finder' : 'Show in Explorer';
     $('uninstall').classList.toggle('hidden', !s.installed || working || done);
     $('again').classList.toggle('hidden', working);
@@ -185,7 +193,7 @@
   });
   $('allOn').onclick = function () { rbm.send({ cmd: 'allmods', on: true }); };
   $('allOff').onclick = function () { rbm.send({ cmd: 'allmods', on: false }); };
-  ['install', 'uninstall', 'again', 'close', 'open', 'reveal'].forEach(function (id) {
+  ['install', 'uninstall', 'again', 'close', 'open', 'reveal', 'portable'].forEach(function (id) {
     $(id).onclick = function () { rbm.send({ cmd: id }); };
   });
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape') rbm.send({ cmd: 'close' }); });

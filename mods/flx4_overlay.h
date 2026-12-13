@@ -1,5 +1,5 @@
 // What flx4 shows over rekordbox's window: toasts for the controller's switches, the marks on rekordbox's
-// on-screen mixer, and a tempo gauge per side. They are native views, so each platform draws them (macOS: flx4_overlay_mac.mm); flx4.cpp only
+// on-screen mixer, and a tempo gauge per side, and a label on a deck whose input (linein) loops. They are native views, so each platform draws them (macOS: flx4_overlay_mac.mm); flx4.cpp only
 // says what to show. Rectangles are in juce's screen coordinates (origin at the main screen's top left).
 #pragma once
 #include <string>
@@ -54,5 +54,8 @@ void toast(int side, const std::string& title, const std::string& detail, int de
 void setMixerMarks(const MixerMarks& marks);
 // The tempo gauge of a side (main thread; cheap when unchanged). shown == false hides it.
 void setTempoGauge(int side, const TempoGauge& gauge);
+// A small label at the top of a deck (0-3) whose input loops, or whose LOOP IN is set (main thread, every tick; cheap
+// when unchanged). "" hides it. Where the deck isn't known (two decks): at the top of its side's half.
+void setLoopLabel(int deck, const std::string& text);
 
 }  // namespace flx4ui

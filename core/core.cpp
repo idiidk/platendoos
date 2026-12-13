@@ -1355,6 +1355,7 @@ static void watchShutdown() {
 // the hooks are in place.
 void start() {
     reloadConfig(true);
+    if (std::string p = plat::portableDir(); !p.empty()) logf("rbmods: portable copy: rekordbox and the mods keep everything in %s", p.c_str());
     // Windows: every mod is registered by now, so hooks firing during rekordbox's own startup see their flag.
     // macOS: start() runs from image_mac.mm's constructor, before the mods' static RBM_MOD registrations, so
     // mods() is still empty here; the main-thread step below does it for them.

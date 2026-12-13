@@ -223,7 +223,7 @@ DDJ-FLX4: Four decks and stems on a DDJ-FLX4, on SHIFT combinations the controll
 | `flx4_log` | `0` | Log every MIDI message (1 on, 0 off) |
 | `flx4_meterlog` | `0` | Log the level meters (1 on, 0 off) |
 | `flx4_mixer` | *(empty)* | Mixer channels (empty: Follow the decks; fixed: Stay on decks 1 and 2) |
-| `flx4_move` | `1` | SHIFT + the other side's LOAD moves a playing track there. The track playing on the SHIFT side continues on a free deck of the other side without a break; the first deck is unloaded. (1 on, 0 off) (macOS only) |
+| `flx4_move` | `1` (macOS), `0` (Windows) | SHIFT + the other side's LOAD moves a playing track there. The track playing on the SHIFT side continues on a free deck of the other side without a break; the first deck is unloaded. (1 on, 0 off) |
 | `flx4_shift_load` | *(empty)* | SHIFT + LOAD. Unloading a deck from the controller (rekordbox has no unload in its MIDI mapping): a deck that plays a turntable or other input (linein) then plays it again. (empty: Unloads a deck set to play an input, else rekordbox's own; unload: Unloads the deck; rekordbox: rekordbox's own (Related tracks / Browse view)) |
 
 ### fontcache <span class="pd-tag">mac</span>
@@ -320,6 +320,7 @@ Turntables and other inputs: Play a turntable, a CD player or any audio input th
 | `linein_empty` | `1` | Only while the deck is empty. Loading a track gives the deck back to the track; unloading it brings the input back. Off: the deck always plays its input, and a loaded track stays silent. (1 on, 0 off) |
 | `linein_extra_ms` | `0` | Extra latency. For an input whose audio arrives unevenly. Normally the deck plays about 12 ms behind the input. [ms] |
 | `linein_log` | `0` | Log the inputs every 10 seconds. Per deck: the input's clock against the engine's, the distance kept and the level. (1 on, 0 off) |
+| `linein_loop` | `1` | Loop the input. The DDJ-FLX4's LOOP buttons loop what a deck's input plays, as they loop a track. Uses 32 MB of memory per deck that plays an input. (1 on, 0 off) |
 
 ### midipoll <span class="pd-tag">mac</span>
 
@@ -490,13 +491,13 @@ Faster reading: Reads a track's audio faster during analysis. [More →](/mods/s
 | `streamio` | `1` | `0` switches the mod off, `1` on. Applies after a restart of rekordbox. |
 | `streamio_phrase` | `1` | Reuse the audio for phrase analysis (1 on, 0 off) |
 
-### syncrate <span class="pd-tag">mac</span>
+### syncrate
 
 Sync rate follows the master: A synced deck that dropped to half or double tempo goes back by itself once the master's tempo allows it. [More →](/mods/syncrate)
 
 | Option | Default | Meaning |
 |---|---|---|
-| `syncrate` | `1` | `0` switches the mod off, `1` on. Applies after a restart of rekordbox. |
+| `syncrate` | `1` (macOS), `0` (Windows) | `0` switches the mod off, `1` on. Applies after a restart of rekordbox. Off on Windows until it has been run on more PCs: `1` there to try it. |
 
 ### tfpool
 

@@ -60,3 +60,182 @@ off __ZTVN9streaming7spotify7ServiceE|vt:__ZN9streaming7spotify7Service13request
 # is 2ef3b40 (7.2.20: 2e0ec70, the same code: uri at +0x228, model at +0x230); the other seven callers are hooked or
 # were not hooked in 7.2.20 either (2e9e650 = 7.2.20's 2db96b0).
 hook stem_sep4 call 2ef3b71 2e8f630
+
+# linein, the input's tempo for its loops (2026-12-12; checked by disassembly against the macOS 7.3.0 x86_64 code and
+# against 7.2.20, see that build's .add: the same instructions with addresses masked).
+# DjSystem::getInputThruBPMManager(int) const: 2f29590 ([this+0x58], the vbtable check, deck < [graph+0x51c],
+# [[graph+0x510]+deck*8]+0x358); its one caller is TapComp's constructor at 1a245f9 (SingletonHolder<DjEngineIF>::get
+# 14f38f0, getDjSystem 26c2c40; result to +0x158, listener array +0x198).
+addr __ZNK8DjSystem22getInputThruBPMManagerEi 2f29590
+# The BPMManager's detector +0x180: prepareToPlay 2f31c40 (slot 6 of 59d8cf0; setPlayConfigDetails 2df5560, then
+# [rbx+0x180]'s vtable +0x30), onAutoBpmCalculated 2f31230 (slot 1 of the Listener vtable 59d8f80, subobject +0x160:
+# [this+0x20]).
+off __ZN6rbxfrm10BPMManager19onAutoBpmCalculatedEv|ldr x0|1 180
+# AutoBPMDetectorUnit::getBPM: 2ea7ca0, the same 39 bytes as 7.2.20's (fields 0x3b0, 0xca, 0x1d8, 0x158), next to
+# processBlock 2ea74e0 and prepareToPlay 2ea7810 (slots 10 and 6 of 59d1088); nothing calls it.
+addr __ZN6rbxfrm19AutoBPMDetectorUnit6getBPMEv 2ea7ca0
+# RekordboxDjPlayerUnit's own input buffer +0x220: processBlock 2f56f00 (min([rdi+4], [rbx+0x224]) frames copied,
+# then [rbx+0x360]'s processBlock with lea rdx,[rbx+0x220] while byte +0x208 is set).
+off __ZN6rbxfrm21RekordboxDjPlayerUnit12processBlockERN4juce11AudioBufferIfEERNS1_10MidiBufferE|add x0|0 220
+
+# bettergrid, the collection's BPM following the saved grid (2026-12-13; checked by disassembly against the macOS 7.3.0
+# x86_64 code and 7.2.20, see that build's .add). rekordboxDBController::modTrackBpm: 22810c0, primary vtable 3f1a090
+# slot 148 (7.3.0 added 8 slots before it; modTrackBeatInfo 2281170 = slot 149), the same instructions as 7.2.20's:
+# modifyBPM through this+0x10 (vtable +0x9e8 = 229fcd0), byte +0x7c, updateTrackInfoUpdated (vtable +0x640 = 2292c50,
+# the same code as 7.2.20's 2228a20), getCashedDataIndex 2293690, row +0x3a8. mainDBController is 20f82f0.
+addr __ZN2db21rekordboxDBController11modTrackBpmEjjb 22810c0
+
+# tfpool's warm-up (2026-12-13; checked against the macOS 7.3.0 x86_64 code and 7.2.20, see that build's .add): the
+# one call of madmom::analyze 1341910 (its only caller, the json overload 1341aa0-13434d8), the same instructions as
+# 7.2.20's: Strings copied with 142c220c0 into rdx / r8, L r9, R / rate / frames / flag at rsp+0x20..0x38, the result
+# at rsp+0x50; 1341910 destroys both String arguments (142c220f0 on rsi and rdi) and returns the result pointer.
+hook tf_madmom call 13420ac 1341910
+
+# betterfx, the Color FX Filter, the EQ and the isolator (2026-12-13; checked by disassembly against the macOS 7.3.0
+# x86_64 code, the same version: see 7.2.20's .add for the reasoning; the code is the same there with addresses masked).
+# ColorFxFilterDjm900NXS2::processEffectConcrete 2f96980 (slot 25 of 59e23f8): size check +0x5b0, knob +0x480,
+# PARAMETER +0x508 (both through their vtable's +0x40), on flag 'cmp byte [r15+0x5e4],0': exactly mac 7.3.0's offsets
+# (the class grew by 0x220 in 7.3.0 on both). Slot 0 is the scalar deleting destructor 117ee70 (it stores this vtable).
+addr __ZN23ColorFxFilterDjm900NXS221processEffectConcreteEPfS0_i 2f96980
+off __ZN23ColorFxFilterDjm900NXS221processEffectConcreteEPfS0_i|add x22|0 480
+off __ZN23ColorFxFilterDjm900NXS221processEffectConcreteEPfS0_i|add x22|1 508
+off __ZN23ColorFxFilterDjm900NXS221processEffectConcreteEPfS0_i|ldr x8|0 40
+off __ZN23ColorFxFilterDjm900NXS221processEffectConcreteEPfS0_i|ldr x22|14 5e4
+# EffectBase::setSamplingRate 2f6f140: 'cmp edx,[rcx+0xa0]', the rate stored at +0xa0.
+off __ZN10EffectBase15setSamplingRateEi|ldr x0|0 a0
+# EqualizerNXS2 (vtable 59ee7d8): slot 1 processBlock(float*, float*, int) 305a580, slot 2 processBlock(AudioBuffer&,
+# int, int) 305b050 (reverse order); setParameter 305a540 (+0x20 / +0x2c / +0x38); initialize 305bd60 (rate [this+8],
+# Filters +0x48 / +0x50 / +0x58); make_eq_peaking 3010fd0 writes its coefficients through 30112d0 (+0x40..+0x60, +0xf8).
+addr __ZN13EqualizerNXS212processBlockERN4juce11AudioBufferIfEEii 305b050
+addr __ZN13EqualizerNXS212processBlockEPfS0_i 305a580
+off __ZN13EqualizerNXS212setParameterEjf|str|0 20
+off __ZN13EqualizerNXS212setParameterEjf|str|4 2c
+off __ZN13EqualizerNXS212setParameterEjf|str|2 38
+off __ZN13EqualizerNXS210initializeEv|ldr|0 8
+off __ZN13EqualizerNXS210initializeEv|ldr|2 48
+off __ZN13EqualizerNXS210initializeEv|ldr|7 50
+off __ZN13EqualizerNXS210initializeEv|ldr|16 58
+off __ZN6Filter15make_eq_peakingEdd|str|1 60
+# The MID tables as arrays (initialize: knob [base+0x5922240], Q [base+0x5922be0], dB [base+0x59212d0]); equal to mac's.
+addr __ZN13EqualizerNXS213mp_s_vr_eqtblE 5922240
+addr __ZN13EqualizerNXS217mp_mid_LowQ_eqtblE 5922be0
+addr __ZN13EqualizerNXS217mp_mid_Gain_eqtblE 59212d0
+# Isolator (vtable 59ee898): slot 1 processBlock(float*, float*, int) 305cf10, slot 2 processBlock(AudioBuffer&, int,
+# int) 305d1b0; setParameter 305c690 (+0x20 / +0x24 / +0x28); initialize 305d6e0 (rate [this+8]); the curve array
+# 59243c0 (indexed directly by both processBlocks; equal to mac's).
+addr __ZN8Isolator12processBlockERN4juce11AudioBufferIfEEii 305d1b0
+addr __ZN8Isolator12processBlockEPfS0_i 305cf10
+off __ZN8Isolator12setParameterEjf|str|0 20
+off __ZN8Isolator12setParameterEjf|str|2 24
+off __ZN8Isolator12setParameterEjf|str|1 28
+off __ZN8Isolator10initializeEv|ldr|1 8
+addr __ZN8Isolator9mpCurveAdE 59243c0
+
+# idlewake (2026-12-13; checked by disassembly against the macOS 7.3.0 x86_64 code and against 7.2.20, see that build's
+# .add: the same instructions with addresses masked). 1: MidiOutputHelper::run 263f4b0 (385 instructions, the same as
+# 7.2.20's) waits at 263f53b on WaitableEvent::wait(double) 2bf7fa0 (the same 63 instructions), getMillisecondCounter
+# 2c11dd0; sendPriorityMessage 263fc40 compares +0x224 with +0x228 and signals +0x248 (2bf7ed0).
+addr __ZN4juce4Time21getMillisecondCounterEv 2c11dd0
+off __ZN6djplay16MidiOutputHelper3runEv|add x20|0 248
+off __ZN6djplay16MidiOutputHelper3runEv|ldr x20|0 224
+off __ZN6djplay16MidiOutputHelper3runEv|ldr x20|1 230
+off __ZN6djplay16MidiOutputHelper3runEv|ldr x20|2 240
+off __ZN6djplay16MidiOutputHelper3runEv|ldr x20|17 2f8
+hook midiout_wait call 263f53b 2bf7fa0
+# 2: the meter's timer function is 1b42880 (found by its bytes, the only match; called from drawTextures 1b421b0 and
+# draw 1b41cd0, slots 16 and 14 of the vtable at +0x110), its tail jump to startTimer 2cde350 at 1b428d3; timerCallback
+# 1b42690 (slot 1 at +0xf0) clears [this+0x250].
+off __ZN6djplay10LevelMeter17drawMetalTexturesEP12MetalContextRKN4juce9RectangleIfEE|add x21|0 f0
+off __ZN6djplay10LevelMeter17drawMetalTexturesEP12MetalContextRKN4juce9RectangleIfEE|str x21|0 340
+hook meter_timer jmp 1b428d3 2cde350
+# 3: EnvelopeGeneratorArray's vtable 59eb6f0, slot 2 processBlock 300d490 (the same 46 instructions as 7.2.20's),
+# createEnvelope 3055c70 (163, the same), getAverage 3055c40, getEnvelopePtr 3055c60 (the same leaves).
+addr __ZN22EnvelopeGeneratorArray12processBlockERN4juce11AudioBufferIfEEii 300d490
+off __ZTV22EnvelopeGeneratorArray|vt:__ZN22EnvelopeGeneratorArray12processBlockERN4juce11AudioBufferIfEEii|0 10
+off __ZN22EnvelopeGeneratorArray12processBlockERN4juce11AudioBufferIfEEii|ldr x1|1 10
+off __ZN22EnvelopeGeneratorArray12processBlockERN4juce11AudioBufferIfEEii|ldr x0|3 20
+off __ZN22EnvelopeGeneratorArray12processBlockERN4juce11AudioBufferIfEEii|ldr x0|2 2c
+addr __ZNK17EnvelopeGenerator14getEnvelopePtrEv 3055c60
+addr __ZNK17EnvelopeGenerator10getAverageEv 3055c40
+
+# relayout, hidden panels (2026-12-13; each function the same instructions as 7.2.20's, addresses masked): Component's
+# vtable 59afe78 with visibilityChanged 2dc8e30, lookAndFeelChanged 2dc41f0, paint 2dc4e00, resized 2dc3a60 at the same
+# slots; the seven classes' slots as in 7.2.20.
+addr __ZN4juce9Component17visibilityChangedEv 2dc8e30
+addr __ZN4juce9Component5paintERNS_8GraphicsE 2dc4e00
+addr __ZN18SamplerControlComp17visibilityChangedEv 1a87fd0
+addr __ZN18SamplerControlComp5paintERN4juce8GraphicsE 1a873f0
+addr __ZN18SamplerControlComp18lookAndFeelChangedEv 1a87bb0
+addr __ZN19SamplerControlPanel5paintERN4juce8GraphicsE 1a94990
+addr __ZN19SamplerControlPanel7resizedEv 1a94a10
+addr __ZN6djplay20LightingControlPanel17visibilityChangedEv 18c1660
+addr __ZN6djplay20LightingControlPanel5paintERN4juce8GraphicsE 18c04d0
+addr __ZN6djplay20LightingControlPanel7resizedEv 18c0550
+addr __ZN6djplay11UserPadView7resizedEv 1a0a670
+addr __ZN6djplay10HotCueComp5paintERN4juce8GraphicsE 1a41370
+addr __ZN6djplay10HotCueComp18lookAndFeelChangedEv 1a41670
+addr __ZN6djplay13GridViewPanel17visibilityChangedEv 199e1d0
+addr __ZN6djplay13GridViewPanel5paintERN4juce8GraphicsE 199da30
+addr __ZN6djplay13GridViewPanel18lookAndFeelChangedEv 199db60
+addr __ZN6djplay12PlayCuePanel17visibilityChangedEv 19b78b0
+addr __ZN6djplay12PlayCuePanel5paintERN4juce8GraphicsE 19b6290
+addr __ZN6djplay12PlayCuePanel18lookAndFeelChangedEv 19b7310
+
+# outputsync, rekordbox's own two-device combiner (2026-12-13; Windows-only classes, so no macOS code to compare with:
+# named by the Itanium spelling of their RTTI names; checked by disassembly, the same instructions as 7.2.20's, see
+# that build's .add). isCombinerTarget 2537f40 (returns false for "PIONEER XDJ-AERO", else getMixDeviceTargetIndex
+# 2535ec0 >= 0: a list of 34 units, DDJ-FLX4 at 27) -> setMixDeviceSetup 1ea2a10 writes the setup's +0x90 (and +0x91,
+# isPioneerWASAPIExclusiveDevice 1ec0b70) -> setAudioDeviceSetup 2e1cd70: name contains "Pioneer MIX ASIO" (rekordbox's
+# name for the combined device, 1ecdc70) and +0x90: unit type "Windows Audio (Exclusive Mode)" if +0x91 else "ASIO",
+# createCombineDevice (slot 7; WASAPI 1097d30, ASIO 109d3e0): device 0 the PC's speakers, device 1 the unit; addDevice
+# 108ea50 (DeviceWrapper vptr 59c9170, +0x10 combiner, +0x18 device, +0x30 the bool, 1 for the unit).
+addr __ZTVN2rb21AudioIODeviceCombiner13DeviceWrapperE 59c9160
+addr __ZTVN2rb21AudioIODeviceCombiner13DeviceWrapperE+0x10 59c9170
+addr __ZN2rb21AudioIODeviceCombiner9addDeviceEPN4juce13AudioIODeviceEb 108ea50
+off __ZN2rb21AudioIODeviceCombiner9addDeviceEPN4juce13AudioIODeviceEb|win:unit|0 30
+# DeviceWrapper::audioDeviceIOCallbackWithContext 1092e30 (slot 1): [rcx+0x10] the combiner, its rate +0x268
+# (getCurrentSampleRate 108f530).
+addr __ZN2rb21AudioIODeviceCombiner13DeviceWrapper32audioDeviceIOCallbackWithContextEPKPKfiPKPfiiRKN4juce28AudioIODeviceCallbackContextE 1092e30
+off __ZN2rb21AudioIODeviceCombiner13DeviceWrapper32audioDeviceIOCallbackWithContextEPKPKfiPKPfiiRKN4juce28AudioIODeviceCallbackContextE|win:combiner|0 10
+off __ZN2rb21AudioIODeviceCombiner13DeviceWrapper32audioDeviceIOCallbackWithContextEPKPKfiPKPfiiRKN4juce28AudioIODeviceCallbackContextE|win:combiner rate|0 268
+# getOutputLatencyInSamples 10901b0 (slot 20 of 59c9968): device +0x18, its slot 0xa0 (WASAPI 141096010 +0x28c, ASIO
+# 14109b190 +0xd4).
+addr __ZN2rb21AudioIODeviceCombiner25getOutputLatencyInSamplesEv 10901b0
+off __ZN2rb21AudioIODeviceCombiner25getOutputLatencyInSamplesEv|win:device|0 18
+off __ZN2rb21AudioIODeviceCombiner25getOutputLatencyInSamplesEv|win:device latency slot|0 a0
+
+# linein, the input's tempo on the deck (2026-12-13; checked against the macOS 7.3.0 x86_64 code and 7.2.20, see that
+# build's .add: the same instructions and offsets). Used only with the two external-input load hooks (below).
+# setExternalInput 1a22a20 (+0x345, +0x240, +0x358, vtable +0x58, then updateAudioState 1a17610: state +0x688, label
+# 3 = +0x670); isExternalInput 1a22b30, called from 19c8355 with [[+0x148] + deck*8 + 0x440]; PlayerPanelL::
+# setExternalInput 19d42a0 passes [+0x448] / [+0x450] / [+0x460] to it. Component vtable 59afe78 slot 11 = setVisible
+# 2dc8e40. TapComp constructor 1a240b0-1a246d4: listener +0x130, label +0x140, AUTO +0x148, TAP +0x150, manager +0x158,
+# the manager's Array +0x198 / +0x1a0 / +0x1a4, setJustificationType(0x24) = 2d52e60 on the label; buttonClicked
+# 1a24b50 ([this+0x58] / +0x60 / +0x68 from +0xf0); autoBpm 1a22b90 ([+0x358], +0x148 / +0x150 / +0x158 ->
+# enableAutoBpm 2f32160). onBPMChanged 1a24fb0 = slot 2 of the Listener vtable 3c0ce48 (subobject +0x130).
+# onAutoBpmCalculated 2f31230 = slot 1 of the vtable 59d8f80 (subobject +0x160). getScreenBounds 2dc7d80 reads +0x40.
+addr __ZN6djplay16VirtualDeckPanel16setExternalInputEb 1a22a20
+addr __ZNK6djplay16VirtualDeckPanel15isExternalInputEv 1a22b30
+off __ZN6djplay15PlayerComponent20autoBpmExternalInputEi|ldr x8|0 448
+off __ZN6djplay16VirtualDeckPanel12setInputThruEb|ldr x19|3 240
+off __ZN6djplay16VirtualDeckPanel7autoBpmEv|ldr x0|0 358
+off __ZN6djplay15VirtualDeckComp16updateAudioStateEv|ldr x19|5 670
+off __ZN6djplay15VirtualDeckComp16updateAudioStateEv|ldr x8|7 58
+off __ZN6djplay16VirtualDeckPanel7TapCompC1Ei|add x19|3 130
+off __ZN6djplay16VirtualDeckPanel7TapCompC1Ei|ldr x0|1 198
+off __ZN6djplay16VirtualDeckPanel7TapComp7resizedEv|ldr x19|4 140
+off __ZN6djplay16VirtualDeckPanel7TapComp13buttonClickedEPN4juce6ButtonE|ldr x0|0 148
+off __ZN6djplay16VirtualDeckPanel7TapComp13buttonClickedEPN4juce6ButtonE|ldr x19|1 150
+off __ZN6djplay16VirtualDeckPanel7autoBpmEv|ldr x19|2 158
+addr __ZN4juce5Label20setJustificationTypeENS_13JustificationE 2d52e60
+addr __ZN6djplay16VirtualDeckPanel7TapComp12onBPMChangedEPKN6rbxfrm10BPMManagerE 1a24fb0
+adj __ZN6djplay16VirtualDeckPanel7TapComp12onBPMChangedEPKN6rbxfrm10BPMManagerE 304
+addr __ZN6rbxfrm10BPMManager19onAutoBpmCalculatedEv 2f31230
+adj __ZN6rbxfrm10BPMManager19onAutoBpmCalculatedEv 352
+off __ZNK4juce9Component15getScreenBoundsEv|win:width|0 40
+# linein's two external-input load checks: PlayerComponent::isExternalInput 19c9160 (the same code as 7.2.20's
+# 197f960); loadSongFile 271a570 calls it at 271a5da, handleMessageDragAndDrop 26e47d0 at 26e4e55, each then StatusBar
+# get 14adaf0 and the error String 6244858 (its only other users: initialiser and destructor).
+hook linein_loadExternal call 271a5da 19c9160
+hook linein_dropExternal call 26e4e55 19c9160
+

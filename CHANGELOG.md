@@ -3,6 +3,70 @@
 What changed per release, for people using platendoos. The details of each mod are in the
 [README](README.md); how things work inside, in [docs/](docs/).
 
+## 0.9.1 (not released yet)
+
+- **Speakers and headphones lined up on Windows too** (**outputsync**; rekordbox 7.2.20 and 7.3.0, off by default there
+  until it has run on a PC: `outputsync=1`). With PC MASTER OUT and a controller rekordbox knows (DDJ-FLX4 and the
+  others of its list), rekordbox for Windows plays to the controller and the PC's speakers through its own two-device
+  combiner; the mod delays the quicker device's channels in each device's callback there and adds the metronome. The
+  settings (switch, Fine-tune, Delay to use, metronome) are on rekordbox's Audio page in the settings window. Checked by
+  disassembly and an emulator test against rekordbox's own code; under Wine rekordbox never opened the stand-in
+  controller, so the combiner itself hasn't run yet. macOS: the same behaviour; the settings, the delays and the click
+  moved into shared code (mods/outputsync.cpp).
+- **betterfx on Windows: the Color FX Filter, the EQ and the isolator** (rekordbox 7.2.20 and 7.3.0; off by default
+  there until it has run on a PC: `betterfx=1`). The same DSP as on macOS (bit-identical output, checked); each vtable
+  slot is found by the method's address, and a part whose table entries a build lacks is off by itself. Checked by
+  disassembly and in the emulator, and run in rekordbox 7.3.0 under Wine on Linux (noise through a deck: the same
+  levels as rekordbox's own at the centre and for the EQ's kills and boosts, the filter's low-pass peak at its intended
+  13.4 kHz where rekordbox's sits at 10.5 kHz); not yet on a PC. The reverb, echo and roll stay macOS only for now
+  (rekordbox for Windows inlines a function the echo hooks; the reverb's and the roll's weren't looked at yet).
+- **bettergrid and tfpool: two macOS-only parts now on Windows too** (rekordbox 7.2.20 and 7.3.0; with 7.2.19 not yet).
+  bettergrid writes the saved grid's tempo as the track's BPM in the collection when it differs from rekordbox's, and
+  tfpool loads and runs the beat models once in the background after start, so the first track isn't slower. Checked
+  by disassembly and in the emulator, and run in rekordbox 7.3.0 under Wine on Linux; not yet on a PC.
+- **linein on Windows: the input's tempo on the deck** (rekordbox 7.2.20 and 7.3.0), as on a Mac: the BPM with AUTO / TAP
+  in the jog instead of INPUT THROUGH. Tried under Wine with a drum loop (126 BPM shown); loading a track over it not
+  yet tried, not yet on a PC.
+- **idlewake and relayout on Windows** (off by default there: `idlewake=1`, `relayout=1`). idlewake's three parts
+  (the MIDI output thread's 1 ms wait, the level meters' timer restarts, the envelope followers on silence) and
+  relayout's hidden panels (they skip their layout until they show) are rekordbox's own code, the same on Windows;
+  relayout's other two parts stay macOS only. Checked in rekordbox 7.2.20 and 7.3.0, run in 7.3.0 under Wine on
+  Linux (relayout: 19 layout steps, the window the same pixel for pixel with and without it; idlewake: meters and
+  silent channels resting, a meter still following an input, idlewake_check 0 blocks changed); not yet on a PC, and
+  not yet in 7.2.19 (there they do nothing until its table has them).
+- **A portable platendoos for a USB stick** (patcher). *Portable copy…* in the patcher (or `--portable <folder>`)
+  makes a `platendoos` folder wherever you choose, with its own copy of your computer's rekordbox, the mods and the
+  DDJ-FLX4 mapping inside it. Started from there on another computer, rekordbox, its agent and the mods keep
+  everything in the folder's `data` folder: the library, the settings, the login, the mods' config and caches. A
+  rekordbox installed on that computer keeps its own and never sees it, and nothing is installed there. The folder
+  can be renamed or moved, and the drive letter can differ per computer. rekordbox asks you to log in at the first
+  start. On Windows it checks at every start that it can keep its folders apart, and doesn't start rekordbox when it
+  can't. Windows: tested under Wine, not yet on a PC. macOS: not yet tried on a Mac; the stick must be APFS or Mac
+  OS Extended (or hold a disk image).
+- **Loop a turntable or other input from the DDJ-FLX4** (**linein**, **flx4**). On a deck that plays an input, LOOP IN /
+  LOOP OUT, 4 BEAT, CUE/LOOP CALL < > (half, double) and SHIFT + 4 BEAT (RELOOP/EXIT) work as on a track. The record
+  plays on meanwhile: leaving the loop is back at the live input. Loops are whole beats of the input's tempo while the
+  deck's QUANTIZE is on, and the deck shows a label while one plays. On Windows the tempo comes from rekordbox's same
+  detection (rekordbox 7.2.20 and 7.3.0; with 7.2.19 not yet: there 4 BEAT doesn't work and LOOP OUT isn't quantized).
+  Not yet tried with a controller or a turntable. `linein_loop=0` switches it off.
+- **syncrate and the FLX4's track move on Windows** (**syncrate**, **flx4**). Both are built and checked for rekordbox
+  7.2.19, 7.2.20 and 7.3.0 for Windows, but are off by default there until they have been tried on a PC: `syncrate=1`
+  and `flx4_move=1` switch them on. SHIFT + BEAT SYNC widening the tempo range without moving the tempo works on Windows
+  too. Both load and read rekordbox's decks in rekordbox 7.3.0 under Wine on Linux; a sync rate put back and a move
+  haven't run there yet.
+- **Fixed: no text in the FLX4's messages and gauges on a Windows without the Segoe UI font** (**flx4**; Wine without
+  a font substitute for it, some stripped-down Windows installs): they are drawn in Arial (or Tahoma) there. Run in
+  rekordbox 7.3.0 under Wine on Linux.
+- **Run on Windows for the first time** (rekordbox 7.3.0 under Wine on Linux; not yet on a PC): **xfadelock**'s lock
+  button, **autocue**'s Claude Code option (with a stand-in for Claude Code) and its **No model** rules writing and
+  undoing cues, and the Preferences and about windows changing settings (in the browser that shows them under Wine).
+- **Fixed: a mod that doesn't know a rekordbox build is switched off again on Windows.** Since 0.4.1 a mod that
+  lacked one of its addresses in the installed rekordbox build stayed on there, and could crash rekordbox when it got
+  to that part. It is off again, as on macOS, and the log says which. Run in rekordbox 7.3.0 under Wine on Linux;
+  not yet on a PC.
+- **Fixed: the tempo gauge no longer shows on a synced deck that isn't the master** (its tempo fader does nothing there)
+  (**flx4**).
+
 ## 0.9.0 (2026-12-04)
 
 - **Move a playing track to the other side of the DDJ-FLX4** (**flx4**; Apple Silicon Macs). Hold SHIFT on the side the

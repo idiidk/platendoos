@@ -1,5 +1,5 @@
-// flx4's deck move, the engine (flx4_move.h; macOS only, the .mm suffix keeps it out of the Windows build): a track that
-// plays on one deck goes to another deck and the listener hears nothing. Everything it does is rekordbox's own:
+// flx4's deck move, the engine (flx4_move.h; macOS and Windows): a track that plays on one deck goes to another deck and
+// the listener hears nothing. Everything it does is rekordbox's own:
 //  1. the target's channel is made silent (fader down, headphone CUE off, crossfader side as the source's) and the
 //     deck settings the Instant Double doesn't carry (tempo range, key shift, key sync, quantize, slip) are set;
 //  2. rekordbox's Instant Double (BrowseBasicView::loadTrackDouble) loads the track onto the target and seeks it to the
@@ -18,9 +18,15 @@
 // loaded it) and its channel put back. Every step is logged with its time since the start.
 // Recorded on rekordbox 7.3.0: without key lock, or with it at 0 %, no 2.9 ms of the output differs by more than 0.001 dB at the
 // swap and the stop; with key lock at +3 % one window at the swap can be up to 2.7 dB off (the two stretchers aren't in phase).
+// Windows (MSVC): the same calls, from the table (tools/win/verify/flx4move.out.json); what differs is marked _WIN32: the
+// mixer unit is found from its IDjMixerState by RTTI (no thunk to read), processBlock's slot by its address
+// (rbm::msvcVtableSlot), the player state's vptr and slots count from the vtable itself, a juce::Rectangle comes back
+// through a hidden pointer. Built and checked offline (tools/win/emu/test_flx4move.py), not yet run with an FLX4 there:
+// flx4_move is off by default on Windows.
 #include "flx4_move.h"
 #include "../core/rbmod.h"
 #include "../core/plat.h"
+#include "rtti.h"
 #include <stdarg.h>
 #include <algorithm>
 #include <atomic>
@@ -33,77 +39,79 @@ using namespace rbm;
 
 // ---- what it needs from rekordbox -------------------------------------------------------------------------------------
 // All optional (an empty file name: an Addr or Offset a build lacks never switches a mod off), so that a rekordbox that
-// lacks one makes available() false and nothing else. (rekordbox 7.3.0 macOS arm64; recipes: tools/dev/recipes.py.)
-#define ADDR(name, sym) static const Addr name{sym, intptr_t(0), ""}
-#define E "__ZN8djengine10DjEngineIF"
-#define EK "__ZNK8djengine10DjEngineIF"
+// lacks one makes available() false and nothing else. (rekordbox 7.3.0 macOS arm64; recipes: tools/dev/recipes.py.
+// Windows: the names are the table's keys, tools/win/verify/flx4move.out.json.)
+#define OPTIONAL_ADDR intptr_t(0), ""  // (an Addr without a mod: a build that lacks it switches nothing off)
 // The browser's "Instant Double" (a message to the target's UiPlayer: async, main thread): (unused this, source, target).
-ADDR(A_loadTrackDouble, "__ZN6browse15BrowseBasicView15loadTrackDoubleEN6djplay9ePlayerIDES2_");
-ADDR(A_getUiPlayer, "__ZN6browse14PlayerAccessor11getUiPlayerEN6djplay9ePlayerIDE");
-ADDR(A_setTempoSelect, "__ZN6djplay8UiPlayer20setTempoSelectStatusEi");  // what the controller's TEMPO RANGE button calls
+static const Addr A_loadTrackDouble{"__ZN6browse15BrowseBasicView15loadTrackDoubleEN6djplay9ePlayerIDES2_", OPTIONAL_ADDR};
+static const Addr A_getUiPlayer{"__ZN6browse14PlayerAccessor11getUiPlayerEN6djplay9ePlayerIDE", OPTIONAL_ADDR};
+static const Addr A_setTempoSelect{"__ZN6djplay8UiPlayer20setTempoSelectStatusEi", OPTIONAL_ADDR};  // what the controller's TEMPO RANGE button calls
 // UiPlayer::getTempoSelectStatus's field: the tempo fader's ± range %
 static const Offset O_tempoRange{0x51c, "__ZNK6djplay8UiPlayer20getTempoSelectStatusEv", "ldr x0", 0, X86{}, ""};
-ADDR(A_djSystem, EK "11getDjSystemEv");
-ADDR(A_mixerState, "__ZNK8DjSystem13getMixerStateEi");
-ADDR(A_playerControl, "__ZNK8DjSystem16getPlayerControlEi");
+static const Addr A_djSystem{"__ZNK8djengine10DjEngineIF11getDjSystemEv", OPTIONAL_ADDR};
+static const Addr A_mixerState{"__ZNK8DjSystem13getMixerStateEi", OPTIONAL_ADDR};
+static const Addr A_playerControl{"__ZNK8DjSystem16getPlayerControlEi", OPTIONAL_ADDR};
 // The mixer's state, read as the on-screen mixer does (the getters sit on its IDjMixerState subobject; channel 0-3)
-ADDR(A_faderPos, "__ZThn392_NK11DjMixerUnit23getChannelFaderPositionE19EMixerChannelLine_t");
-ADDR(A_trimPos, "__ZThn392_NK11DjMixerUnit15getTrimPositionE19EMixerChannelLine_t");
-ADDR(A_eqPos, "__ZThn392_NK11DjMixerUnit13getEqPositionE19EMixerChannelLine_t14EEq_Iso_Band_t");  // band 0 hi, 1 mid, 2 low
-ADDR(A_cueOn, "__ZThn392_NK11DjMixerUnit14isChannelCueOnEi");
-ADDR(A_getXfa, EK "19getCrossFaderAssignENS_14EnMixerChannelE");  // 0 none, 1 A, 2 B
-ADDR(A_setFader, E "15setChannelFaderENS_14EnMixerChannelEd");
-ADDR(A_setTrim, E "14setDigitalTrimENS_14EnMixerChannelEd");
-ADDR(A_setEq, E "12setEqualizerENS_14EnMixerChannelENS_15EnEqualizerBandEd");
-ADDR(A_setXfa, E "19setCrossFaderAssignENS_14EnMixerChannelENS_18EnCrossFaderAssignE");
-ADDR(A_setCue, E "22setInputChHeadphoneCueENS_14EnMixerChannelEb");
+static const Addr A_faderPos{"__ZThn392_NK11DjMixerUnit23getChannelFaderPositionE19EMixerChannelLine_t", OPTIONAL_ADDR};
+static const Addr A_trimPos{"__ZThn392_NK11DjMixerUnit15getTrimPositionE19EMixerChannelLine_t", OPTIONAL_ADDR};
+static const Addr A_eqPos{"__ZThn392_NK11DjMixerUnit13getEqPositionE19EMixerChannelLine_t14EEq_Iso_Band_t", OPTIONAL_ADDR};  // band 0 hi, 1 mid, 2 low
+static const Addr A_cueOn{"__ZThn392_NK11DjMixerUnit14isChannelCueOnEi", OPTIONAL_ADDR};
+static const Addr A_getXfa{"__ZNK8djengine10DjEngineIF19getCrossFaderAssignENS_14EnMixerChannelE", OPTIONAL_ADDR};  // 0 none, 1 A, 2 B
+static const Addr A_setFader{"__ZN8djengine10DjEngineIF15setChannelFaderENS_14EnMixerChannelEd", OPTIONAL_ADDR};
+static const Addr A_setTrim{"__ZN8djengine10DjEngineIF14setDigitalTrimENS_14EnMixerChannelEd", OPTIONAL_ADDR};
+static const Addr A_setEq{"__ZN8djengine10DjEngineIF12setEqualizerENS_14EnMixerChannelENS_15EnEqualizerBandEd", OPTIONAL_ADDR};
+static const Addr A_setXfa{"__ZN8djengine10DjEngineIF19setCrossFaderAssignENS_14EnMixerChannelENS_18EnCrossFaderAssignE", OPTIONAL_ADDR};
+static const Addr A_setCue{"__ZN8djengine10DjEngineIF22setInputChHeadphoneCueENS_14EnMixerChannelEb", OPTIONAL_ADDR};
 // The deck
-ADDR(A_posMs, EK "21getPlayingTimeFloatMsENS_15EnPlayerChannelE");  // float; the sample position, updated once per audio block
-ADDR(A_getTempo, EK "8getTempoENS_15EnPlayerChannelE");
-ADDR(A_isKeyLock, EK "17isMasterTempoModeENS_15EnPlayerChannelE");
-ADDR(A_setKeyLock, E "18setMasterTempoModeENS_15EnPlayerChannelEb");
-ADDR(A_getKeyShift, EK "25getShiftedPlayKeySemitoneENS_15EnPlayerChannelE");
-ADDR(A_shiftKey, E "20shiftPlayKeySemitoneENS_15EnPlayerChannelEi");
-ADDR(A_resetKey, E "12resetPlayKeyENS_15EnPlayerChannelE");
-ADDR(A_isKeySync, EK "12isKeySyncingENS_15EnPlayerChannelE");
-ADDR(A_setKeySync, E "10setKeySyncENS_15EnPlayerChannelEb");
-ADDR(A_isQuantize, EK "12isQuantizingENS_15EnPlayerChannelE");
-ADDR(A_setQuantize, E "13setQuantizingENS_15EnPlayerChannelEb");
-ADDR(A_isSlip, EK "10isSlipModeENS_15EnPlayerChannelE");
-ADDR(A_setSlip, E "10enableSlipENS_15EnPlayerChannelEb");
-ADDR(A_isSync, EK "6isSyncENS_15EnPlayerChannelE");
-ADDR(A_setSync, E "7setSyncENS_15EnPlayerChannelEb");
-ADDR(A_existMaster, EK "11existMasterEv");
-ADDR(A_getMaster, EK "9getMasterEv");  // channel or -1
-ADDR(A_setMaster, E "9setMasterENS_15EnPlayerChannelEN6rbxfrm11EnableOrNotE");  // 1 = make it master
-ADDR(A_pause, E "5pauseENS_15EnPlayerChannelE");
+static const Addr A_posMs{"__ZNK8djengine10DjEngineIF21getPlayingTimeFloatMsENS_15EnPlayerChannelE", OPTIONAL_ADDR};  // float; the sample position, updated once per audio block
+static const Addr A_getTempo{"__ZNK8djengine10DjEngineIF8getTempoENS_15EnPlayerChannelE", OPTIONAL_ADDR};
+static const Addr A_isKeyLock{"__ZNK8djengine10DjEngineIF17isMasterTempoModeENS_15EnPlayerChannelE", OPTIONAL_ADDR};
+static const Addr A_setKeyLock{"__ZN8djengine10DjEngineIF18setMasterTempoModeENS_15EnPlayerChannelEb", OPTIONAL_ADDR};
+static const Addr A_getKeyShift{"__ZNK8djengine10DjEngineIF25getShiftedPlayKeySemitoneENS_15EnPlayerChannelE", OPTIONAL_ADDR};
+static const Addr A_shiftKey{"__ZN8djengine10DjEngineIF20shiftPlayKeySemitoneENS_15EnPlayerChannelEi", OPTIONAL_ADDR};
+static const Addr A_resetKey{"__ZN8djengine10DjEngineIF12resetPlayKeyENS_15EnPlayerChannelE", OPTIONAL_ADDR};
+static const Addr A_isKeySync{"__ZNK8djengine10DjEngineIF12isKeySyncingENS_15EnPlayerChannelE", OPTIONAL_ADDR};
+static const Addr A_setKeySync{"__ZN8djengine10DjEngineIF10setKeySyncENS_15EnPlayerChannelEb", OPTIONAL_ADDR};
+static const Addr A_isQuantize{"__ZNK8djengine10DjEngineIF12isQuantizingENS_15EnPlayerChannelE", OPTIONAL_ADDR};
+static const Addr A_setQuantize{"__ZN8djengine10DjEngineIF13setQuantizingENS_15EnPlayerChannelEb", OPTIONAL_ADDR};
+static const Addr A_isSlip{"__ZNK8djengine10DjEngineIF10isSlipModeENS_15EnPlayerChannelE", OPTIONAL_ADDR};
+static const Addr A_setSlip{"__ZN8djengine10DjEngineIF10enableSlipENS_15EnPlayerChannelEb", OPTIONAL_ADDR};
+static const Addr A_isSync{"__ZNK8djengine10DjEngineIF6isSyncENS_15EnPlayerChannelE", OPTIONAL_ADDR};
+static const Addr A_setSync{"__ZN8djengine10DjEngineIF7setSyncENS_15EnPlayerChannelEb", OPTIONAL_ADDR};
+static const Addr A_existMaster{"__ZNK8djengine10DjEngineIF11existMasterEv", OPTIONAL_ADDR};
+static const Addr A_getMaster{"__ZNK8djengine10DjEngineIF9getMasterEv", OPTIONAL_ADDR};  // channel or -1
+static const Addr A_setMaster{"__ZN8djengine10DjEngineIF9setMasterENS_15EnPlayerChannelEN6rbxfrm11EnableOrNotE", OPTIONAL_ADDR};  // 1 = make it master
+static const Addr A_pause{"__ZN8djengine10DjEngineIF5pauseENS_15EnPlayerChannelE", OPTIONAL_ADDR};
 // The swap in the audio thread: DjMixerUnit's processBlock slot, and where it finds the two ChannelFaders. The unit is
 // the IDjMixerState's object less the thunk's adjustment (the "Thn392" above; read from the thunk's code).
-ADDR(A_mixVt, "__ZTV11DjMixerUnit");
-ADDR(A_mixProcess, "__ZN11DjMixerUnit12processBlockERN4juce11AudioBufferIfEERNS0_10MidiBufferE");
+static const Addr A_mixVt{"__ZTV11DjMixerUnit", OPTIONAL_ADDR};
+static const Addr A_mixProcess{"__ZN11DjMixerUnit12processBlockERN4juce11AudioBufferIfEERNS0_10MidiBufferE", OPTIONAL_ADDR};
+#ifndef _WIN32  // (Windows: found by the method's address, hookMixer)
 static const Offset V_mixProcess{0x58, "__ZTV11DjMixerUnit", "vt:__ZN11DjMixerUnit12processBlockERN4juce11AudioBufferIfEERNS0_10MidiBufferE", 0, X86{}, ""};  // (from the address point)
+#endif
 static const Offset O_unitInternal{0x2d0, "__ZN11DjMixerUnit23setChannelFaderPositionE19EMixerChannelLine_tf", "ldr x0", 2, X86{}, ""};  // DjMixerUnit: byte, the channel graphs are in use
 static const Offset O_unitGraphs{0x2d8, "__ZN11DjMixerUnit23setChannelFaderPositionE19EMixerChannelLine_tf", "ldr x0", 1, X86{}, ""};   // std::vector<InputChannelGraph*>: begin (end at +8)
 static const Offset O_graphFader{0x480, "__ZN17InputChannelGraph23setChannelFaderPositionEf", "ldr x0", 0, X86{}, ""};                  // InputChannelGraph: ChannelFader*
 static const Offset O_faderParam{0x30, "__ZN12ChannelFader12setParameterEjf", "str x0", 0, X86{}, ""};  // ChannelFader: position x 1023, read once per block
 // The player control (what DjSystem::getPlayerControl hands out: a DjPlayerStreamingEventSender) and its slots, counted
 // from its vptr (the symbol + 0x18); the state's slots too (its vptr is also the symbol + 0x18, which a "vt:" recipe, counting from
-// + 0x10, gives 8 too high: so those are used less 8).
+// + 0x10, gives 8 too high: so those are used less 8). Windows: the vptr is the vtable, the symbol + 0x10 in the table, and the
+// "vt:" values count from it.
 static const Offset V_ctlState{0x2b0, "__ZNK8djengine10DjEngineIF21getPlayingTimeFloatMsENS_15EnPlayerChannelE", "ldr x8", 0, X86{}, ""};   // refDjPlayerState
 static const Offset V_ctlMute{0x298, "__ZN6rbxfrm28DjPlayerStreamingEventSender16setPartMuteStateENS_9audiopart4PARTEb", "ldr x8", 0, X86{}, ""};
 static const Offset V_ctlIso{0x2a0, "__ZN6rbxfrm28DjPlayerStreamingEventSender15setPartIsoValueENS_9audiopart4PARTEd", "ldr x8", 0, X86{}, ""};  // a value: 0.5 is the centre
 static const Offset V_ctlFx{0x2a8, "__ZN6rbxfrm28DjPlayerStreamingEventSender14setPartFxStateENS_9audiopart4PARTEb", "ldr x8", 0, X86{}, ""};
-ADDR(A_stateVt, "__ZTVN6rbxfrm17DjPlayerUnitStateE");
+static const Addr A_stateVt{"__ZTVN6rbxfrm17DjPlayerUnitStateE", OPTIONAL_ADDR};
 static const Offset V_stMuted{0x220, "__ZTVN6rbxfrm17DjPlayerUnitStateE", "vt:__ZNK6rbxfrm17DjPlayerUnitState11isPartMutedENS_9audiopart4PARTE", 0, X86{}, ""};
 static const Offset V_stIso{0x228, "__ZTVN6rbxfrm17DjPlayerUnitStateE", "vt:__ZNK6rbxfrm17DjPlayerUnitState14getPartIsoGainENS_9audiopart4PARTE", 0, X86{}, ""};  // a gain: 1 is the centre
 static const Offset V_stFx{0x230, "__ZTVN6rbxfrm17DjPlayerUnitStateE", "vt:__ZNK6rbxfrm17DjPlayerUnitState14isPartFxActiveENS_9audiopart4PARTE", 0, X86{}, ""};
 // Optional parts of the copy: CFX (the filter knob) and the sync rate (as mods/syncrate.mm reads it).
-ADDR(A_mainComponent, "__ZN13MainComponent11getInstanceEv");
-ADDR(A_cfxGet, "__ZNK9effectGui21RbxCfxControlBehavior15getCfxKnobValueEi");              // (channel) -> 0-1, centre 0.5
-ADDR(A_cfxSet, "__ZN9effectGui21RbxCfxControlBehavior15setCfxKnobValueEifPKNS_16RbxCfxControllerE");  // (channel, value, sender)
+static const Addr A_mainComponent{"__ZN13MainComponent11getInstanceEv", OPTIONAL_ADDR};
+static const Addr A_cfxGet{"__ZNK9effectGui21RbxCfxControlBehavior15getCfxKnobValueEi", OPTIONAL_ADDR};              // (channel) -> 0-1, centre 0.5
+static const Addr A_cfxSet{"__ZN9effectGui21RbxCfxControlBehavior15setCfxKnobValueEifPKNS_16RbxCfxControllerE", OPTIONAL_ADDR};  // (channel, value, sender)
 static const Offset O_cfxBehavior{0x168, "__ZN9effectGui8CFXPanelC2EP8DjSystemPNS_14RbxEffectPanelE", "str x19", 1, X86{}, ""};  // CFXPanel: RbxCfxControlBehavior*
-ADDR(A_toggleRate, EK "14toggleSyncRateENS_15EnPlayerChannelE");
-static const char kToggle[] = "__ZN6rbxfrm12DjPlayerUnit14toggleSyncRateEv";
+static const Addr A_toggleRate{"__ZNK8djengine10DjEngineIF14toggleSyncRateENS_15EnPlayerChannelE", OPTIONAL_ADDR};
+static const char* kToggle = "__ZN6rbxfrm12DjPlayerUnit14toggleSyncRateEv";
 static const Offset O_senderControl{0x40, "__ZN6rbxfrm28DjPlayerStreamingEventSender16setPartMuteStateENS_9audiopart4PARTEb", "ldr x0", 0, X86{}, ""};  // the sender's IDjPlayerControl
 static const Offset O_unitDispatcher{0x2d0, kToggle, "ldr x0", 0, X86{}, ""};  // DjPlayerUnit: its DjSyncSlaveBehaveDispatcher
 static const Offset O_rate{0x260, "__ZNK6rbxfrm27DjSyncSlaveBehaveDispatcher11getSyncRateEv", "ldr x0", 0, X86{}, ""};  // the dispatcher: the sync rate (double: 0.5 / 1 / 2)
@@ -114,29 +122,34 @@ static const Offset O_hand{0xf, "__ZN6rbxfrm19DjSyncSlaveBehavior21onResetToggle
 // control. So the copy's channel is set through the screen's own knobs, faders and CUE button, as a mouse would: they
 // set the engine themselves (a knob's proportion is the engine's value: measured for TRIM, EQ, fader; a stems knob's is
 // what setPartIsoValue takes). Optional: without them the engine's setters alone do it, and the screen stays behind.
-ADDR(A_numChildren, "__ZNK4juce9Component21getNumChildComponentsEv");
-ADDR(A_child, "__ZNK4juce9Component17getChildComponentEi");
-ADDR(A_screenBounds, "__ZNK4juce9Component15getScreenBoundsEv");
-ADDR(A_isShowing, "__ZNK4juce9Component9isShowingEv");
-ADDR(A_sliderGet, "__ZNK4juce6Slider8getValueEv");
-ADDR(A_sliderSet, "__ZN4juce6Slider8setValueEdNS_16NotificationTypeE");
-ADDR(A_fromProportion, "__ZN4juce6Slider25proportionOfLengthToValueEd");
-ADDR(A_toProportion, "__ZN4juce6Slider25valueToProportionOfLengthEd");
-ADDR(A_setToggle, "__ZN4juce6Button14setToggleStateEbNS_16NotificationTypeE");
-static const char kStripClick[] = "__ZN16MixerControlComp13buttonClickedEPN4juce6ButtonE";
+static const Addr A_numChildren{"__ZNK4juce9Component21getNumChildComponentsEv", OPTIONAL_ADDR};
+static const Addr A_child{"__ZNK4juce9Component17getChildComponentEi", OPTIONAL_ADDR};
+static const Addr A_screenBounds{"__ZNK4juce9Component15getScreenBoundsEv", OPTIONAL_ADDR};
+static const Addr A_isShowing{"__ZNK4juce9Component9isShowingEv", OPTIONAL_ADDR};
+static const Addr A_sliderGet{"__ZNK4juce6Slider8getValueEv", OPTIONAL_ADDR};
+static const Addr A_sliderSet{"__ZN4juce6Slider8setValueEdNS_16NotificationTypeE", OPTIONAL_ADDR};
+static const Addr A_fromProportion{"__ZN4juce6Slider25proportionOfLengthToValueEd", OPTIONAL_ADDR};
+static const Addr A_toProportion{"__ZN4juce6Slider25valueToProportionOfLengthEd", OPTIONAL_ADDR};
+static const Addr A_setToggle{"__ZN4juce6Button14setToggleStateEbNS_16NotificationTypeE", OPTIONAL_ADDR};
+static const char* kStripClick = "__ZN16MixerControlComp13buttonClickedEPN4juce6ButtonE";
 static const Offset O_stripChannel{0x288, kStripClick, "ldr x19", 1, X86{}, ""};  // MixerControlComp: its channel (0-3)
 static const Offset O_stripCue{0x260, kStripClick, "ldr x0", 0, X86{}, ""};       // MixerControlComp: the headphone CUE button
-static const char kAssignClick[] = "__ZN14CrossFaderComp13buttonClickedEPN4juce6ButtonE";
+static const char* kAssignClick = "__ZN14CrossFaderComp13buttonClickedEPN4juce6ButtonE";
 static const Offset O_assignA{0x240, kAssignClick, "ldr x19", 0, X86{}, ""};       // CrossFaderComp: the channels' A buttons (juce::Button**)
 static const Offset O_assignACount{0x24c, kAssignClick, "ldr x0", 0, X86{}, ""};   // and how many
 static const Offset O_assignB{0x250, kAssignClick, "ldr x19", 2, X86{}, ""};       // the B buttons
 static const Offset O_assignBCount{0x25c, kAssignClick, "ldr x19", 1, X86{}, ""};
-static const char kFaderChanged[] = "__ZN16ChannelFaderComp18sliderValueChangedEPN4juce6SliderE";
+static const char* kFaderChanged = "__ZN16ChannelFaderComp18sliderValueChangedEPN4juce6SliderE";
 static const Offset O_faderChannel{0x258, kFaderChanged, "ldr x19", 0, X86{}, ""};  // ChannelFaderComp: its channel (0-3)
 static const Offset O_faderSlider{0x240, kFaderChanged, "ldr x0", 0, X86{}, ""};    // ChannelFaderComp: the fader
 
 namespace {
 const char kSender[] = "N6rbxfrm28DjPlayerStreamingEventSenderE", kState[] = "N6rbxfrm17DjPlayerUnitStateE";  // RTTI names
+#ifdef _WIN32
+const size_t kStatePoint = 0x10, kStateSlotLess = 0;  // the state's vptr from its __ZTV symbol, and what its "vt:" slots are used less
+#else
+const size_t kStatePoint = 0x18, kStateSlotLess = 8;
+#endif
 const double kTimeout = 10;   // s, for the whole move up to the swap
 const double kSettle = 6;     // ms: the copy's position against the source's (one audio block is 2.9 ms; the reads are a block apart at worst)
 // rekordbox elects its sync master again on every audio block, and a channel counts for it from fader position 23 / 1023 (its
@@ -146,13 +159,14 @@ const double kSettle = 6;     // ms: the copy's position against the source's (o
 const float kStillOnAir = 0.03f;
 const int kParts = 4;         // stems: vocal, inst, bass, drums
 
-// A rekordbox object's class (RTTI, mangled): "" for none.
-const char* rtti(void* o) { return o ? *(const char**)((char*)(*(void***)o)[-1] + 8) : ""; }
-bool is(void* o, const char* mangled) { return o && !strcmp(rtti(o), mangled); }
+// A rekordbox object's class (RTTI: mangled on macOS, decorated on Windows): "" for none; is() takes the mangled name on both.
+const char* rttiName(void* o) { return o ? rtti::name(o) : ""; }
+bool is(void* o, const char* mangled) { return rtti::is(o, mangled); }
 template <class F> F slot(void* o, size_t off) { return (F)(*(void***)o)[off / 8]; }
 
 // The IDjMixerState's offset in the DjMixerUnit: the thunk's name says it ("Thn392_": this - 392), and its code subtracts it
 // from `this` (`sub x20, x0, #0x188`, among the first instructions). Taken from the code, and only if it agrees with the name; 0 if not.
+#ifndef _WIN32  // (Windows: no thunk; the IDjMixerState's own RTTI locator says where it is in the unit: mixerUnit)
 size_t mixerStateInUnit() {
     static const size_t v = [] {
         if (!A_faderPos) return (size_t)0;
@@ -164,6 +178,7 @@ size_t mixerStateInUnit() {
     }();
     return v;
 }
+#endif
 
 bool every(std::initializer_list<const Addr*> a, std::initializer_list<const Offset*> o) {
     for (const Addr* p : a) if (!*p) return false;
@@ -194,6 +209,10 @@ float tempoOf(int d) { void* e = engine(); return e ? at<float (*)(void*, int)>(
 int master() { void* e = engine(); return e && at<bool (*)(void*)>(A_existMaster)(e) ? at<int (*)(void*)>(A_getMaster)(e) : -1; }
 void pauseDeck(int d) { if (void* e = engine()) at<void (*)(void*, int)>(A_pause)(e, d); }
 
+// The deck's tempo range (UiPlayer::setTempoSelectStatus; thisDelta: 0 unless Windows has it in a base's vtable). It
+// stores the range, tells the listeners and the controller's SmartFader, and leaves the tempo alone: its callers scale the
+// tempo themselves (the same steps in 7.2.19 for Windows and 7.3.0 for macOS), so calling it alone keeps the deck's tempo.
+void setTempoSelect(void* up, int range) { at<void (*)(void*, int)>(A_setTempoSelect)((char*)up + thisDelta(A_setTempoSelect), range); }
 // A deck's settings the Instant Double doesn't carry (it carries the tempo and key lock).
 struct Flags { int range = 0, key = 0; bool keySync = false, quantize = false, slip = false; };
 int tempoRange(int d) { void* up = at<void* (*)(int)>(A_getUiPlayer)(d); return up ? *(const int*)((const char*)up + O_tempoRange) : 0; }
@@ -212,7 +231,7 @@ bool applyFlags(int d, const Flags& f) {
     bool did = false;
     if (!e) return false;
     if (f.range > 0 && now.range != f.range) {
-        if (void* up = at<void* (*)(int)>(A_getUiPlayer)(d)) at<void (*)(void*, int)>(A_setTempoSelect)(up, f.range), did = true;
+        if (void* up = at<void* (*)(int)>(A_getUiPlayer)(d)) setTempoSelect(up, f.range), did = true;
     }
     if (now.key != f.key) {
         at<void (*)(void*, int)>(A_resetKey)(e, d);
@@ -235,11 +254,11 @@ void* playerState(int d) {
     void* c = playerControl(d);
     void* st = c ? slot<void* (*)(void*)>(c, V_ctlState)(c) : nullptr;
     // (the vptr must be the state's own vtable's address point: also what makes the slots below, less 8, the right ones)
-    return st && is(st, kState) && *(void**)st == (void*)(A_stateVt + 0x18 + g_slide) ? st : nullptr;
+    return st && is(st, kState) && *(void**)st == (void*)(A_stateVt + kStatePoint + g_slide) ? st : nullptr;
 }
-bool partMuted(int d, int p) { void* s = playerState(d); return s && slot<bool (*)(void*, int)>(s, V_stMuted - 8)(s, p); }
-float partIso(int d, int p) { void* s = playerState(d); return s ? slot<float (*)(void*, int)>(s, V_stIso - 8)(s, p) : 1.f; }
-bool partFx(int d, int p) { void* s = playerState(d); return !s || slot<bool (*)(void*, int)>(s, V_stFx - 8)(s, p); }  // (on unless said)
+bool partMuted(int d, int p) { void* s = playerState(d); return s && slot<bool (*)(void*, int)>(s, V_stMuted - kStateSlotLess)(s, p); }
+float partIso(int d, int p) { void* s = playerState(d); return s ? slot<float (*)(void*, int)>(s, V_stIso - kStateSlotLess)(s, p) : 1.f; }
+bool partFx(int d, int p) { void* s = playerState(d); return !s || slot<bool (*)(void*, int)>(s, V_stFx - kStateSlotLess)(s, p); }  // (on unless said)
 void setPartMute(int d, int p, bool m) { if (void* c = playerControl(d)) slot<void (*)(void*, int, bool)>(c, V_ctlMute)(c, p, m); }
 void setPartIso(int d, int p, double v) { if (void* c = playerControl(d)) slot<void (*)(void*, int, double)>(c, V_ctlIso)(c, p, v); }
 void setPartFx(int d, int p, bool f) { if (void* c = playerControl(d)) slot<void (*)(void*, int, bool)>(c, V_ctlFx)(c, p, f); }
@@ -269,6 +288,15 @@ bool canScreen() {
 }
 bool canAssign() { return canScreen() && every({}, {&O_assignA, &O_assignACount, &O_assignB, &O_assignBCount}); }
 struct Box { int x, y, w, h; };  // juce::Rectangle<int>
+Box screenBounds(void* c) {
+#ifdef _WIN32
+    Box b{};  // (MSVC returns it through a hidden pointer after `this`)
+    at<void* (*)(void*, Box*)>(A_screenBounds)(c, &b);
+    return b;
+#else
+    return at<Box (*)(void*)>(A_screenBounds)(c);
+#endif
+}
 int kids(void* c) { return at<int (*)(void*)>(A_numChildren)(c); }
 void* kid(void* c, int i) { return at<void* (*)(void*, int)>(A_child)(c, i); }
 bool isSlider(void* c) { return is(c, "12CustomSlider") || is(c, "N4juce6SliderE"); }
@@ -301,7 +329,7 @@ Screen screenOf(int ch) {
         if (!eq && !iso) continue;
         std::vector<std::pair<int, void*>> k;
         for (int j = 0, m = kids(c); j < m; j++)
-            if (void* x = kid(c, j); isSlider(x)) k.push_back({at<Box (*)(void*)>(A_screenBounds)(x).y, x});
+            if (void* x = kid(c, j); isSlider(x)) k.push_back({screenBounds(x).y, x});
         if (k.size() != 3) continue;
         std::sort(k.begin(), k.end());
         for (int j = 0; j < 3; j++) (eq ? s.eq : s.iso)[j] = k[j].second;
@@ -340,7 +368,7 @@ void putXfa(int ch, int v) {
     if (!x) return;
     void **a = *(void***)(x + O_assignA), **b = *(void***)(x + O_assignB);
     auto show = [&](void** buttons, int count, bool on) {
-        if (buttons && ch < count && strstr(rtti(buttons[ch]), "Button")) at<void (*)(void*, bool, int)>(A_setToggle)(buttons[ch], on, 0);
+        if (buttons && ch < count && strstr(rttiName(buttons[ch]), "Button")) at<void (*)(void*, bool, int)>(A_setToggle)(buttons[ch], on, 0);
     };
     show(a, *(const int*)(x + O_assignACount), v == 1);
     show(b, *(const int*)(x + O_assignBCount), v == 2);
@@ -386,9 +414,8 @@ bool syncRate(int d, double& rate, bool& hand) {
     if (!canRate()) return false;
     void* c = playerControl(d);
     char* pc = c ? *(char**)((char*)c + O_senderControl) : nullptr;
-    if (!pc) return false;
-    pc += ((intptr_t*)(*(void***)pc))[-2];  // (the control is a secondary base of the unit: the way to the whole object is in its vtable)
-    if (!is(pc, "N6rbxfrm12DjPlayerUnitE")) return false;
+    pc = rtti::whole(pc);  // (the control is a secondary base of the unit: the way to the whole object is in its vtable)
+    if (!pc || !is(pc, "N6rbxfrm12DjPlayerUnitE")) return false;
     char* disp = *(char**)(pc + O_unitDispatcher);
     if (!disp) return false;
     rate = *(volatile double*)(disp + O_rate);
@@ -422,7 +449,16 @@ bool hookMixer() {
     static bool tried;
     if (tried) return g_hooked;
     tried = true;
+#ifdef _WIN32
+    // (the one slot of DjMixerUnit's own vtable, RTTI subobject offset 0, that holds its processBlock; null if none or several)
+    void** s = msvcVtableSlot(A_mixVt, A_mixProcess + g_slide, 0);
+    if (!s) {
+        logf("flx4: move: DjMixerUnit's processBlock is in no slot (or several) of its vtable: no swap hook");
+        return false;
+    }
+#else
     void** s = (void**)(at<char*>(A_mixVt) + 0x10 + V_mixProcess);
+#endif
     // (the slot must hold DjMixerUnit's own processBlock: else the recipe is off, and a hook of another function would crash)
     if (*s != (void*)(A_mixProcess + g_slide)) {
         logf("flx4: move: DjMixerUnit's processBlock slot holds something else (%p, expected %p): no swap hook", *s, (void*)(A_mixProcess + g_slide));
@@ -435,8 +471,12 @@ bool hookMixer() {
 }
 char* mixerUnit() {
     char* m = (char*)mixerState();
+#ifdef _WIN32
+    char* u = rtti::whole(m);  // (the IDjMixerState's vtable locator: its offset in the unit, 352 in 7.2.19)
+#else
     size_t in = mixerStateInUnit();
     char* u = m && in ? m - in : nullptr;
+#endif
     return u && is(u, "11DjMixerUnit") ? u : nullptr;
 }
 // The ChannelFader of channel ch (null if anything is not as expected).
@@ -753,8 +793,16 @@ bool available() {
                                   &A_eqPos, &A_cueOn, &A_getXfa, &A_setFader, &A_setTrim, &A_setEq, &A_setXfa, &A_setCue, &A_posMs, &A_getTempo, &A_isKeyLock, &A_setKeyLock,
                                   &A_getKeyShift, &A_shiftKey, &A_resetKey, &A_isKeySync, &A_setKeySync, &A_isQuantize, &A_setQuantize, &A_isSlip, &A_setSlip,
                                   &A_isSync, &A_setSync, &A_existMaster, &A_getMaster, &A_setMaster, &A_pause, &A_mixVt, &A_mixProcess, &A_stateVt},
-                                 {&O_tempoRange, &V_mixProcess, &O_unitInternal, &O_unitGraphs, &O_graphFader, &O_faderParam, &V_ctlState, &V_ctlMute,
-                                  &V_ctlIso, &V_ctlFx, &V_stMuted, &V_stIso, &V_stFx}) && canCfx() && mixerStateInUnit();
+                                 {&O_tempoRange,
+#ifndef _WIN32
+                                  &V_mixProcess,
+#endif
+                                  &O_unitInternal, &O_unitGraphs, &O_graphFader, &O_faderParam, &V_ctlState, &V_ctlMute,
+                                  &V_ctlIso, &V_ctlFx, &V_stMuted, &V_stIso, &V_stFx}) && canCfx()
+#ifndef _WIN32
+                           && mixerStateInUnit()
+#endif
+        ;
     return ok;
 #endif
 }
@@ -775,7 +823,7 @@ bool canSetTempoRange() {
 #endif
 }
 void setTempoRange(int deck, int range) {
-    if (void* up = canSetTempoRange() ? at<void* (*)(int)>(A_getUiPlayer)(deck) : nullptr) at<void (*)(void*, int)>(A_setTempoSelect)(up, range);
+    if (void* up = canSetTempoRange() ? at<void* (*)(int)>(A_getUiPlayer)(deck) : nullptr) setTempoSelect(up, range);
 }
 
 void start(int src, int dst, std::function<void(bool, const std::string&)> done) {

@@ -1,8 +1,10 @@
-# syncrate <span class="pd-tag">mac</span>
+# syncrate
 
 A synced deck that dropped to half or double tempo goes back by itself once the master's tempo allows it.
 
-<ModInfo name="syncrate" platform="mac" group="Browsing and playing" />
+<ModInfo name="syncrate" group="Browsing and playing" />
+
+On Windows it is off by default until it has been tried there: `syncrate=1` switches it on.
 
 ## Why
 
@@ -35,7 +37,7 @@ so for a quarter of a second it has rekordbox pick again, exactly as the end of 
 
 | Option | Default | What it does |
 |---|---|---|
-| `syncrate` | `1` | `0` gives rekordbox's own behaviour back. |
+| `syncrate` | `1` (Windows: `0`) | `0` gives rekordbox's own behaviour back, `1` switches it on (restart). |
 
 ## Related
 

@@ -172,6 +172,11 @@ Cross-compiled with clang-cl in the MSVC ABI, static CRT. SQLite comes from reko
 `RBM_JOBS=<n> tools/win/build.sh` compiles at most n files at a time (the default starts them all at once, which
 fails with "fork failed" when the Mac is close to its process limit).
 
+The build scripts are bash, and macOS's own bash 3.2 is enough. `tools/win/build.sh` also runs on Linux, with the
+distribution's `clang-cl`, `lld-link`, `llvm-rc` and `llvm-dlltool` on the PATH and `XWIN=<xwin's output>`
+(`tools/win/toolchain.sh`). The chip and the icon are drawn by macOS code, so on Linux they come from a Mac's build:
+`RBM_CHIP_H=<badge_chip_png.h> RBM_ICO=<platendoos.ico>`, both in a Mac build's `build/win/obj-<edition>/`.
+
 ## Testing without Windows
 
 `tools/win/emu/` runs the DLL's compiled code on the Mac: a small x86-64 emulator (Python + Unicorn) maps the real

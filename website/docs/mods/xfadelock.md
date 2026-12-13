@@ -30,7 +30,9 @@ Handy when you mix with the channel faders only and don't want a knocked crossfa
 ## Windows
 
 The same lock since 0.3.2 (rekordbox 7.2.19 and 7.2.20): the button is a small window of its own on rekordbox's
-window, drawn like the Mac's. Pictures above are from the Mac.
+window, drawn like the Mac's. Pictures above are from the Mac. It ran in rekordbox 7.3.0 under Wine on Linux on
+2026-12-13 (the button, the lock holding the on-screen crossfader in the middle, a lock with the crossfader off
+centre putting it back); not yet on a PC, and the pickup of a controller's crossfader hasn't run on Windows.
 
 ## Related
 

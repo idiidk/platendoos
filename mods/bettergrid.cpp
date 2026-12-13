@@ -1449,13 +1449,24 @@ static void assign(BeatArray& a, const std::vector<char>& beats) {
 // deck played 70. So when the saved grid has one tempo and it isn't rekordbox's, that tempo is written as the
 // track's BPM (rekordboxDBController::modTrackBpm, as rekordbox's XML import does). rekordbox may store its own at
 // any point of the analysis: the track is watched from when the grid is handed over until a while after the
-// analysis' last step, and corrected when its BPM is another. (macOS: the function isn't in the Windows table yet.)
-#ifndef _WIN32
+// analysis' last step, and corrected when its BPM is another.
+// Windows: the same functions (modTrackBpm is a virtual of the controller there too; the mod calls it directly, as on
+// macOS: scalar arguments, the whole controller as `this`). Optional, "": a build whose table lacks one of them keeps
+// rekordbox's BPM in the collection (the grids are bettergrid's all the same), and the log says so once.
 namespace {
+#ifdef _WIN32
+const Addr A_dbHolder{"SingletonHolder<DatabaseIF>", [] { return singleton("__ZN11DetailColorC2Ev", "__ZN4juce15SingletonHolderIN2db10DatabaseIFENS_15CriticalSectionELb0EE3getEv"); }, ""};
+const Addr A_dbGet{"__ZN4juce15SingletonHolderIN2db10DatabaseIFENS_15CriticalSectionELb0EE3getEv", intptr_t(0), ""};
+const Addr A_mainDBController{"__ZN2db16DatabaseMediator16mainDBControllerEv", intptr_t(0), ""};
+const Addr A_modTrackBpm{"__ZN2db21rekordboxDBController11modTrackBpmEjjb", intptr_t(0), ""};
+bool bpmWritable() { return A_dbHolder && A_dbGet && A_mainDBController && A_modTrackBpm; }
+#else
 const Addr A_dbHolder{"SingletonHolder<DatabaseIF>", [] { return singleton("__ZN11DetailColorC2Ev", "__ZN4juce15SingletonHolderIN2db10DatabaseIFENS_15CriticalSectionELb0EE3getEv"); }};
 const Addr A_dbGet{"__ZN4juce15SingletonHolderIN2db10DatabaseIFENS_15CriticalSectionELb0EE3getEv"};
 const Addr A_mainDBController{"__ZN2db16DatabaseMediator16mainDBControllerEv"};  // DatabaseMediator::mainDBController() -> rekordboxDBController*
 const Addr A_modTrackBpm{"__ZN2db21rekordboxDBController11modTrackBpmEjjb"};  // rekordboxDBController::modTrackBpm(content id, BPM * 100, also in its cached rows)
+bool bpmWritable() { return true; }
+#endif
 struct BpmFix { unsigned bpm100 = 0; const void* thread = nullptr; double until = 0; int written = 0; };
 std::mutex g_bpmLock;
 std::map<std::string, BpmFix> g_bpmFixes;  // by track (g_bpmLock)
@@ -1465,6 +1476,7 @@ const int kBpmWrites = 3;          // at most, per analysis (never a tug of war 
 
 // The grid handed over for this track: its tempo if all its beats have one and it isn't rekordbox's, else 0.
 static void bpmOfGrid(const void* thread, const std::string& uri, const BeatArray& mine, const BeatArray& rb) {
+    if (!bpmWritable()) return;
     unsigned tempo = mine.used > 0 ? beatWord(mine.data, 0) >> 16 : 0;
     for (int i = 1; tempo && i < mine.used; i++)
         if (beatWord(mine.data, i) >> 16 != tempo) tempo = 0;  // tempo changes: rekordbox's average stays
@@ -1478,10 +1490,33 @@ static void bpmAnalysisEnds(const void* thread) {
     for (auto& kv : g_bpmFixes)
         if (kv.second.thread == thread) kv.second.thread = nullptr, kv.second.until = now() + kBpmWatchAfter;
 }
+// Test commands (command-bettergrid in the config folder; tracks as rbm::devTracks takes them): "bpm <tracks>" logs
+// their BPM in the collection; "setbpm <BPM> <tracks>" has them corrected to that BPM as if a saved grid had it.
+static void command() {
+    std::string cmd = devCommand("bettergrid");
+    double bpm = 0;
+    int used = 0;
+    if (cmd.rfind("bpm ", 0) == 0) {
+        for (const std::string& uri : devTracks(cmd.substr(4))) {
+            CollectionTrack t;
+            if (collectionTrack(uri, &t)) logf("bettergrid: bpm: %.2f (content id %u)  %s", t.bpm, t.id, uri.c_str());
+            else logf("bettergrid: bpm: not in the collection  %s", uri.c_str());
+        }
+    } else if (sscanf(cmd.c_str(), "setbpm %lf %n", &bpm, &used) == 1 && used > 0 && bpm >= 20 && bpm <= 400) {
+        if (!bpmWritable()) {
+            logf("bettergrid: setbpm: this rekordbox build's table has no way to the collection's BPM");
+            return;
+        }
+        std::lock_guard<std::mutex> l(g_bpmLock);
+        for (const std::string& uri : devTracks(cmd.substr((size_t)used)))
+            g_bpmFixes[uri] = BpmFix{(unsigned)lround(bpm * 100), nullptr, now() + kBpmWatchAfter, 0};
+    }
+}
 static void tick() {  // main thread
     static double next;
     if (now() < next) return;
     next = now() + 1;
+    command();
     std::vector<std::pair<std::string, BpmFix>> fixes;
     {
         std::lock_guard<std::mutex> l(g_bpmLock);
@@ -1505,10 +1540,6 @@ static void tick() {  // main thread
         if (it != g_bpmFixes.end() && it->second.bpm100 == f.second.bpm100) it->second.written++;
     }
 }
-#else
-static void bpmOfGrid(const void*, const std::string&, const BeatArray&, const BeatArray&) {}
-static void bpmAnalysisEnds(const void*) {}
-#endif
 
 // A grid whose beats go back in time somewhere is never saved: rekordbox's beat job handed over two grids joined end to
 // end on two hardcore tracks (11-27: 215.12 BPM to the end of the track, then the same track again from 0.4 s at
@@ -1773,6 +1804,7 @@ static void init() {
     }
     putBtBpm(std::move(bpms));
     logf("bettergrid: %d earlier results", n);
+    if (!bpmWritable()) logf("bettergrid: this rekordbox build's table has no way to the collection's BPM: it stays rekordbox's where the saved grid has another tempo");
     if (g_on) {
         try {
             // load (and compile for the GPU) in the background; then one run on a little noise, so the first track
@@ -1808,7 +1840,7 @@ namespace { const rbm::settings::Area kArea{"analysis", "Grids, keys & cues",
     "Beat grids, keys, genres and cues, and how tracks get analysed.",
     "<path d=\"M1.5 8h2l1.5-4 2.5 9 2-7 1.5 4h3.5\"/>", 30}; }
 
-RBM_MOD({.name = "bettergrid", .init = init, .enabled = &g_on,
+RBM_MOD({.name = "bettergrid", .init = init, .tick = tick, .enabled = &g_on,
          .title = "Beat grids",
          .about = "Better beat grids: the Beat This! beat tracker's tempo and bar starts, with every beat on the hits in the audio.",
          .area = "analysis", .order = 20});

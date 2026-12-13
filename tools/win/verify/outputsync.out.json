@@ -1,0 +1,85 @@
+[
+ {
+  "item": "__ZTVN2rb21AudioIODeviceCombiner13DeviceWrapperE",
+  "kind": "sym",
+  "verdict": "unknown",
+  "confidence": "low",
+  "why": "outputsync (2026-12-13): not checked in 7.2.19 (its exe wasn't at hand); until it is, 7.2.19 has no outputsync. Windows-only classes (no macOS code): named by the Itanium spelling of their RTTI names. The vtable whose RTTI locator names .?AUDeviceWrapper@AudioIODeviceCombiner@rb@@ (one vtable, subobject 0), minus 0x10 as for every vtable; 7.2.20 0x145891460, 7.3.0 0x1459c9170 (address points). Also give the +0x10 line."
+ },
+ {
+  "item": "__ZN2rb21AudioIODeviceCombiner13DeviceWrapper32audioDeviceIOCallbackWithContextEPKPKfiPKPfiiRKN4juce28AudioIODeviceCallbackContextE",
+  "kind": "sym",
+  "verdict": "unknown",
+  "confidence": "low",
+  "why": "outputsync (2026-12-13): not checked in 7.2.19 (its exe wasn't at hand); until it is, 7.2.19 has no outputsync. Windows-only classes (no macOS code): named by the Itanium spelling of their RTTI names. Slot 1 of that vtable (slot 0 the deleting destructor, 2/3 one empty function, 4 audioDeviceError); 7.2.20 0x141069d80, 7.3.0 0x141092e30: 'mov r10,[rcx+0x10]', 'cmp byte [r10+0x3a8]', 'divsd xmm0,[r10+0x268]', the queue at [rdi+0x68+i*8], memcpy into the output channels, WaitableEvent::signal on [rdi+0x10]+0x150."
+ },
+ {
+  "item": "__ZN2rb21AudioIODeviceCombiner25getOutputLatencyInSamplesEv",
+  "kind": "sym",
+  "verdict": "unknown",
+  "confidence": "low",
+  "why": "outputsync (2026-12-13): not checked in 7.2.19 (its exe wasn't at hand); until it is, 7.2.19 has no outputsync. Windows-only classes (no macOS code): named by the Itanium spelling of their RTTI names. Slot 20 of the combiner's primary vtable (.?AVAudioIODeviceCombiner@rb@@; mac slot 21 less one destructor); 7.2.20 0x141067100, 7.3.0 0x1410901b0: loop over [rcx+0x3c0] (count +0x3cc), each 'mov rcx,[rcx+0x18]; call [rax+0xa0]', max + 2*[rdi+0x270]."
+ },
+ {
+  "item": "__ZN2rb21AudioIODeviceCombiner9addDeviceEPN4juce13AudioIODeviceEb",
+  "kind": "sym",
+  "verdict": "unknown",
+  "confidence": "low",
+  "why": "outputsync (2026-12-13): not checked in 7.2.19 (its exe wasn't at hand); until it is, 7.2.19 has no outputsync. Windows-only classes (no macOS code): named by the Itanium spelling of their RTTI names. The function both createCombineDevice (rb WASAPI / ASIO type, slot 7) call twice (r8b 0, then 1) after the combiner's constructor; 7.2.20 0x1410659a0, 7.3.0 0x14108ea50: new 0x280, vptr = the wrapper vtable, +0x10 this, +0x18 rdx, +0x30 r8b."
+ },
+ {
+  "item": "__ZN2rb21AudioIODeviceCombiner13DeviceWrapper32audioDeviceIOCallbackWithContextEPKPKfiPKPfiiRKN4juce28AudioIODeviceCallbackContextE",
+  "kind": "offset",
+  "verdict": "unknown",
+  "fn": "__ZN2rb21AudioIODeviceCombiner13DeviceWrapper32audioDeviceIOCallbackWithContextEPKPKfiPKPfiiRKN4juce28AudioIODeviceCallbackContextE",
+  "kind_recipe": "win:combiner",
+  "nth": 0,
+  "value": "0x10",
+  "confidence": "low",
+  "why": "outputsync (2026-12-13): not checked in 7.2.19 (its exe wasn't at hand); until it is, 7.2.19 has no outputsync. Windows-only classes (no macOS code): named by the Itanium spelling of their RTTI names. O_combiner: 'mov r10,[rcx+0x10]', the same in 7.2.20 and 7.3.0."
+ },
+ {
+  "item": "__ZN2rb21AudioIODeviceCombiner13DeviceWrapper32audioDeviceIOCallbackWithContextEPKPKfiPKPfiiRKN4juce28AudioIODeviceCallbackContextE",
+  "kind": "offset",
+  "verdict": "unknown",
+  "fn": "__ZN2rb21AudioIODeviceCombiner13DeviceWrapper32audioDeviceIOCallbackWithContextEPKPKfiPKPfiiRKN4juce28AudioIODeviceCallbackContextE",
+  "kind_recipe": "win:combiner rate",
+  "nth": 0,
+  "value": "0x268",
+  "confidence": "low",
+  "why": "outputsync (2026-12-13): not checked in 7.2.19 (its exe wasn't at hand); until it is, 7.2.19 has no outputsync. Windows-only classes (no macOS code): named by the Itanium spelling of their RTTI names. O_rate: 'divsd xmm0,[r10+0x268]' (getCurrentSampleRate = movsd +0x268), the same in 7.2.20 and 7.3.0."
+ },
+ {
+  "item": "__ZN2rb21AudioIODeviceCombiner25getOutputLatencyInSamplesEv",
+  "kind": "offset",
+  "verdict": "unknown",
+  "fn": "__ZN2rb21AudioIODeviceCombiner25getOutputLatencyInSamplesEv",
+  "kind_recipe": "win:device",
+  "nth": 0,
+  "value": "0x18",
+  "confidence": "low",
+  "why": "outputsync (2026-12-13): not checked in 7.2.19 (its exe wasn't at hand); until it is, 7.2.19 has no outputsync. Windows-only classes (no macOS code): named by the Itanium spelling of their RTTI names. O_device: 'mov rcx,[rcx+0x18]', the same in 7.2.20 and 7.3.0."
+ },
+ {
+  "item": "__ZN2rb21AudioIODeviceCombiner25getOutputLatencyInSamplesEv",
+  "kind": "offset",
+  "verdict": "unknown",
+  "fn": "__ZN2rb21AudioIODeviceCombiner25getOutputLatencyInSamplesEv",
+  "kind_recipe": "win:device latency slot",
+  "nth": 0,
+  "value": "0xa0",
+  "confidence": "low",
+  "why": "outputsync (2026-12-13): not checked in 7.2.19 (its exe wasn't at hand); until it is, 7.2.19 has no outputsync. Windows-only classes (no macOS code): named by the Itanium spelling of their RTTI names. O_latencySlot: 'call [rax+0xa0]' (rb WASAPI device slot 20 = mov eax,[rcx+0x28c]; ASIO = mov eax,[rcx+0xd4]), the same in 7.2.20 and 7.3.0."
+ },
+ {
+  "item": "__ZN2rb21AudioIODeviceCombiner9addDeviceEPN4juce13AudioIODeviceEb",
+  "kind": "offset",
+  "verdict": "unknown",
+  "fn": "__ZN2rb21AudioIODeviceCombiner9addDeviceEPN4juce13AudioIODeviceEb",
+  "kind_recipe": "win:unit",
+  "nth": 0,
+  "value": "0x30",
+  "confidence": "low",
+  "why": "outputsync (2026-12-13): not checked in 7.2.19 (its exe wasn't at hand); until it is, 7.2.19 has no outputsync. Windows-only classes (no macOS code): named by the Itanium spelling of their RTTI names. O_unit: 'mov byte [rsi+0x30],bl' (bl = the bool argument), the same in 7.2.20 and 7.3.0."
+ }
+]

@@ -3,12 +3,16 @@
 // runs (an APC, which runs once the loader has set the process up). Arguments are passed on to rekordbox.
 //   platendoos.exe [--rekordbox <path to rekordbox.exe>] [rekordbox's arguments]
 // Without --rekordbox: the newest C:\Program Files\rekordbox\rekordbox *\rekordbox.exe.
+// A portable copy (the patcher's "portable copy": portable.txt next to this launcher) starts its own rekordbox\
+// instead, and loads rbportable.dll first, which keeps everything rekordbox, its helpers and the mods write in the
+// copy's data\ folder (tools/win/portable.cpp). Without portable.txt neither happens.
 #define WIN32_LEAN_AND_MEAN
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <windows.h>
 #include <shellapi.h>
+#include "../../core/portable_paths.h"
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -81,6 +85,38 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         if (!wcscmp(argv[i], L"--rekordbox") && i + 1 < argc) exe = argv[++i];
         else args += L" " + quote(argv[i]);
     }
+    std::error_code ec;
+    bool portable = fs::exists(here / L"portable.txt", ec);
+    std::vector<fs::path> dlls{dll};
+    if (portable) {
+        // (its own copy of rekordbox, never the PC's: that one's version may not match the copy's table, or be missing)
+        if (exe.empty()) exe = here / L"rekordbox" / L"rekordbox.exe";
+        if (!fs::exists(exe, ec)) fail(L"This portable platendoos has no rekordbox in it (rekordbox\\rekordbox.exe). Make the portable copy again with the patcher.");
+        if (!fs::exists(here / L"rbportable.dll", ec)) fail(L"rbportable.dll is missing next to platendoos.exe. Make the portable copy again with the patcher.");
+        dlls.insert(dlls.begin(), here / L"rbportable.dll");  // first: rbmods.dll's own folders move with it
+        // Tried here first, in this process: rbportable.dll routes Windows' folder functions by changing their first
+        // instructions, and a Windows whose functions start in a way it can't change would leave rekordbox in the
+        // PC's own folders, with the PC's own library. Then nothing is started. (Windows' code is the same in every
+        // process, so what works here works in rekordbox.)
+        HMODULE rbp = LoadLibraryW((here / L"rbportable.dll").c_str());
+        auto check = rbp ? (const wchar_t* (*)())GetProcAddress(rbp, "rbportableCheck") : nullptr;
+        const wchar_t* why = check ? check() : L"rbportable.dll";
+        if (why)
+            fail(L"This portable platendoos can't keep its settings apart from this PC's on this Windows (" + std::wstring(why) +
+                 L" couldn't be routed to its own folder), so it didn't start rekordbox: it would have used this PC's own "
+                 L"rekordbox library and settings.\n\nNothing on this PC was changed. data\\portable.log in the portable folder has the details.");
+        // (rbportable.dll sets these too, for its helpers; here for anything in rekordbox that reads them before it is loaded)
+        fs::path data = here / L"data";
+        SetEnvironmentVariableW(L"APPDATA", (data / L"AppData" / L"Roaming").c_str());
+        SetEnvironmentVariableW(L"LOCALAPPDATA", (data / L"AppData" / L"Local").c_str());
+        SetEnvironmentVariableW(L"USERPROFILE", data.c_str());
+        SetEnvironmentVariableW(L"ProgramData", (data / L"ProgramData").c_str());
+        fs::create_directories(data / L"Temp", ec);
+        SetEnvironmentVariableW(L"TEMP", (data / L"Temp").c_str());
+        SetEnvironmentVariableW(L"TMP", (data / L"Temp").c_str());
+        // (rekordbox's settings name where the copy was at its first start: changed if it has moved since)
+        rbm::portable::followMove(data, "AppData/Roaming", data / L"AppData" / L"Roaming" / L"rekordbox-mods" / L"config.txt");
+    }
     if (exe.empty()) exe = findRekordbox();
     if (exe.empty()) fail(L"rekordbox wasn't found in C:\\Program Files\\rekordbox. Start platendoos.exe with --rekordbox <path to rekordbox.exe>.");
     if (!fs::exists(dll)) fail(L"rbmods.dll is missing next to platendoos.exe.");
@@ -92,14 +128,16 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_SUSPENDED, nullptr, dir.c_str(), &si, &pi))
         fail(L"rekordbox couldn't be started (error " + std::to_wstring(GetLastError()) + L").");
 
-    std::wstring path = dll.wstring();
-    size_t bytes = (path.size() + 1) * sizeof(wchar_t);
-    void* remote = VirtualAllocEx(pi.hProcess, nullptr, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     auto loadLibrary = (PAPCFUNC)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "LoadLibraryW");
-    if (!remote || !WriteProcessMemory(pi.hProcess, remote, path.c_str(), bytes, nullptr) ||
-        !QueueUserAPC(loadLibrary, pi.hThread, (ULONG_PTR)remote)) {
-        TerminateProcess(pi.hProcess, 1);
-        fail(L"The mods couldn't be loaded into rekordbox (error " + std::to_wstring(GetLastError()) + L").");
+    for (const fs::path& d : dlls) {  // (APCs run in the order they were queued)
+        std::wstring path = d.wstring();
+        size_t bytes = (path.size() + 1) * sizeof(wchar_t);
+        void* remote = VirtualAllocEx(pi.hProcess, nullptr, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        if (!remote || !WriteProcessMemory(pi.hProcess, remote, path.c_str(), bytes, nullptr) ||
+            !QueueUserAPC(loadLibrary, pi.hThread, (ULONG_PTR)remote)) {
+            TerminateProcess(pi.hProcess, 1);
+            fail(L"The mods couldn't be loaded into rekordbox (error " + std::to_wstring(GetLastError()) + L").");
+        }
     }
     ResumeThread(pi.hThread);
     CloseHandle(pi.hThread);

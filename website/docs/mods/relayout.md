@@ -1,10 +1,17 @@
-# relayout <span class="pd-tag">mac</span>
+# relayout
 
 Menus, drop-downs, tooltips and Preferences open sooner, resizing the window is about twice as smooth, and options
 that made the whole window refresh answer in 80 ms instead of 200: rekordbox no longer lays out and renders what
 didn't change, or what you can't see.
 
-<ModInfo name="relayout" platform="mac" group="Browsing and playing" />
+<ModInfo name="relayout" group="Browsing and playing" />
+
+On Windows only the third part (hidden panels) applies; the first is a macOS window matter, and the second was
+measured as costly only with macOS's way of making images. It is off by default there until it has been tried on a
+PC: `relayout=1` switches it on. It has run in rekordbox 7.3.0 under Wine on Linux, not yet on a PC: screenshots after
+opening and closing the sampler and the mix point panel, switching a deck's pads, and switching between the 2- and
+4-deck layouts were the same pixel for pixel with and without it. A window resize and the lighting panel could not be
+tried there.
 
 ## Why
 
@@ -55,7 +62,7 @@ out the same and none different.
 
 | Option | Default | What it does |
 |---|---|---|
-| `relayout` | `1` | `0` switches the mod off (restart). |
+| `relayout` | `1` (Windows: `0`) | `0` switches the mod off, `1` on (restart). |
 | `relayout_hidden` | `1` | `0` lays out and refreshes hidden panels every time, as rekordbox does. Can be switched while rekordbox runs. |
 | `relayout_log` | `0` | `1` logs each second how many buttons kept their images and how many were rendered, and which hidden panels waited or caught up. |
 | `relayout_check` | `0` | `1` renders every button anyway and logs those whose images differ (for testing). |

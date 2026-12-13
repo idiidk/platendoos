@@ -24,12 +24,33 @@
 //           betterfx_reverb=1  the Beat FX Reverb (the new reverb sound)
 //           betterfx_echo=1  Echo and Pitch Echo: no dips while the tempo changes
 //           betterfx_roll=1  Roll, Reverse Roll and Slip Roll: no dip on every repeat
-// macOS only for now (.mm): the Windows tables don't have these classes yet. Apple Silicon and Intel Macs.
+// Apple Silicon and Intel Macs, and Windows (off there until betterfx=1: not yet run on a PC). On Windows each part
+// needs its own table entries (rekordbox 7.2.20 and 7.3.0 have the filter's, the EQ's and the isolator's; the reverb,
+// echo and roll are macOS only for now): every entry is optional there, and a part whose entries a build lacks is off
+// by itself (the log says which parts are on). The DSP is the same code on both (tools/dev/betterfx_test.cpp).
+// Test commands (command-betterfx in the config folder): "state" logs each part's calls and the values it last read;
+// "cfx <channel 1-4> <0..1>" turns that channel's Color FX knob (rekordbox's own setter, as a controller does), "eq
+// <channel 1-4> <hi|mid|low> <0..1>" an EQ knob (centre 0.5).
 #include "../core/rbmod.h"
 #include "betterfx_dsp.h"
+#include "rtti.h"
 #include <atomic>
+#ifdef _WIN32
+#include <xmmintrin.h>
+#endif
 
 using namespace rbm;
+
+// Windows: every rekordbox entry of this file is optional (the "" form: a build without it switches nothing off), and
+// each part checks its own before it is switched on (ready() in init). macOS: as before, a missing one switches the
+// whole mod off.
+#ifdef _WIN32
+#define BFX_ADDR , intptr_t(0), ""
+#define BFX_FIELD , ""
+#else
+#define BFX_ADDR
+#define BFX_FIELD
+#endif
 
 // Its settings (core/settings.h): what the settings window and the config file's list show of them.
 namespace opt {
@@ -45,8 +66,28 @@ const Setting roll{"betterfx_roll", true, {.label = "Roll, Reverse Roll and Slip
 // pointers and length, the roll reader's 12 bytes of loop parameters, juce::AudioBuffer). Denormals: rekordbox's audio
 // device callback and every juce::Thread switch flush-to-zero on (MXCSR FTZ) before any effect runs, as they do on
 // arm64 (FPCR FZ), so the filters' and the reverb's tails never reach denormal floats (tools/dev/betterfx_test.cpp).
+// Windows: the same (rekordbox 7.3.0 under Wine, the "state" command: MXCSR 0x9fa0 on the audio thread, flush-to-zero
+// on, denormals-are-zero off; FTZ is what keeps the states out of denormals, and every input comes from code under it).
 static volatile bool g_on = true;
-static bool g_filterOn = true, g_eqOn = true, g_reverbOn = true, g_echoOn = true, g_rollOn = true;
+// (each set by init from its switch and what this build has; until then rekordbox's own DSP)
+static bool g_filterOn, g_eqOn, g_reverbOn, g_echoOn, g_rollOn;
+
+// What the replacements did, for the "state" command: calls per part and the values last read (audio threads write
+// them relaxed; nothing waits).
+namespace {
+struct Seen {
+    std::atomic<uint32_t> calls{0};
+    std::atomic<float> a{0}, b{0}, c{0};
+    std::atomic<int> flag{0}, rate{0};
+};
+}  // namespace
+static Seen g_seenCfx, g_seenEq, g_seenIso, g_seenReverb, g_seenEcho, g_seenRoll;
+#ifdef _WIN32
+static std::atomic<uint32_t> g_mxcsr{0};  // MXCSR on the audio thread (FTZ 0x8000, DAZ 0x40)
+static inline void noteCsr() { g_mxcsr.store(_mm_getcsr(), std::memory_order_relaxed); }
+#else
+static inline void noteCsr() {}
+#endif
 
 namespace {  // file-local
 
@@ -136,20 +177,30 @@ struct AudioBufferF {  // juce::AudioBuffer<float>
 // ---- Color FX Filter -----------------------------------------------------------------------------------------
 
 #define CFX_PROC "__ZN23ColorFxFilterDjm900NXS221processEffectConcreteEPfS0_i"
-static const Addr A_cfxVt{"__ZTV23ColorFxFilterDjm900NXS2"};
+static const Addr A_cfxVt{"__ZTV23ColorFxFilterDjm900NXS2" BFX_ADDR};
+#ifdef _WIN32
+// Windows: the slot is found by the method's address (swapFn below); the deleting destructor is MSVC's one slot.
+static const Addr A_cfxProc{CFX_PROC BFX_ADDR};
+#else
 static const Offset V_cfxProcess{0xd0, "__ZTV23ColorFxFilterDjm900NXS2", "vt:" CFX_PROC, 0};
-static const Offset V_cfxD1{0x0, "__ZTV23ColorFxFilterDjm900NXS2", "vt:__ZN23ColorFxFilterDjm900NXS2D1Ev", 0};
 static const Offset V_cfxD0{0x8, "__ZTV23ColorFxFilterDjm900NXS2", "vt:__ZN23ColorFxFilterDjm900NXS2D0Ev", 0};
-static const Offset O_cfxKnob{0x260, CFX_PROC, "add x22", 0};    // LinearParameter: the filter knob, 0..1
-static const Offset O_cfxParam{0x2e0, CFX_PROC, "add x22", 1};   // the PARAMETER knob (resonance), 0..1
-static const Offset O_paramGet{0x40, CFX_PROC, "ldr x8", 0};     // LinearParameter vtable: get(float* out)
-static const Offset O_cfxOn{0x3b4, CFX_PROC, "ldr x22", 14};     // bool: the effect is on
-static const Offset O_fxRate{0xa0, "__ZN10EffectBase15setSamplingRateEi", "ldr x0", 0};  // EffectBase: int sample rate
+#endif
+static const Offset V_cfxD1{0x0, "__ZTV23ColorFxFilterDjm900NXS2", "vt:__ZN23ColorFxFilterDjm900NXS2D1Ev", 0 BFX_FIELD};
+static const Offset O_cfxKnob{0x260, CFX_PROC, "add x22", 0 BFX_FIELD};    // LinearParameter: the filter knob, 0..1
+static const Offset O_cfxParam{0x2e0, CFX_PROC, "add x22", 1 BFX_FIELD};   // the PARAMETER knob (resonance), 0..1
+static const Offset O_paramGet{0x40, CFX_PROC, "ldr x8", 0 BFX_FIELD};     // LinearParameter vtable: get(float* out)
+static const Offset O_cfxOn{0x3b4, CFX_PROC, "ldr x22", 14 BFX_FIELD};     // bool: the effect is on
+static const Offset O_fxRate{0xa0, "__ZN10EffectBase15setSamplingRateEi", "ldr x0", 0 BFX_FIELD};  // EffectBase: int sample rate
 
 typedef int (*CfxProcessFn)(void*, float*, float*, int);
 typedef void (*DtorFn)(void*);
+typedef void* (*DeleteFn)(void*, unsigned);  // MSVC's scalar deleting destructor (flags: 1 = free the memory)
 static CfxProcessFn o_cfxProcess;
+#ifdef _WIN32
+static DeleteFn o_cfxDelete;
+#else
 static DtorFn o_cfxD1, o_cfxD0;
+#endif
 static Slots<bfx::CfxFilter, 32> g_cfx;
 
 static float paramValue(void* obj, size_t off) {
@@ -166,41 +217,71 @@ static int cfxProcess(void* self, float* L, float* R, int n) {
     if (!f) return o_cfxProcess(self, L, R, n);
     int rate = *(int*)((char*)self + O_fxRate);
     if (rate <= 0) return o_cfxProcess(self, L, R, n);
-    f->process(L, R, n, paramValue(self, O_cfxKnob), paramValue(self, O_cfxParam), *(bool*)((char*)self + O_cfxOn), rate);
+    float knob = paramValue(self, O_cfxKnob), param = paramValue(self, O_cfxParam);
+    bool on = *(bool*)((char*)self + O_cfxOn);
+    f->process(L, R, n, knob, param, on, rate);
+    g_seenCfx.calls.fetch_add(1, std::memory_order_relaxed);
+    g_seenCfx.a.store(knob, std::memory_order_relaxed), g_seenCfx.b.store(param, std::memory_order_relaxed);
+    g_seenCfx.flag.store(on, std::memory_order_relaxed), g_seenCfx.rate.store(rate, std::memory_order_relaxed);
+    noteCsr();
     return 0;
 }
+#ifdef _WIN32
+static void* cfxDelete(void* self, unsigned flags) { return g_cfx.release(self), o_cfxDelete(self, flags); }
+#else
 static void cfxD1(void* self) { g_cfx.release(self), o_cfxD1(self); }
 static void cfxD0(void* self) { g_cfx.release(self), o_cfxD0(self); }
+#endif
 
 // ---- EQ (DJM-900NXS2) and isolator ---------------------------------------------------------------------------
 
 #define NXS2_BLOCK "__ZN13EqualizerNXS212processBlockERN4juce11AudioBufferIfEEii"
 #define NXS2_FLOATS "__ZN13EqualizerNXS212processBlockEPfS0_i"
-static const Addr A_nxs2Vt{"__ZTV13EqualizerNXS2"};
+static const Addr A_nxs2Vt{"__ZTV13EqualizerNXS2" BFX_ADDR};
+#ifdef _WIN32  // (MSVC puts the two processBlock overloads in reverse order: found by address)
+static const Addr A_nxs2Block{NXS2_BLOCK BFX_ADDR};
+static const Addr A_nxs2Floats{NXS2_FLOATS BFX_ADDR};
+#else
 static const Offset V_nxs2Block{0x10, "__ZTV13EqualizerNXS2", "vt:" NXS2_BLOCK, 0};
 static const Offset V_nxs2Floats{0x18, "__ZTV13EqualizerNXS2", "vt:" NXS2_FLOATS, 0};
-static const Offset O_nxs2Hi{0x20, "__ZN13EqualizerNXS212setParameterEjf", "str", 0};   // float knob 0..255
-static const Offset O_nxs2Mid{0x2c, "__ZN13EqualizerNXS212setParameterEjf", "str", 4};
-static const Offset O_nxs2Low{0x38, "__ZN13EqualizerNXS212setParameterEjf", "str", 2};
-static const Offset O_nxs2Rate{0x8, "__ZN13EqualizerNXS210initializeEv", "ldr", 0};      // double sample rate
-static const Offset O_nxs2FHi{0x48, "__ZN13EqualizerNXS210initializeEv", "ldr", 2};      // rekordbox's Filter* per band
-static const Offset O_nxs2FMid{0x50, "__ZN13EqualizerNXS210initializeEv", "ldr", 7};
-static const Offset O_nxs2FLow{0x58, "__ZN13EqualizerNXS210initializeEv", "ldr", 16};
-static const Offset O_filterA2{0x60, "__ZN6Filter15make_eq_peakingEdd", "str", 1};        // Filter: b0 b1 a1 b2 a2 end here
-static const Addr A_nxs2KnobTbl{"__ZN13EqualizerNXS213mp_s_vr_eqtblE"};    // int16_t*: knob -> table index
-static const Addr A_nxs2QTbl{"__ZN13EqualizerNXS217mp_mid_LowQ_eqtblE"};   // float*: MID Q
-static const Addr A_nxs2GainTbl{"__ZN13EqualizerNXS217mp_mid_Gain_eqtblE"}; // float*: MID dB
+#endif
+static const Offset O_nxs2Hi{0x20, "__ZN13EqualizerNXS212setParameterEjf", "str", 0 BFX_FIELD};   // float knob 0..255
+static const Offset O_nxs2Mid{0x2c, "__ZN13EqualizerNXS212setParameterEjf", "str", 4 BFX_FIELD};
+static const Offset O_nxs2Low{0x38, "__ZN13EqualizerNXS212setParameterEjf", "str", 2 BFX_FIELD};
+static const Offset O_nxs2Rate{0x8, "__ZN13EqualizerNXS210initializeEv", "ldr", 0 BFX_FIELD};      // double sample rate
+static const Offset O_nxs2FHi{0x48, "__ZN13EqualizerNXS210initializeEv", "ldr", 2 BFX_FIELD};      // rekordbox's Filter* per band
+static const Offset O_nxs2FMid{0x50, "__ZN13EqualizerNXS210initializeEv", "ldr", 7 BFX_FIELD};
+static const Offset O_nxs2FLow{0x58, "__ZN13EqualizerNXS210initializeEv", "ldr", 16 BFX_FIELD};
+static const Offset O_filterA2{0x60, "__ZN6Filter15make_eq_peakingEdd", "str", 1 BFX_FIELD};        // Filter: b0 b1 a1 b2 a2 end here
+// macOS: pointer variables holding the tables. Windows: MSVC folded the pointers into the arrays they point to (the
+// code indexes the arrays in .rdata directly), so there the names stand for the arrays themselves: see tableOf.
+static const Addr A_nxs2KnobTbl{"__ZN13EqualizerNXS213mp_s_vr_eqtblE" BFX_ADDR};    // int16_t*: knob -> table index
+static const Addr A_nxs2QTbl{"__ZN13EqualizerNXS217mp_mid_LowQ_eqtblE" BFX_ADDR};   // float*: MID Q
+static const Addr A_nxs2GainTbl{"__ZN13EqualizerNXS217mp_mid_Gain_eqtblE" BFX_ADDR}; // float*: MID dB
 
 #define ISO_BLOCK "__ZN8Isolator12processBlockERN4juce11AudioBufferIfEEii"
 #define ISO_FLOATS "__ZN8Isolator12processBlockEPfS0_i"
-static const Addr A_isoVt{"__ZTV8Isolator"};
+static const Addr A_isoVt{"__ZTV8Isolator" BFX_ADDR};
+#ifdef _WIN32
+static const Addr A_isoBlock{ISO_BLOCK BFX_ADDR};
+static const Addr A_isoFloats{ISO_FLOATS BFX_ADDR};
+#else
 static const Offset V_isoBlock{0x10, "__ZTV8Isolator", "vt:" ISO_BLOCK, 0};
 static const Offset V_isoFloats{0x18, "__ZTV8Isolator", "vt:" ISO_FLOATS, 0};
-static const Offset O_isoHi{0x20, "__ZN8Isolator12setParameterEjf", "str", 0};   // int knob 0..255
-static const Offset O_isoMid{0x24, "__ZN8Isolator12setParameterEjf", "str", 2};
-static const Offset O_isoLow{0x28, "__ZN8Isolator12setParameterEjf", "str", 1};
-static const Offset O_isoRate{0x8, "__ZN8Isolator10initializeEv", "ldr", 1};
-static const Addr A_isoCurve{"__ZN8Isolator9mpCurveAdE"};  // float*: knob -> linear gain (256)
+#endif
+static const Offset O_isoHi{0x20, "__ZN8Isolator12setParameterEjf", "str", 0 BFX_FIELD};   // int knob 0..255
+static const Offset O_isoMid{0x24, "__ZN8Isolator12setParameterEjf", "str", 2 BFX_FIELD};
+static const Offset O_isoLow{0x28, "__ZN8Isolator12setParameterEjf", "str", 1 BFX_FIELD};
+static const Offset O_isoRate{0x8, "__ZN8Isolator10initializeEv", "ldr", 1 BFX_FIELD};
+static const Addr A_isoCurve{"__ZN8Isolator9mpCurveAdE" BFX_ADDR};  // float*: knob -> linear gain (256)
+
+template <class T> static const T* tableOf(const Addr& a) {
+#ifdef _WIN32
+    return at<const T*>(a);
+#else
+    return *(const T* const*)at<char*>(a);
+#endif
+}
 
 typedef int (*BlockFn)(void*, AudioBufferF*, int, int);
 typedef int (*FloatsFn)(void*, float*, float*, int);
@@ -237,9 +318,9 @@ static int nxs2Run(void* self, float* const* ch, int nch, int start, int n) {
     double rate = *(double*)((char*)self + O_nxs2Rate);
     if (rate <= 0) return -1;
     if (!eq->knobTable) {
-        eq->knobTable = *(const int16_t* const*)at<char*>(A_nxs2KnobTbl);
-        eq->qTable = *(const float* const*)at<char*>(A_nxs2QTbl);
-        eq->gainTable = *(const float* const*)at<char*>(A_nxs2GainTbl);
+        eq->knobTable = tableOf<int16_t>(A_nxs2KnobTbl);
+        eq->qTable = tableOf<float>(A_nxs2QTbl);
+        eq->gainTable = tableOf<float>(A_nxs2GainTbl);
         if (!eq->knobTable || !eq->qTable || !eq->gainTable) return -1;
     }
     float t[3] = {*(float*)((char*)self + O_nxs2Hi), *(float*)((char*)self + O_nxs2Mid), *(float*)((char*)self + O_nxs2Low)};
@@ -248,6 +329,10 @@ static int nxs2Run(void* self, float* const* ch, int nch, int start, int n) {
         selfCheck(self, eq, t);
     }
     eq->process(ch, nch, start, n, t, rate);
+    g_seenEq.calls.fetch_add(1, std::memory_order_relaxed);
+    g_seenEq.a.store(t[0], std::memory_order_relaxed), g_seenEq.b.store(t[1], std::memory_order_relaxed), g_seenEq.c.store(t[2], std::memory_order_relaxed);
+    g_seenEq.rate.store((int)rate, std::memory_order_relaxed);
+    noteCsr();
     return 0;
 }
 static int nxs2Block(void* self, AudioBufferF* buf, int start, int n) {
@@ -263,13 +348,17 @@ static int nxs2Floats(void* self, float* L, float* R, int n) {
 static int isoRun(void* self, float* const* ch, int nch, int start, int n) {
     bool fresh;
     bfx::Isolator* iso = g_iso.get(self, &fresh);
-    const float* curve = *(const float* const*)at<char*>(A_isoCurve);
+    const float* curve = tableOf<float>(A_isoCurve);
     double rate = *(double*)((char*)self + O_isoRate);
     if (!iso || !curve || rate <= 0) return -1;
     auto gain = [&](size_t off) { return (double)curve[std::clamp(*(int*)((char*)self + off), 0, 255)]; };
     double t[3] = {gain(O_isoHi), gain(O_isoMid), gain(O_isoLow)};
     if (fresh) iso->reset(rate);
     iso->process(ch, nch, start, n, t, rate);
+    g_seenIso.calls.fetch_add(1, std::memory_order_relaxed);
+    g_seenIso.a.store((float)t[0], std::memory_order_relaxed), g_seenIso.b.store((float)t[1], std::memory_order_relaxed), g_seenIso.c.store((float)t[2], std::memory_order_relaxed);
+    g_seenIso.rate.store((int)rate, std::memory_order_relaxed);
+    noteCsr();
     return 0;
 }
 static int isoBlock(void* self, AudioBufferF* buf, int start, int n) {
@@ -283,13 +372,17 @@ static int isoFloats(void* self, float* L, float* R, int n) {
 }
 
 // ---- Reverb --------------------------------------------------------------------------------------------------
+// (The reverb's, echo's and roll's call hooks have no Windows sites yet; each of those parts is off there by itself,
+// so the mod doesn't need them.)
+// windows-optional: bfx_reverbCombs bfx_reverbAp1 bfx_reverbAp2 bfx_echoDelay1 bfx_echoDelay2 bfx_pitchEchoDelay1 bfx_pitchEchoDelay2
+// windows-optional: bfx_rollWrap bfx_rollRead1 bfx_rollRead2 bfx_rollRead3 bfx_rollRead4 bfx_rollRead5 bfx_rollRead6
 
-static const Offset O_revComb0{0xd8, "__ZN10ReverbCore28updateAndSetDynamicParameterEb", "ldr", 2};  // ReverbCombFilter* (first)
-static const Offset O_revAp1{0x128, "__ZN10ReverbCore22handleReverbProcessingEPfS0_i", "ldr", 7};     // ReverbAllPassFilter*
-static const Offset O_revAp2{0x130, "__ZN10ReverbCore22handleReverbProcessingEPfS0_i", "ldr", 8};
-static const Offset O_revRate{0x8, "__ZN10ReverbCore21onSamplingRateChangedEi", "ldr", 0};  // float sample rate
-static const Addr A_combDelay{"__ZNK16ReverbCombFilter12getDelayTimeENS_9ChannelIdE"};  // ms
-static const Addr A_combGain{"__ZNK16ReverbCombFilter7getGainENS_9ChannelIdE"};         // feedback gain
+static const Offset O_revComb0{0xd8, "__ZN10ReverbCore28updateAndSetDynamicParameterEb", "ldr", 2 BFX_FIELD};  // ReverbCombFilter* (first)
+static const Offset O_revAp1{0x128, "__ZN10ReverbCore22handleReverbProcessingEPfS0_i", "ldr", 7 BFX_FIELD};     // ReverbAllPassFilter*
+static const Offset O_revAp2{0x130, "__ZN10ReverbCore22handleReverbProcessingEPfS0_i", "ldr", 8 BFX_FIELD};
+static const Offset O_revRate{0x8, "__ZN10ReverbCore21onSamplingRateChangedEi", "ldr", 0 BFX_FIELD};  // float sample rate
+static const Addr A_combDelay{"__ZNK16ReverbCombFilter12getDelayTimeENS_9ChannelIdE" BFX_ADDR};  // ms
+static const Addr A_combGain{"__ZNK16ReverbCombFilter7getGainENS_9ChannelIdE" BFX_ADDR};         // feedback gain
 // The first comb's left delay at room size 50 (SingleBeatFxReverb::getDynamicParameter's table), for the room scale.
 static const double kComb0Ms = 22.09375;
 
@@ -361,6 +454,7 @@ extern "C" void rbm_hook_bfx_reverbCombs(void* core, float* L, float* R, int n) 
     st->cleared = silent;
     st->lastCall = t;
     st->fdn.process(L, R, n, t60, room, fs);
+    g_seenReverb.calls.fetch_add(1, std::memory_order_relaxed);
     // Level: starts at the measured ratio and follows rekordbox's wet energy slowly (1.5 s), within +-6 dB of it:
     // a fast or unbounded follower pumps with the music and starts far off.
     double er = 0, em = 0;
@@ -378,12 +472,17 @@ extern "C" void rbm_hook_bfx_reverbCombs(void* core, float* L, float* R, int n) 
 }
 // ReverbCore's destructor: its slot and FDN buffer are free again. Every owner (BeatFxReverb, MultiBeatFxReverb,
 // FxPlusReverbUp/Down) news its cores and deletes them through the vtable, so swapping these catches each one.
-static const Addr A_revVt{"__ZTV10ReverbCore"};
-static const Offset V_revD1{0x0, "__ZTV10ReverbCore", "vt:__ZN10ReverbCoreD1Ev", 0};
+static const Addr A_revVt{"__ZTV10ReverbCore" BFX_ADDR};
+static const Offset V_revD1{0x0, "__ZTV10ReverbCore", "vt:__ZN10ReverbCoreD1Ev", 0 BFX_FIELD};
+#ifdef _WIN32  // (MSVC: one deleting destructor, in the D1 slot)
+static DeleteFn o_revDelete;
+static void* revDelete(void* self, unsigned flags) { return g_reverb.release(self), o_revDelete(self, flags); }
+#else
 static const Offset V_revD0{0x8, "__ZTV10ReverbCore", "vt:__ZN10ReverbCoreD0Ev", 0};
 static DtorFn o_revD1, o_revD0;
 static void revD1(void* self) { g_reverb.release(self), o_revD1(self); }
 static void revD0(void* self) { g_reverb.release(self), o_revD0(self); }
+#endif
 
 // An allpass the combs hook already ran on the copy (its pointer waits in its reverb's slot): skipped once.
 static bool skipAllpass(void* ap) {
@@ -408,9 +507,9 @@ extern "C" void rbm_hook_bfx_reverbAp2(void* ap, float* L, float* R, int n) {
 // goes round the feedback loop. While the tempo fader moves that is a stream of dips. Small changes (under 3%)
 // now wait until the requested time has been steady for 250 ms, then apply once; beat-length changes are as before.
 
-static const Offset O_dmCur{0x30, "__ZN11DelayModule12setDelayTimeEfb", "movz", 1};      // float ms in use
-static const Offset O_dmPending{0x38, "__ZN11DelayModule12setDelayTimeEfb", "ldr", 1};   // bool: a change waits for the gate
-static const Offset O_dmPendMs{0x3c, "__ZN11DelayModule12setDelayTimeEfb", "movz", 0};   // float ms waiting
+static const Offset O_dmCur{0x30, "__ZN11DelayModule12setDelayTimeEfb", "movz", 1 BFX_FIELD};      // float ms in use
+static const Offset O_dmPending{0x38, "__ZN11DelayModule12setDelayTimeEfb", "ldr", 1 BFX_FIELD};   // bool: a change waits for the gate
+static const Offset O_dmPendMs{0x3c, "__ZN11DelayModule12setDelayTimeEfb", "movz", 0 BFX_FIELD};   // float ms waiting
 
 typedef void (*SetDelayFn)(void*, float, bool);
 namespace {  // file-local
@@ -443,6 +542,8 @@ static void setDelay(SetDelayFn orig, void* dm, float ms, bool smooth) {
     if (t - d->since >= 0.25) {
         d->dm.store(nullptr);
         orig(dm, ms, smooth);
+    } else {
+        g_seenEcho.calls.fetch_add(1, std::memory_order_relaxed);  // (a change held back)
     }
 }
 extern "C" void rbm_hook_bfx_echoDelay1(void* dm, float ms, bool smooth) { setDelay(RBM_ORIG(bfx_echoDelay1, SetDelayFn), dm, ms, smooth); }
@@ -457,15 +558,15 @@ extern "C" void rbm_hook_bfx_pitchEchoDelay2(void* dm, float ms, bool smooth) { 
 // the same 3.3 ms underneath it (the audio rekordbox's own fade-out reads): no dip, no click.
 
 #define ROLL_READ "__ZN16RollBufferReader4readEPfS0_i"
-static const Offset O_rollGate{0x38, ROLL_READ, "add", 1};      // SignalGate
-static const Offset O_rollRing{0x30, ROLL_READ, "ldr", 4};      // RingBuffer*
-static const Offset O_rollPos{0x98, ROLL_READ, "add", 3};       // int: read position
-static const Offset O_rollStart{0xa0, ROLL_READ, "add", 4};     // int: loop start (then 8 more bytes of loop parameters)
-static const Offset O_rollUp{0xa8, ROLL_READ, "ldr", 3};        // bool: positions go up (0: the ring is read backwards)
-static const Offset O_rollPending{0xac, ROLL_READ, "ldr", 17};  // bool: new loop parameters wait at +0xb0
-static const Offset O_rollNew{0xb0, ROLL_READ, "add", 5};       // the waiting loop parameters (12 bytes)
-static const Offset O_rollFlag{0xc4, ROLL_READ, "str", 7};      // cleared when the gate opens
-static const Offset O_ringL{0x18, "__ZN10RingBuffer5clearEv", "ldr", 1};  // float* left; the right one follows it
+static const Offset O_rollGate{0x38, ROLL_READ, "add", 1 BFX_FIELD};      // SignalGate
+static const Offset O_rollRing{0x30, ROLL_READ, "ldr", 4 BFX_FIELD};      // RingBuffer*
+static const Offset O_rollPos{0x98, ROLL_READ, "add", 3 BFX_FIELD};       // int: read position
+static const Offset O_rollStart{0xa0, ROLL_READ, "add", 4 BFX_FIELD};     // int: loop start (then 8 more bytes of loop parameters)
+static const Offset O_rollUp{0xa8, ROLL_READ, "ldr", 3 BFX_FIELD};        // bool: positions go up (0: the ring is read backwards)
+static const Offset O_rollPending{0xac, ROLL_READ, "ldr", 17 BFX_FIELD};  // bool: new loop parameters wait at +0xb0
+static const Offset O_rollNew{0xb0, ROLL_READ, "add", 5 BFX_FIELD};       // the waiting loop parameters (12 bytes)
+static const Offset O_rollFlag{0xc4, ROLL_READ, "str", 7 BFX_FIELD};      // cleared when the gate opens
+static const Offset O_ringL{0x18, "__ZN10RingBuffer5clearEv", "ldr", 1 BFX_FIELD};  // float* left; the right one follows it
 // RingBuffer's first field is its length (where reads wrap).
 
 typedef void (*RollReadFn)(void*, float*, float*, int);
@@ -559,6 +660,7 @@ extern "C" void rbm_hook_bfx_rollWrap(void* gate) {
     int at = call.base + distance(call.pos0, tail, len, call.down);
     if (at > call.n) return RBM_ORIG(bfx_rollWrap, GateFn)(gate);  // lost track: rekordbox's way
     RollWrap& w = call.wraps[call.count++];
+    g_seenRoll.calls.fetch_add(1, std::memory_order_relaxed);  // (a wrap)
     w.at = at, w.tailPos = tail, w.down = call.down;
     w.loopLen = std::max(1, distance(start, tail, len, call.down));
     // what rekordbox does once the gate has closed: jump to the loop start, take waiting loop parameters, open
@@ -589,7 +691,96 @@ template <class F> static bool swap(const Addr& vt, const Offset& slot, void* mi
     return true;
 }
 
+#ifdef _WIN32
+// Windows: a method's slot found by its address in the class's own vtable (the one whose RTTI locator names the
+// class, subobject 0: msvcVtableSlot), so MSVC's order of overloads can't put a replacement in the wrong slot.
+template <class F> static bool swapFn(const Addr& vt, const Addr& fn, void* mine, F* orig) {
+    void** p = vt && fn ? msvcVtableSlot(vt, fn + g_slide, 0) : nullptr;
+    void* old = p ? patchSlot(p, mine) : nullptr;
+    if (!old) return false;
+    *orig = (F)old;
+    return true;
+}
+static bool have(std::initializer_list<const Addr*> a, std::initializer_list<const Offset*> o) {
+    for (const Addr* p : a) if (!*p) return false;
+    for (const Offset* p : o) if (!p->ok) return false;
+    return true;
+}
+// What each part needs from this build's table (a part without it stays off; the others are unaffected).
+static bool filterReady() { return have({&A_cfxVt, &A_cfxProc}, {&V_cfxD1, &O_cfxKnob, &O_cfxParam, &O_paramGet, &O_cfxOn, &O_fxRate}); }
+static bool eqReady() {
+    return have({&A_nxs2Vt, &A_nxs2Block, &A_nxs2Floats, &A_nxs2KnobTbl, &A_nxs2QTbl, &A_nxs2GainTbl, &A_isoVt, &A_isoBlock, &A_isoFloats, &A_isoCurve},
+                {&O_nxs2Hi, &O_nxs2Mid, &O_nxs2Low, &O_nxs2Rate, &O_nxs2FHi, &O_nxs2FMid, &O_nxs2FLow, &O_filterA2,
+                 &O_isoHi, &O_isoMid, &O_isoLow, &O_isoRate});
+}
+static bool reverbReady() { return have({&A_combDelay, &A_combGain, &A_revVt}, {&O_revComb0, &O_revAp1, &O_revAp2, &O_revRate}); }
+static bool echoReady() { return have({}, {&O_dmCur, &O_dmPending, &O_dmPendMs}); }
+static bool rollReady() { return have({}, {&O_rollGate, &O_rollRing, &O_rollPos, &O_rollStart, &O_rollUp, &O_rollPending, &O_rollNew, &O_rollFlag, &O_ringL}); }
+#endif
+
+// ---- test commands -------------------------------------------------------------------------------------------
+// rekordbox's own knobs, as a controller turns them (the same entries flx4 uses; optional: without them the commands
+// say so). The CFX knob goes through the channel's RbxCfxControlBehavior, which CFXPanel keeps.
+static const Addr A_mainComponent{"__ZN13MainComponent11getInstanceEv", intptr_t(0), ""};
+static const Addr A_cfxSet{"__ZN9effectGui21RbxCfxControlBehavior15setCfxKnobValueEifPKNS_16RbxCfxControllerE", intptr_t(0), ""};  // (channel, value, sender)
+static const Offset O_cfxBehavior{0x168, "__ZN9effectGui8CFXPanelC2EP8DjSystemPNS_14RbxEffectPanelE", "str x19", 1, ""};  // CFXPanel: RbxCfxControlBehavior*
+static const Addr A_setEq{"__ZN8djengine10DjEngineIF12setEqualizerENS_14EnMixerChannelENS_15EnEqualizerBandEd", intptr_t(0), ""};  // (channel, band 0 hi 1 mid 2 low, value)
+
+static void* cfxBehavior() {
+    if (!A_mainComponent || !A_cfxSet || !O_cfxBehavior.ok) return nullptr;
+    static ComponentPath path;
+    void* main = at<void* (*)()>(A_mainComponent)();
+    void* panel = main ? findComponent(main, path, [](void* c) { return rtti::is(c, "N9effectGui8CFXPanelE"); }) : nullptr;
+    void* b = panel ? *(void**)((char*)panel + O_cfxBehavior) : nullptr;
+    return rtti::is(b, "N9effectGui21RbxCfxControlBehaviorE") ? b : nullptr;
+}
+
+static void logState() {
+    auto part = [](const char* name, bool on, const Seen& s, const char* what = "blocks through the new DSP") {
+        logf("betterfx: %s %s, %u %s", name, on ? "on" : "off", s.calls.load(), what);
+    };
+    part("filter", g_filterOn, g_seenCfx);
+    if (g_seenCfx.calls.load())
+        logf("betterfx:   last read: knob %.3f, PARAMETER %.3f, on %d, %d Hz", g_seenCfx.a.load(), g_seenCfx.b.load(), g_seenCfx.flag.load(), g_seenCfx.rate.load());
+    part("eq", g_eqOn, g_seenEq);
+    if (g_seenEq.calls.load())
+        logf("betterfx:   last read: HI %.1f MID %.1f LOW %.1f (0..255), %d Hz", g_seenEq.a.load(), g_seenEq.b.load(), g_seenEq.c.load(), g_seenEq.rate.load());
+    part("isolator", g_eqOn, g_seenIso);
+    if (g_seenIso.calls.load())
+        logf("betterfx:   last read: gains HI %.3f MID %.3f LOW %.3f, %d Hz", g_seenIso.a.load(), g_seenIso.b.load(), g_seenIso.c.load(), g_seenIso.rate.load());
+    part("reverb", g_reverbOn, g_seenReverb);
+    part("echo", g_echoOn, g_seenEcho, "delay-time changes held back");
+    part("roll", g_rollOn, g_seenRoll, "repeats crossfaded");
+#ifdef _WIN32
+    uint32_t csr = g_mxcsr.load();
+    logf("betterfx: the audio thread's MXCSR %#x (flush to zero %s, denormals are zero %s)", csr, csr & 0x8000 ? "on" : "off", csr & 0x40 ? "on" : "off");
+#endif
+}
+
+static void command() {
+    std::string cmd = devCommand("betterfx");
+    if (cmd.empty()) return;
+    int ch = 0;
+    float v = 0;
+    char band[8] = "";
+    if (cmd == "state") {
+        logState();
+    } else if (sscanf(cmd.c_str(), "cfx %d %f", &ch, &v) == 2) {
+        void* b = cfxBehavior();
+        if (!b || ch < 1 || ch > 4) logf("betterfx: cfx: %s", b ? "channel 1-4" : "rekordbox's CFX panel isn't there (or this build lacks it)");
+        else at<void (*)(void*, int, float, const void*)>(A_cfxSet)(b, ch - 1, std::clamp(v, 0.f, 1.f), nullptr), logf("betterfx: cfx: channel %d's knob set to %.3f", ch, v);
+    } else if (sscanf(cmd.c_str(), "eq %d %7s %f", &ch, band, &v) == 3) {
+        int b = !strcmp(band, "hi") ? 0 : !strcmp(band, "mid") ? 1 : !strcmp(band, "low") ? 2 : -1;
+        void* e = engine();
+        if (!A_setEq || !e || ch < 1 || ch > 4 || b < 0) logf("betterfx: eq: <channel 1-4> <hi|mid|low> <0..1>%s", A_setEq ? "" : " (this build lacks DjEngineIF::setEqualizer)");
+        else at<int (*)(void*, int, int, double)>(A_setEq)(e, ch - 1, b, std::clamp((double)v, 0.0, 1.0)), logf("betterfx: eq: channel %d %s set to %.3f", ch, band, v);
+    } else {
+        logf("betterfx: commands: state, cfx <channel 1-4> <0..1>, eq <channel 1-4> <hi|mid|low> <0..1>");
+    }
+}
+
 static void tick() {  // main thread, every 0.1 s
+    command();
     if (g_checkReady.exchange(false, std::memory_order_acquire)) logf("%s", g_checkMsg);
     // A reverb not run for 30 s (its effect off; rekordbox keeps the objects) gives its buffer back: the pool has
     // fewer buffers than there are reverb objects. If it runs again it takes a clean one and starts from silence,
@@ -604,20 +795,42 @@ static void init() {
     g_reverbOn = opt::reverb.integer() != 0;
     g_echoOn = opt::echo.integer() != 0;
     g_rollOn = opt::roll.integer() != 0;
-    std::string done;
+    std::string done, lacking;
+#ifdef _WIN32
+    // A part this build's table has no entries for is off by itself (the others go on).
+    auto need = [&](bool& on, bool ready, const char* part) {
+        if (on && !ready) on = false, lacking += " ", lacking += part;
+    };
+    need(g_filterOn, filterReady(), "filter");
+    need(g_eqOn, eqReady(), "eq");
+    need(g_reverbOn, reverbReady(), "reverb");
+    need(g_echoOn, echoReady(), "echo");
+    need(g_rollOn, rollReady(), "roll");
+#endif
     // Originals first, so a replacement can always fall back.
     if (g_filterOn) {
+#ifdef _WIN32
+        if (swap(A_cfxVt, V_cfxD1, (void*)&cfxDelete, &o_cfxDelete) && swapFn(A_cfxVt, A_cfxProc, (void*)&cfxProcess, &o_cfxProcess))
+#else
         if (swap(A_cfxVt, V_cfxD1, (void*)&cfxD1, &o_cfxD1) && swap(A_cfxVt, V_cfxD0, (void*)&cfxD0, &o_cfxD0) &&
             swap(A_cfxVt, V_cfxProcess, (void*)&cfxProcess, &o_cfxProcess))
+#endif
             done += " filter";
         else
             logf("betterfx: could not patch the Color FX Filter"), g_filterOn = false;
     }
     if (g_eqOn) {
+#ifdef _WIN32
+        bool ok = swapFn(A_nxs2Vt, A_nxs2Floats, (void*)&nxs2Floats, &o_nxs2Floats) &&
+                  swapFn(A_nxs2Vt, A_nxs2Block, (void*)&nxs2Block, &o_nxs2Block) &&
+                  swapFn(A_isoVt, A_isoFloats, (void*)&isoFloats, &o_isoFloats) &&
+                  swapFn(A_isoVt, A_isoBlock, (void*)&isoBlock, &o_isoBlock);
+#else
         bool ok = swap(A_nxs2Vt, V_nxs2Floats, (void*)&nxs2Floats, &o_nxs2Floats) &&
                   swap(A_nxs2Vt, V_nxs2Block, (void*)&nxs2Block, &o_nxs2Block) &&
                   swap(A_isoVt, V_isoFloats, (void*)&isoFloats, &o_isoFloats) &&
                   swap(A_isoVt, V_isoBlock, (void*)&isoBlock, &o_isoBlock);
+#endif
         if (ok) done += " eq isolator";
         else logf("betterfx: could not patch the EQ"), g_eqOn = false;
     }
@@ -628,13 +841,18 @@ static void init() {
     if (g_reverbOn) {
         bfx::Fdn::prepare();  // buffers made here, never on the audio thread
         for (auto& s : g_reverb.state) memset(s.refL, 0, sizeof s.refL), memset(s.refR, 0, sizeof s.refR);  // pages touched now too
+#ifdef _WIN32
+        if (!V_revD1.ok || !swap(A_revVt, V_revD1, (void*)&revDelete, &o_revDelete))
+#else
         if (!swap(A_revVt, V_revD1, (void*)&revD1, &o_revD1) || !swap(A_revVt, V_revD0, (void*)&revD0, &o_revD0))
+#endif
             logf("betterfx: ReverbCore's destructor not found: reverb buffers come back only after 30 s idle");
         done += " reverb";
     }
     if (g_echoOn) done += " echo";
     if (g_rollOn) done += " roll";
-    logf("betterfx: on:%s", done.empty() ? " nothing" : done.c_str());
+    logf("betterfx: on:%s%s%s", done.empty() ? " nothing" : done.c_str(), lacking.empty() ? "" : "; not in this rekordbox build's table:",
+         lacking.c_str());
 }
 
 // The window's sidebar area this mod is shown in (core/settings.h: the first declaration of an area counts).
@@ -642,7 +860,8 @@ namespace { const rbm::settings::Area kArea{"decks", "Decks & sound",
     "What you hear and mix: inputs, outputs, the mixer's effects.",
     "<circle cx=\"8\" cy=\"8\" r=\"6\"/><circle cx=\"8\" cy=\"8\" r=\"1.6\"/>", 10}; }
 
+// Windows: off until betterfx=1 (built and checked offline and under Wine, not yet run on a PC).
 RBM_MOD({.name = "betterfx", .init = init, .tick = tick, .enabled = &g_on,
          .title = "Mixer effects",
          .about = "Better-sounding versions of rekordbox's filter, EQ, reverb, echo and roll.",
-         .area = "decks", .order = 30, .rekordboxPage = "Controller/Effect"});
+         .area = "decks", .order = 30, .untested = "win", .rekordboxPage = "Controller/Effect"});

@@ -1,4 +1,4 @@
-#!/bin/zsh
+#!/bin/bash
 # Rebuilds librbmods.dylib and swaps it into an already built app (quits rekordbox first).
 # Use build.sh instead after changing hooks.def (the binary patch depends on it).
 #   ./install.sh [app]   default: /Applications/platendoos.app
@@ -7,15 +7,17 @@
 #   RBM_NOOPEN=1            don't open the app afterwards
 #   RBM_EDITION=public      install the public edition (docs/editions.md); default full
 set -euo pipefail
-here=${0:A:h}
+here=$(cd "$(dirname "$0")" && pwd -P)
 source "$here/tools/build/edition.sh"
 app=${1:-/Applications/platendoos.app}
 
-$here/compile.sh
+"$here/compile.sh"
 
 wasRunning=0
-pgrep -f "^${app:A}/Contents/MacOS/rekordbox$" >/dev/null && wasRunning=1
-$here/tools/build/quit.sh "$app"
+# (the app's path without symlinks, as the process list has it)
+real=$app; [[ -d $app ]] && real=$(cd "$app" && pwd -P)
+pgrep -f "^$real/Contents/MacOS/rekordbox$" >/dev/null && wasRunning=1
+"$here/tools/build/quit.sh" "$app"
 quitAt=$SECONDS
 
 mkdir -p "$app/Contents/Resources/rbmods"

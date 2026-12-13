@@ -47,7 +47,7 @@ patcher); a restart of rekordbox applies that. Mods marked <span class="pd-tag">
 | [audiomem](./audiomem) <span class="pd-tag">mac</span> | Keeps the memory rekordbox's audio works with in RAM, so playback doesn't click when the Mac runs short of memory. |
 | [betterfx](./betterfx) <span class="pd-tag">mac</span> | Better-sounding mixer effects: the Color FX Filter, the EQ and isolator, Reverb, Echo, Roll. |
 | [keepmaster](./keepmaster) | Changing the sync master never changes the tempo of a deck you hear. |
-| [syncrate](./syncrate) <span class="pd-tag">mac</span> | A synced deck that dropped to half or double tempo goes back by itself once the master's tempo allows it. |
+| [syncrate](./syncrate) | A synced deck that dropped to half or double tempo goes back by itself once the master's tempo allows it. |
 | [tidymenu](./tidymenu) | A calmer track menu: no greyed-out items, and the mods' items in one *platendoos* submenu. |
 | [multisort](./multisort) | Sort the track list by several columns at once. |
 | [keycolumn](./keycolumn) | A **Key @ Master** column: each track's key as it would sound at the master deck's tempo. |
@@ -57,7 +57,7 @@ patcher); a restart of rekordbox applies that. Mods marked <span class="pd-tag">
 | [outputsync](./outputsync) <span class="pd-tag">mac</span> | Lines up speakers and headphones when rekordbox plays to two devices, e.g. Bluetooth speakers and a controller. |
 | [fontcache](./fontcache) <span class="pd-tag">mac</span> | Makes drawing text a lot cheaper, so scrolling feels lighter. |
 | [quickframe](./quickframe) <span class="pd-tag">mac</span> | Clicks show on screen sooner: a shorter queue of frames, and none while no deck plays. |
-| [relayout](./relayout) <span class="pd-tag">mac</span> | Menus and Preferences open sooner, resizing is smoother, options answer faster: rekordbox no longer lays out and renders what didn't change or what you can't see. |
+| [relayout](./relayout) | Menus and Preferences open sooner, resizing is smoother, options answer faster: rekordbox no longer lays out and renders what didn't change or what you can't see. |
 
 ## Controllers
 
@@ -78,7 +78,7 @@ on your battery.
 | [prefs](./prefs) | rekordbox's own preferences in the Preferences window: cards, rows and one search instead of tabs and long pages. |
 | [screeninfo](./screeninfo) <span class="pd-tag">mac</span> | Stops rekordbox from asking macOS about your screen on every single redraw. |
 | [midipoll](./midipoll) <span class="pd-tag">mac</span> | Checks for newly plugged-in MIDI controllers every 2 seconds instead of every 0.3 seconds. |
-| [idlewake](./idlewake) <span class="pd-tag">mac</span> | The MIDI thread, the level meters and the loudness measurement of silent channels rest while nothing plays. |
+| [idlewake](./idlewake) | The MIDI thread, the level meters and the loudness measurement of silent channels rest while nothing plays. |
 
 ## Mods that work together
 

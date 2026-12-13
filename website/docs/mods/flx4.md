@@ -17,8 +17,9 @@ itself.
 | **SHIFT + LOOP IN** | The pads become STEMS pads: 1–4 turn vocal, inst, bass and drums on and off (lit while playing), 5–8 pick the stems the beat FX applies to. Press it again, or any pad mode button, to go back. |
 | **SHIFT + LOOP OUT** | The EQ knobs control the stems instead: HI vocal, MID inst, LOW drums. Press it again for EQ. |
 | **SHIFT + SMART FADER** | Switches between rekordbox's 2 and 4 deck layouts. |
-| **SHIFT + the other side's LOAD** (macOS, Apple Silicon) | Moves the track that plays on the SHIFT side to a free deck of the LOAD side, without a break in the sound. See [Moving a playing track](#moving-a-playing-track). |
+| **SHIFT + the other side's LOAD** (Apple Silicon Macs; Windows: off by default until tested) | Moves the track that plays on the SHIFT side to a free deck of the LOAD side, without a break in the sound. See [Moving a playing track](#moving-a-playing-track). |
 | **SHIFT + LOAD** | On a deck that plays an input ([linein](./linein)): unloads its track, so the input plays again. A playing deck isn't unloaded: pause it first. `flx4_shift_load` makes it unload on every deck, or leaves it rekordbox's own everywhere. |
+| **LOOP IN**, **LOOP OUT**, **4 BEAT**, **CUE/LOOP CALL < >**, **SHIFT + 4 BEAT** | On a deck that plays an input ([linein](./linein#looping-the-input)): loop that input. On a track they are rekordbox's own. |
 
 Each switch shows a short message over rekordbox, over the deck it's about. The step-by-step setup and a practice
 routine are in [DDJ-FLX4 with four decks](/guides/flx4-four-decks).
@@ -50,7 +51,8 @@ the target says "MOVING", then "MOVED".
 - **The crossfader side** belongs to the deck: the target has the source's side for as long as it holds the moved track,
   then it gets its own back.
 
-Limits: Apple Silicon Macs only for now (elsewhere SHIFT + LOAD stays as above), and a playing deck is never replaced.
+Limits: Apple Silicon Macs and Windows (on an Intel Mac SHIFT + LOAD stays as above), and a playing deck is never replaced.
+On Windows the move is off by default until it has been tried there with an FLX4: `flx4_move=1` switches it on.
 `flx4_move=0` gives the gesture back to rekordbox.
 
 ## Nothing jumps
@@ -69,7 +71,7 @@ Limits: Apple Silicon Macs only for now (elsewhere SHIFT + LOAD stays as above),
   move. It follows the fader live, stays while you move it and flashes blue when the fader has taken over. It also
   shows for a moment after a side switches to a deck whose tempo is away from the fader.
 - A deck whose tempo is **outside the fader's range** can't be taken over: the gauge asks for **SHIFT + BEAT SYNC**, which
-  then widens the range and leaves the tempo as it is (Apple Silicon Macs; rekordbox's own button scales the tempo along).
+  then widens the range and leaves the tempo as it is (Apple Silicon Macs and Windows; rekordbox's own button scales the tempo along).
 - Switching back to 2 decks puts a side that was on deck 3 or 4 back on deck 1 or 2, and when the controller
   reconnects (a USB blip) each side keeps its deck, STEMS and pad mode.
 - The on-screen mixer strips are laid out like the FLX4's (a smaller TRIM), with each channel's CFX filter knob under
@@ -109,7 +111,7 @@ Tested on a real FLX4.
 | `flx4` | `1` | `0` switches the mod off (restart). |
 | `flx4_mixer` | *(empty)* | `fixed` keeps the mixer strips and beat FX on channels 1 and 2. |
 | `flx4_keep_tempo` | `1` | `0`: a deck a side switches to takes the tempo rekordbox remembers its fader at (rekordbox's behaviour). |
-| `flx4_move` | `1` | `0`: SHIFT + the other side's LOAD is rekordbox's own again (macOS). |
+| `flx4_move` | `1` (Windows: `0`) | `0`: SHIFT + the other side's LOAD is rekordbox's own again. Windows: off until tried there, `1` switches it on. |
 | `flx4_shift_load` | *(empty)* | SHIFT + LOAD: *(empty)* unloads a deck set to play an input and is rekordbox's own elsewhere; `unload` unloads on every deck; `rekordbox` leaves it rekordbox's own. |
 | `flx4_device` | `DDJ-FLX4` | MIDI device to map (for testing with another device using the same mapping). |
 | `flx4_log` | `0` | `1` logs every MIDI message in and out. |

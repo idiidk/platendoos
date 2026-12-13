@@ -1,0 +1,252 @@
+[
+ {
+  "item": "__ZN23ColorFxFilterDjm900NXS221processEffectConcreteEPfS0_i",
+  "kind": "sym",
+  "verdict": "unknown",
+  "confidence": "low",
+  "why": "Not checked in 7.2.19 (its exe wasn't at hand): betterfx's filter/EQ/isolator stay off there until it is. 7.2.20: 0x142eb3720, slot 25 (+0xc8) of ColorFxFilterDjm900NXS2's vtable (mac +0xd0); starts 'cmp dword [r15+0x390],ecx' (block size), then the knobs' getters [rax+0x40]."
+ },
+ {
+  "item": "__ZN23ColorFxFilterDjm900NXS221processEffectConcreteEPfS0_i",
+  "kind": "offset",
+  "verdict": "unknown",
+  "fn": "__ZN23ColorFxFilterDjm900NXS221processEffectConcreteEPfS0_i",
+  "kind_recipe": "add x22",
+  "nth": 0,
+  "value": "0x260",
+  "confidence": "low",
+  "why": "Not checked in 7.2.19 (its exe wasn't at hand): betterfx's filter/EQ/isolator stay off there until it is. The filter knob's LinearParameter: 'lea rcx,[r15+0x260]; mov rax,[rcx]; call [rax+0x40]' (7.2.20; 7.3.0 0x480)."
+ },
+ {
+  "item": "__ZN23ColorFxFilterDjm900NXS221processEffectConcreteEPfS0_i",
+  "kind": "offset",
+  "verdict": "unknown",
+  "fn": "__ZN23ColorFxFilterDjm900NXS221processEffectConcreteEPfS0_i",
+  "kind_recipe": "add x22",
+  "nth": 1,
+  "value": "0x2e8",
+  "confidence": "low",
+  "why": "Not checked in 7.2.19 (its exe wasn't at hand): betterfx's filter/EQ/isolator stay off there until it is. The PARAMETER knob's LinearParameter, the second such call (7.2.20; 7.3.0 0x508)."
+ },
+ {
+  "item": "__ZN23ColorFxFilterDjm900NXS221processEffectConcreteEPfS0_i",
+  "kind": "offset",
+  "verdict": "unknown",
+  "fn": "__ZN23ColorFxFilterDjm900NXS221processEffectConcreteEPfS0_i",
+  "kind_recipe": "ldr x8",
+  "nth": 0,
+  "value": "0x40",
+  "confidence": "low",
+  "why": "Not checked in 7.2.19 (its exe wasn't at hand): betterfx's filter/EQ/isolator stay off there until it is. The LinearParameter getter's vtable offset, called as [rax+0x40] with the float out pointer in rdx."
+ },
+ {
+  "item": "__ZN23ColorFxFilterDjm900NXS221processEffectConcreteEPfS0_i",
+  "kind": "offset",
+  "verdict": "unknown",
+  "fn": "__ZN23ColorFxFilterDjm900NXS221processEffectConcreteEPfS0_i",
+  "kind_recipe": "ldr x22",
+  "nth": 14,
+  "value": "0x3c4",
+  "confidence": "low",
+  "why": "Not checked in 7.2.19 (its exe wasn't at hand): betterfx's filter/EQ/isolator stay off there until it is. The on flag: 'cmp byte [r15+0x3c4],0' before the gain targets (7.2.20; 7.3.0 0x5e4); onCalledTurnOn sets it."
+ },
+ {
+  "item": "__ZN10EffectBase15setSamplingRateEi",
+  "kind": "offset",
+  "verdict": "unknown",
+  "fn": "__ZN10EffectBase15setSamplingRateEi",
+  "kind_recipe": "ldr x0",
+  "nth": 0,
+  "value": "0xa0",
+  "confidence": "low",
+  "why": "Not checked in 7.2.19 (its exe wasn't at hand): betterfx's filter/EQ/isolator stay off there until it is. EffectBase's int rate: 'cmp edx,[rcx+0xa0]' at the top of setSamplingRate (slot 2), the same in 7.2.20 and 7.3.0."
+ },
+ {
+  "item": "__ZN13EqualizerNXS212processBlockERN4juce11AudioBufferIfEEii",
+  "kind": "sym",
+  "verdict": "unknown",
+  "confidence": "low",
+  "why": "Not checked in 7.2.19 (its exe wasn't at hand): betterfx's filter/EQ/isolator stay off there until it is. 7.2.20: 0x142f78480, slot 2 of EqualizerNXS2's vtable (r8d start, r9d count; the buffer goes to Filter::process)."
+ },
+ {
+  "item": "__ZN13EqualizerNXS212processBlockEPfS0_i",
+  "kind": "sym",
+  "verdict": "unknown",
+  "confidence": "low",
+  "why": "Not checked in 7.2.19 (its exe wasn't at hand): betterfx's filter/EQ/isolator stay off there until it is. 7.2.20: 0x142f779b0, slot 1 (rdx, r8 the channels, r9d the count): the overloads in reverse order."
+ },
+ {
+  "item": "__ZN13EqualizerNXS212setParameterEjf",
+  "kind": "offset",
+  "verdict": "unknown",
+  "fn": "__ZN13EqualizerNXS212setParameterEjf",
+  "kind_recipe": "str",
+  "nth": 0,
+  "value": "0x20",
+  "confidence": "low",
+  "why": "Not checked in 7.2.19 (its exe wasn't at hand): betterfx's filter/EQ/isolator stay off there until it is. setParameter (slot 3): band 0 -> float [rcx+0x20], as in 7.2.20 / 7.3.0."
+ },
+ {
+  "item": "__ZN13EqualizerNXS212setParameterEjf",
+  "kind": "offset",
+  "verdict": "unknown",
+  "fn": "__ZN13EqualizerNXS212setParameterEjf",
+  "kind_recipe": "str",
+  "nth": 4,
+  "value": "0x2c",
+  "confidence": "low",
+  "why": "Not checked in 7.2.19 (its exe wasn't at hand): betterfx's filter/EQ/isolator stay off there until it is. setParameter (slot 3): band 1 -> float [rcx+0x2c], as in 7.2.20 / 7.3.0."
+ },
+ {
+  "item": "__ZN13EqualizerNXS212setParameterEjf",
+  "kind": "offset",
+  "verdict": "unknown",
+  "fn": "__ZN13EqualizerNXS212setParameterEjf",
+  "kind_recipe": "str",
+  "nth": 2,
+  "value": "0x38",
+  "confidence": "low",
+  "why": "Not checked in 7.2.19 (its exe wasn't at hand): betterfx's filter/EQ/isolator stay off there until it is. setParameter (slot 3): band 2 -> float [rcx+0x38], as in 7.2.20 / 7.3.0."
+ },
+ {
+  "item": "__ZN13EqualizerNXS210initializeEv",
+  "kind": "offset",
+  "verdict": "unknown",
+  "fn": "__ZN13EqualizerNXS210initializeEv",
+  "kind_recipe": "ldr",
+  "nth": 0,
+  "value": "0x8",
+  "confidence": "low",
+  "why": "Not checked in 7.2.19 (its exe wasn't at hand): betterfx's filter/EQ/isolator stay off there until it is. initialize (slots 8, 9 jump to it): rate double at 0x8, as in 7.2.20 (0x142f79190)."
+ },
+ {
+  "item": "__ZN13EqualizerNXS210initializeEv",
+  "kind": "offset",
+  "verdict": "unknown",
+  "fn": "__ZN13EqualizerNXS210initializeEv",
+  "kind_recipe": "ldr",
+  "nth": 2,
+  "value": "0x48",
+  "confidence": "low",
+  "why": "Not checked in 7.2.19 (its exe wasn't at hand): betterfx's filter/EQ/isolator stay off there until it is. initialize (slots 8, 9 jump to it): HI Filter* at 0x48, as in 7.2.20 (0x142f79190)."
+ },
+ {
+  "item": "__ZN13EqualizerNXS210initializeEv",
+  "kind": "offset",
+  "verdict": "unknown",
+  "fn": "__ZN13EqualizerNXS210initializeEv",
+  "kind_recipe": "ldr",
+  "nth": 7,
+  "value": "0x50",
+  "confidence": "low",
+  "why": "Not checked in 7.2.19 (its exe wasn't at hand): betterfx's filter/EQ/isolator stay off there until it is. initialize (slots 8, 9 jump to it): MID Filter* at 0x50, as in 7.2.20 (0x142f79190)."
+ },
+ {
+  "item": "__ZN13EqualizerNXS210initializeEv",
+  "kind": "offset",
+  "verdict": "unknown",
+  "fn": "__ZN13EqualizerNXS210initializeEv",
+  "kind_recipe": "ldr",
+  "nth": 16,
+  "value": "0x58",
+  "confidence": "low",
+  "why": "Not checked in 7.2.19 (its exe wasn't at hand): betterfx's filter/EQ/isolator stay off there until it is. initialize (slots 8, 9 jump to it): LOW Filter* at 0x58, as in 7.2.20 (0x142f79190)."
+ },
+ {
+  "item": "__ZN6Filter15make_eq_peakingEdd",
+  "kind": "offset",
+  "verdict": "unknown",
+  "fn": "__ZN6Filter15make_eq_peakingEdd",
+  "kind_recipe": "str",
+  "nth": 1,
+  "value": "0x60",
+  "confidence": "low",
+  "why": "Not checked in 7.2.19 (its exe wasn't at hand): betterfx's filter/EQ/isolator stay off there until it is. Filter's last coefficient: the coefficient store helper make_eq_peaking calls (7.2.20 0x142f2e820) writes +0x40..+0x60, flag +0xf8."
+ },
+ {
+  "item": "__ZN13EqualizerNXS213mp_s_vr_eqtblE",
+  "kind": "sym",
+  "verdict": "unknown",
+  "confidence": "low",
+  "why": "Not checked in 7.2.19 (its exe wasn't at hand): betterfx's filter/EQ/isolator stay off there until it is. On Windows the array itself (MSVC folded mac's pointer variable): the knob -> index int16 array (lea rdx,[image base]; movsx rcx, word [rdx+rax*2+X]), in EqualizerNXS2::initialize; compare with mac's table bytes."
+ },
+ {
+  "item": "__ZN13EqualizerNXS217mp_mid_LowQ_eqtblE",
+  "kind": "sym",
+  "verdict": "unknown",
+  "confidence": "low",
+  "why": "Not checked in 7.2.19 (its exe wasn't at hand): betterfx's filter/EQ/isolator stay off there until it is. On Windows the array itself (MSVC folded mac's pointer variable): the MID Q float array (into xmm1 for make_eq_peaking), in EqualizerNXS2::initialize; compare with mac's table bytes."
+ },
+ {
+  "item": "__ZN13EqualizerNXS217mp_mid_Gain_eqtblE",
+  "kind": "sym",
+  "verdict": "unknown",
+  "confidence": "low",
+  "why": "Not checked in 7.2.19 (its exe wasn't at hand): betterfx's filter/EQ/isolator stay off there until it is. On Windows the array itself (MSVC folded mac's pointer variable): the MID dB float array (into xmm2), in EqualizerNXS2::initialize; compare with mac's table bytes."
+ },
+ {
+  "item": "__ZN8Isolator12processBlockERN4juce11AudioBufferIfEEii",
+  "kind": "sym",
+  "verdict": "unknown",
+  "confidence": "low",
+  "why": "Not checked in 7.2.19 (its exe wasn't at hand): betterfx's filter/EQ/isolator stay off there until it is. 7.2.20: 0x142f7a5e0, slot 2 of Isolator's vtable."
+ },
+ {
+  "item": "__ZN8Isolator12processBlockEPfS0_i",
+  "kind": "sym",
+  "verdict": "unknown",
+  "confidence": "low",
+  "why": "Not checked in 7.2.19 (its exe wasn't at hand): betterfx's filter/EQ/isolator stay off there until it is. 7.2.20: 0x142f7a340, slot 1."
+ },
+ {
+  "item": "__ZN8Isolator12setParameterEjf",
+  "kind": "offset",
+  "verdict": "unknown",
+  "fn": "__ZN8Isolator12setParameterEjf",
+  "kind_recipe": "str",
+  "nth": 0,
+  "value": "0x20",
+  "confidence": "low",
+  "why": "Not checked in 7.2.19 (its exe wasn't at hand): betterfx's filter/EQ/isolator stay off there until it is. setParameter: band 0 -> int [rbx+0x20] (roundToInt)."
+ },
+ {
+  "item": "__ZN8Isolator12setParameterEjf",
+  "kind": "offset",
+  "verdict": "unknown",
+  "fn": "__ZN8Isolator12setParameterEjf",
+  "kind_recipe": "str",
+  "nth": 2,
+  "value": "0x24",
+  "confidence": "low",
+  "why": "Not checked in 7.2.19 (its exe wasn't at hand): betterfx's filter/EQ/isolator stay off there until it is. setParameter: band 1 -> int [rbx+0x24] (roundToInt)."
+ },
+ {
+  "item": "__ZN8Isolator12setParameterEjf",
+  "kind": "offset",
+  "verdict": "unknown",
+  "fn": "__ZN8Isolator12setParameterEjf",
+  "kind_recipe": "str",
+  "nth": 1,
+  "value": "0x28",
+  "confidence": "low",
+  "why": "Not checked in 7.2.19 (its exe wasn't at hand): betterfx's filter/EQ/isolator stay off there until it is. setParameter: band 2 -> int [rbx+0x28] (roundToInt)."
+ },
+ {
+  "item": "__ZN8Isolator10initializeEv",
+  "kind": "offset",
+  "verdict": "unknown",
+  "fn": "__ZN8Isolator10initializeEv",
+  "kind_recipe": "ldr",
+  "nth": 1,
+  "value": "0x8",
+  "confidence": "low",
+  "why": "Not checked in 7.2.19 (its exe wasn't at hand): betterfx's filter/EQ/isolator stay off there until it is. initialize: rate [this+8] into each Filter::initialize (7.2.20 0x142f7ab10)."
+ },
+ {
+  "item": "__ZN8Isolator9mpCurveAdE",
+  "kind": "sym",
+  "verdict": "unknown",
+  "confidence": "low",
+  "why": "Not checked in 7.2.19 (its exe wasn't at hand): betterfx's filter/EQ/isolator stay off there until it is. On Windows the 256-float array itself, indexed directly by both processBlocks ('lea r8,[rip+X]; movsxd rax,[rcx+0x20]; vmovss xmm0,[r8+rax*4]'); 7.2.20 0x1457ec590."
+ }
+]

@@ -1,0 +1,226 @@
+[
+ {
+  "item": "__ZNK8djengine10DjEngineIF6isSyncENS_15EnPlayerChannelE",
+  "kind": "sym",
+  "verdict": "pick",
+  "win": "0x14253e2c0",
+  "confidence": "high",
+  "why": "syncrate (7.2.19). matched; as mac 0x1009caa70: [this+0xb8] (mac +0xc8) -> DjUnitAudioGraph::getPlayerControl 0x142cd74d0 -> control slot 0x2a8 (refDjPlayerState; mac 0x2b0) -> state slot 0x30 (mac 0x38) returning its flags through a hidden pointer, test dword [out+4],0x1000 = mac shr rax,0x2c; and 1 (bit 44). Cross-checked by a Sonnet batch (v30): ok"
+ },
+ {
+  "item": "__ZN6rbxfrm27DjSyncSlaveBehaveDispatcher22reqResetToggleSyncRateEv",
+  "kind": "sym",
+  "verdict": "pick",
+  "win": "0x142e1d0b0",
+  "confidence": "high",
+  "why": "syncrate (7.2.19). The only code referencing the vtable 0x1457e7a40 of its own lambda task (RTTI .?AVonResetToggleSyncRateTask@?5??reqResetToggleSyncRate@DjSyncSlaveBehaveDispatcher@rbxfrm@@QEAAXXZ@). Same shape as mac 0x102eb7080: [this+0x20] state, audio-thread test (GetCurrentThreadId vs the audio thread id, the audio-related-thread list), byte [+0x60]/[+0x1f8] checks, else a 0x30-byte task (magic 0x5e715e28, this at +0x30) queued in [this+8]'s FastMessageBuffer; on the audio thread: CriticalSection [this+0x10]+8, then the inlined refBehavior ([this+0xc8] checked through its vbptr at +0x38, else the dummy at this+0xd0) -> DjSyncSlaveBehavior::onResetToggleSyncRate 0x142e961d0(behaviour, [this+0x248] = the master PlayHeadInfo). this = the whole dispatcher (its RTTI vtable at offset 0, 0x1457e7f08)"
+ },
+ {
+  "item": "__ZN6rbxfrm12DjPlayerUnit14toggleSyncRateEv",
+  "kind": "sym",
+  "verdict": "pick",
+  "win": "0x142e2f8c0",
+  "confidence": "high",
+  "why": "syncrate (7.2.19). Slot 26 (0xd0) of DjPlayerUnit's IDjPlayerControl vtable 0x1457e92d8 (COL subobject offset 344; DjEngineIF::toggleSyncRate 0x14253e4e0 jumps to control slot 0xd0, mac 0xd8). this = whole + 0x158: mov rcx,[rcx+0x160] (the dispatcher, whole +0x2b8; mac [rdi+0x2d0]), alignment + vbptr magic check (vbptr at dispatcher +0x28), call reqToggleSyncRate 0x142e1d3a0 (references the onToggleSyncRateTask vtable 0x1457e7910), return 1; else 0"
+ },
+ {
+  "item": "__ZN6rbxfrm27DjSyncSlaveBehaveDispatcher14updateSyncRateEv",
+  "kind": "sym",
+  "verdict": "pick",
+  "win": "0x142e1fd90",
+  "confidence": "high",
+  "why": "syncrate (7.2.19). Slot 16 of the dispatcher's ISyncSlave vtable 0x1457e80d8 (COL offset 568; mac thunk __ZThn520_, order as mac's list isSyncEnabled..updateSyncRate). this = whole + 0x238: r9 = [this+0x10] (whole +0x248, the master PlayHeadInfo; mac [rdi+0x228]); behaviour [this-0x170] (whole +0xc8) checked, else whole +0xd0; tail call behaviour slot 0xc0 (DjSyncSlaveBehavior::updateSyncRate 0x142e95d80) with rdx = that PlayHeadInfo"
+ },
+ {
+  "item": "__ZN6rbxfrm27DjSyncSlaveBehaveDispatcher15setMultiBpmSyncEb",
+  "kind": "sym",
+  "verdict": "pick",
+  "win": "0x142e20800",
+  "confidence": "high",
+  "why": "syncrate (7.2.19). Slot 6 of the ISyncSlave vtable 0x1457e80d8 (COL 568). this = whole + 0x238: [this+0x38] (whole +0x270: SlaveDjPlayerStateReqirements*, mac [rdi+0x240]) checked through its vbptr at +0x10 (magic 0x5e715e28), then byte [reqs+0x4c] = dl (mac +0x44)"
+ },
+ {
+  "item": "__ZN6rbxfrm27DjSyncSlaveBehaveDispatcher22changeBehaviorIfNeededEPKNS_12PlayHeadInfoE",
+  "kind": "sym",
+  "verdict": "pick",
+  "win": "0x142e1c770",
+  "confidence": "high",
+  "why": "syncrate (7.2.19). Starts as mac 0x102eb73e0: reqs [rcx+0x270] (mac +0x240) checked; the inlined refBehavior ([rcx+0xc8], dummy rcx+0xd0); getSyncRate-reqs virtuals [r10]+8 / +0x18 called with r9 = lea [rbx+0x280] (SlaveDjPlayerSharedStatus&: mac lea rcx,[rbx+0x250]) and r8 = rbx+0x238 (mac lea r8,[rbx+0x220]); behaviour pointers +0x2c0/+0x2c8 (mac +0x298 group). Reached only through doSync (mac's one caller)"
+ },
+ {
+  "item": "__ZNK6rbxfrm27DjSyncSlaveBehaveDispatcher11getSyncRateEv",
+  "kind": "sym",
+  "verdict": "pick",
+  "win": "0x14113b180",
+  "confidence": "high",
+  "why": "syncrate (7.2.19). Slot 12 of the ISyncSlave vtable 0x1457e80d8 (COL 568; the only slot holding it): vmovsd xmm0,[rcx+0x58]; ret, this = whole + 0x238: the rate at whole +0x290 (mac vmovsd xmm0,[rdi+0x260]) = the shared status (whole +0x280) + 0x10, as mac (0x250 + 0x10)"
+ },
+ {
+  "item": "__ZN6rbxfrm19DjSyncSlaveBehavior21onResetToggleSyncRateEPKNS_12PlayHeadInfoE",
+  "kind": "sym",
+  "verdict": "pick",
+  "win": "0x142e961d0",
+  "confidence": "high",
+  "why": "syncrate (7.2.19). Called by reqResetToggleSyncRate 0x142e1d0b0 (mac's one call). As mac 0x102ebc6e0: status [rcx+0x108] (mac +0x100); cmp byte [status+0xf],0 / je out; byte [status+0xf] = 0; old rate [status+0x10]; virtual updateSyncRate (slot 0xc0, mac 0x90); rate changed -> the controllers notified (FastMessageBuffer task)"
+ },
+ {
+  "item": "__ZN6rbxfrm19DjSyncSlaveBehavior14updateSyncRateEPKNS_12PlayHeadInfoE",
+  "kind": "sym",
+  "verdict": "pick",
+  "win": "0x142e95d80",
+  "confidence": "high",
+  "why": "syncrate (7.2.19). Slot 24 (0xc0) of DjSyncSlaveBehavior's vtable 0x1457e7f58 and of BeatSyncBehavior/BpmSyncBehavior/Dummy/DvsBpmSync (not overridden). As mac 0x102ebd090: [rcx+0x58] (mac +0x40) -> DjPlayerState** checked (vbptr at +8), reqs getter 0x14113ada0 ([this+0x118], else a static default reqs), call SlaveDjPlayerStateReqirements::getSyncRate 0x142e1b760(reqs, *[this+0x58], PlayHeadInfo), store xmm0 at [[this+0x108]+0x10]"
+ },
+ {
+  "item": "__ZNK6rbxfrm29SlaveDjPlayerStateReqirements11getSyncRateERKNS_13DjPlayerStateEPKNS_12PlayHeadInfoE",
+  "kind": "sym",
+  "verdict": "pick",
+  "win": "0x142e1b760",
+  "confidence": "high",
+  "why": "syncrate (7.2.19). Called by DjSyncSlaveBehavior::updateSyncRate 0x142e95d80 (mac caller too). (rcx reqs, rdx state, r8 PlayHeadInfo) -> double, as mac 0x102ebf770: cmp byte [rcx+0x4c],0 (mac +0x44: half/double sync off -> 1.0); PlayHeadInfo checked through its vbptr at +0x60; state [rdx+0x78] (mac +0x70) checked; the formatted beat grid 0x1411284b0, the track BPM at the current beat (slots +0x28/+0x10/+0x30, mac +0x18/+0x30/+0x38); master BPM vmovsd xmm7,[r8] (PlayHeadInfo +0, mac [rbx+8]); M x [rcx+0x38] (2/3, mac +0x30) > T -> 0.5; M x [rcx+0x40] (1.5, mac +0x38) < T -> 2; else 1"
+ },
+ {
+  "item": "O_unitDispatcher",
+  "kind": "offset",
+  "fn": "__ZN6rbxfrm12DjPlayerUnit14toggleSyncRateEv",
+  "kind_recipe": "ldr x0",
+  "nth": 0,
+  "verdict": "ok",
+  "win_fn": "0x142e2f8c0",
+  "value": "0x2b8",
+  "confidence": "high",
+  "why": "syncrate (7.2.19). DjPlayerUnit (whole object): its DjSyncSlaveBehaveDispatcher*. toggleSyncRate 0x142e2f8c0, this = whole + 0x158 (COL 344): mov rcx,[rcx+0x160] -> 0x2b8 (mac 0x2d0)"
+ },
+ {
+  "item": "O_master",
+  "kind": "offset",
+  "fn": "__ZN6rbxfrm27DjSyncSlaveBehaveDispatcher14updateSyncRateEv",
+  "kind_recipe": "ldr x0",
+  "nth": 0,
+  "verdict": "ok",
+  "win_fn": "0x142e1fd90",
+  "value": "0x248",
+  "confidence": "high",
+  "why": "syncrate (7.2.19). dispatcher (whole): the master's PlayHeadInfo*. updateSyncRate 0x142e1fd90, this = whole + 0x238: mov r9,[rcx+0x10] -> 0x248 (mac 0x228); reqResetToggleSyncRate 0x142e1d0b0 reads the same [rdi+0x248] for onResetToggleSyncRate; changeBehaviorIfNeeded's inlined helper 0x142e1c720 too"
+ },
+ {
+  "item": "O_reqs",
+  "kind": "offset",
+  "fn": "__ZN6rbxfrm27DjSyncSlaveBehaveDispatcher15setMultiBpmSyncEb",
+  "kind_recipe": "add x0",
+  "nth": 0,
+  "verdict": "ok",
+  "win_fn": "0x142e20800",
+  "value": "0x270",
+  "confidence": "high",
+  "why": "syncrate (7.2.19). dispatcher (whole): SlaveDjPlayerStateReqirements* (a pointer, as mac's +0x240 which the mod reads as one). setMultiBpmSync 0x142e20800, this = whole + 0x238: mov rax,[rcx+0x38] -> 0x270; changeBehaviorIfNeeded 0x142e1c770 reads [rcx+0x270] as the object whose virtuals pick the behaviour"
+ },
+ {
+  "item": "O_status",
+  "kind": "offset",
+  "fn": "__ZN6rbxfrm27DjSyncSlaveBehaveDispatcher22changeBehaviorIfNeededEPKNS_12PlayHeadInfoE",
+  "kind_recipe": "add x19",
+  "nth": 1,
+  "verdict": "ok",
+  "win_fn": "0x142e1c770",
+  "value": "0x280",
+  "confidence": "high",
+  "why": "syncrate (7.2.19). dispatcher (whole): the embedded SlaveDjPlayerSharedStatus. changeBehaviorIfNeeded 0x142e1c770: lea r9,[rbx+0x280] (four times, the status argument; mac lea rcx,[rbx+0x250]); its rate +0x10 = 0x290 is what getSyncRate 0x14113b180 returns (this = whole + 0x238, [rcx+0x58])"
+ },
+ {
+  "item": "O_rate",
+  "kind": "offset",
+  "fn": "__ZNK6rbxfrm27DjSyncSlaveBehaveDispatcher11getSyncRateEv",
+  "kind_recipe": "ldr x0",
+  "nth": 0,
+  "verdict": "ok",
+  "win_fn": "0x14113b180",
+  "value": "0x290",
+  "confidence": "high",
+  "why": "syncrate (7.2.19). dispatcher (whole): the sync rate, double 0.5/1/2. getSyncRate 0x14113b180 (this = whole + 0x238 in the ISyncSlave vtable at COL 568): vmovsd xmm0,[rcx+0x58] -> 0x290 (mac 0x260); = status 0x280 + 0x10, where DjSyncSlaveBehavior::updateSyncRate stores the pick ([[beh+0x108]+0x10])"
+ },
+ {
+  "item": "O_hand",
+  "kind": "offset",
+  "fn": "__ZN6rbxfrm19DjSyncSlaveBehavior21onResetToggleSyncRateEPKNS_12PlayHeadInfoE",
+  "kind_recipe": "ldr x8",
+  "nth": 0,
+  "verdict": "ok",
+  "win_fn": "0x142e961d0",
+  "value": "0xf",
+  "confidence": "high",
+  "why": "syncrate (7.2.19). the shared status: \"rate set by hand\" byte. onResetToggleSyncRate 0x142e961d0: rax = [rcx+0x108] (the status pointer); cmp byte [rax+0xf],0; je out; mov byte [rax+0xf],0 (mac the same +0xf)"
+ },
+ {
+  "item": "O_lo",
+  "kind": "offset",
+  "fn": "__ZNK6rbxfrm29SlaveDjPlayerStateReqirements11getSyncRateERKNS_13DjPlayerStateEPKNS_12PlayHeadInfoE",
+  "kind_recipe": "ldr x19",
+  "nth": 0,
+  "verdict": "ok",
+  "win_fn": "0x142e1b760",
+  "value": "0x38",
+  "confidence": "high",
+  "why": "syncrate (7.2.19). reqs: the x0.5 threshold (double 2/3). getSyncRate 0x142e1b760: vmulsd xmm0,xmm7,[rsi+0x38] (rsi = reqs; mac [r15+0x30]), track BPM below it -> 0.5"
+ },
+ {
+  "item": "O_hi",
+  "kind": "offset",
+  "fn": "__ZNK6rbxfrm29SlaveDjPlayerStateReqirements11getSyncRateERKNS_13DjPlayerStateEPKNS_12PlayHeadInfoE",
+  "kind_recipe": "ldr x19",
+  "nth": 1,
+  "verdict": "ok",
+  "win_fn": "0x142e1b760",
+  "value": "0x40",
+  "confidence": "high",
+  "why": "syncrate (7.2.19). reqs: the x2 threshold (double 1.5). getSyncRate 0x142e1b760: vmulsd xmm0,xmm7,[rsi+0x40] (mac [r15+0x38]), track BPM above it -> 2"
+ },
+ {
+  "item": "O_multi",
+  "kind": "offset",
+  "fn": "__ZNK6rbxfrm29SlaveDjPlayerStateReqirements11getSyncRateERKNS_13DjPlayerStateEPKNS_12PlayHeadInfoE",
+  "kind_recipe": "ldr x0",
+  "nth": 0,
+  "verdict": "ok",
+  "win_fn": "0x142e1b760",
+  "value": "0x4c",
+  "confidence": "high",
+  "why": "syncrate (7.2.19). reqs: \"half/double BPM sync\" byte. getSyncRate 0x142e1b760: cmp byte [rcx+0x4c],0 first (mac [rdi+0x44]); setMultiBpmSync 0x142e20800 writes byte [reqs+0x4c]"
+ },
+ {
+  "item": "O_playBpm",
+  "kind": "offset",
+  "fn": "__ZNK6rbxfrm29SlaveDjPlayerStateReqirements11getSyncRateERKNS_13DjPlayerStateEPKNS_12PlayHeadInfoE",
+  "kind_recipe": "ldr x21",
+  "nth": 1,
+  "verdict": "ok",
+  "win_fn": "0x142e1b760",
+  "value": "0x0",
+  "confidence": "high",
+  "why": "syncrate (7.2.19). PlayHeadInfo: the master BPM (double) at +0 on Windows: getSyncRate 0x142e1b760 vmovsd xmm7,[rbx] (rbx = r8 = the PlayHeadInfo, after its vbptr check at +0x60), multiplied by both thresholds (mac vmovsd xmm0,[rbx+8]: mac's object starts with its vptr; MSVC puts the vbptr at +0x60, the fields first)"
+ },
+ {
+  "item": "O_behState",
+  "kind": "offset",
+  "fn": "__ZN6rbxfrm19DjSyncSlaveBehavior14updateSyncRateEPKNS_12PlayHeadInfoE",
+  "kind_recipe": "ldr x19",
+  "nth": 0,
+  "verdict": "ok",
+  "win_fn": "0x142e95d80",
+  "value": "0x58",
+  "confidence": "high",
+  "why": "syncrate (7.2.19). the active behaviour: a pointer to a pointer to the deck's DjPlayerState. updateSyncRate 0x142e95d80: mov rax,[rcx+0x58]; r8 = [rax] (checked), later rdx = [[rbx+0x58]] passed as the state to getSyncRate (mac [rdi+0x40])"
+ },
+ {
+  "item": "syncrate win:behaviour",
+  "kind": "offset",
+  "fn": "__ZN6rbxfrm27DjSyncSlaveBehaveDispatcher22reqResetToggleSyncRateEv",
+  "kind_recipe": "win:behaviour",
+  "nth": 0,
+  "verdict": "ok",
+  "win_fn": "0x142e1d0b0",
+  "value": "0xc8",
+  "confidence": "high",
+  "why": "syncrate (7.2.19). dispatcher (whole): the active DjSyncSlaveBehavior* (MSVC inlined BehaveDispatcher::refBehavior; mac's refBehavior reads [this+0xc0]). reqResetToggleSyncRate 0x142e1d0b0: mov r8,[rdi+0xc8]; null / unaligned / bad magic (through its vbptr at +0x38) -> lea r8,[rdi+0xd0] (the dummy); the same in changeBehaviorIfNeeded 0x142e1c770 and updateSyncRate 0x142e1fd90 ([this-0x170], this = whole + 0x238). Its vtable is at offset 0: BeatSyncBehavior 0x1457e81a8, BpmSyncBehavior 0x1457e7d80 (RTTI names as the mod compares them)"
+ }
+]

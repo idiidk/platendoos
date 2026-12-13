@@ -29,6 +29,13 @@ A run takes a few seconds per build.
 | `juce.py` | JUCE values in rekordbox's Windows layout: juce::String (rekordbox's own constructor), juce::var (its real VariantType tables), juce::Value (a SimpleValueSource with its real vtable) |
 | `test_prefs.py` | prefs: the hidden Preferences component read and operated through the mod's settings source and tick, on a fake component tree with the exe's real RTTI and JUCE getters; the click wait (kClickTime); rekordbox's Preferences command opening the window (perform's slot swap) |
 | `test_linein.py` | linein: the processBlock slot swap, manage() on fake engine objects (Windows offsets), the resampler through the swapped slot, and the whole WASAPI half (its capture thread as an emulated thread) against fake COM objects |
+| `test_syncrate.py` | syncrate: its fields against rekordbox's code, the mod's 50 ms timer through core's main-thread window, re-picks and what is left alone, on fake objects with the exe's real RTTI |
+| `test_betterfx.py` | betterfx's filter, EQ and isolator: the slot search and swaps, the fields against rekordbox's own constructors, setters and initialize, the replacements through rekordbox's virtual calls; avx() stands in for the AVX / FMA instructions Unicorn lacks (and its two-operand VEX) |
+| `test_flx4move.py` | flx4's deck move: processBlock's slot search and swap, the one-block fader write against rekordbox's own fader code, the mixer unit by RTTI, the player state's slots, the hidden-pointer Rectangle, the tempo range |
+| `test_idlewake.py` | idlewake: rekordbox's MIDI run() loop and sendPriorityMessage around the mod's wait hook, the meter's timer function and timerCallback, real EnvelopeGeneratorArrays through the swapped slot and the original, the silence skip, idlewake_check |
+| `test_relayout.py` | relayout's hidden panels: the seven classes' slots against juce::Component's vtable and the table, the swap, put-off and caught-up resized() / lookAndFeelChanged(), the tick's net |
+| `test_outputsync.py` | outputsync: rekordbox's two-device combiner: the DeviceWrapper vtable and slot by RTTI, the fields against rekordbox's code, the slot swap, the delay from the devices' real latency getters, outputsync_ms and Fine-tune changed in place, the metronome on both devices, the class check |
+| `avx.py` | Python stand-ins for the AVX / FMA instructions Unicorn doesn't run (vblendvps/pd, scalar vfmadd family), for rekordbox's DSP code |
 
 ## Writing a test
 

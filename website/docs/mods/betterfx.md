@@ -1,8 +1,8 @@
-# betterfx <span class="pd-tag">mac</span>
+# betterfx
 
 Better-sounding mixer effects. Same curves and knob feel as rekordbox otherwise; each part has its own switch.
 
-<ModInfo name="betterfx" platform="mac" group="Browsing and playing" />
+<ModInfo name="betterfx" group="Browsing and playing" />
 
 ## What it changes
 
@@ -31,7 +31,12 @@ The reverse-engineering notes behind it (rekordbox 7.2.19's filter, EQ and Beat 
 
 ## Windows
 
-macOS only for now: the Windows address tables don't have these effect classes yet.
+Off by default on Windows until it has run on a PC: `betterfx=1` switches it on. There the **Color FX Filter**, the
+**EQ** and the **isolator** work for rekordbox 7.2.20 and 7.3.0 (checked offline, run in the emulator, and run in
+rekordbox 7.3.0 under Wine on Linux with a test signal: the same sound as rekordbox's at the centre and for the EQ, the
+filter's low-pass reaching its intended top; not yet on a PC, and the isolator not yet heard). The reverb, echo and roll are macOS only for now: their call sites differ on Windows (rekordbox inlines
+the functions they hook). A rekordbox build whose table lacks a part's entries leaves just that part off; the log says
+which parts are on.
 
 ## Related
 

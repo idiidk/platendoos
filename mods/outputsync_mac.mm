@@ -1,25 +1,18 @@
-// outputsync: rekordbox plays to two devices at once (separately, or through an aggregate device), e.g. with PC MASTER OUT the master
-// to Bluetooth speakers and the headphone cue to a controller. macOS doesn't line an aggregate's devices up: the
-// Bluetooth speakers sound a tenth of a second or more after the controller, so the headphones run ahead of the
-// speakers. This delays the faster devices' audio to match the slowest one, so speakers and headphones line up.
-// Bluetooth devices report their latency; the real delay is often longer, so it can be set by ear.
+// outputsync, macOS (Core Audio): rekordbox plays to two devices at once (separately, or through an aggregate device),
+// e.g. with PC MASTER OUT the master to Bluetooth speakers and the headphone cue to a controller. macOS doesn't line an
+// aggregate's devices up: the Bluetooth speakers sound a tenth of a second or more after the controller, so the
+// headphones run ahead of the speakers. This delays the faster devices' audio to match the slowest one, so speakers and
+// headphones line up. The settings, the delays and the metronome's click are shared with Windows (outputsync.cpp).
 // Its row in Preferences > Audio also has a Refresh audio devices button: rekordbox looks for audio devices again and
 // reconnects the audio (its own routine for waking from sleep), for a device that was plugged in or changed and
 // didn't show up or stayed silent, without restarting rekordbox.
-//   config: outputsync=0 to disable
-//           outputsync_lineup=1  the switch in rekordbox's Preferences > Audio ("Line up speakers and headphones")
-//           outputsync_offset=0  fine-tune in ms on top (+ = headphones later), the slider under that switch; there
-//                                too a metronome switch: clicks on every output, to hear whether they line up
-//           outputsync_ms=auto   auto: as the devices report; a number: delay the faster devices by that many ms
-//                                (tune while listening to the speakers and headphones together; re-read live)
+//   config (the others: outputsync.cpp)
 //           outputsync_clocks=1  log every 30 s how fast each device's clock really runs and how far they drift apart
 //                                (measured: Bluetooth speakers vs an FLX4, 5 ppm = 0.3 ms a minute)
 // Drift: separate devices run on their own clocks. In an aggregate, macOS locks them together only with drift
 // compensation, which rekordbox's own aggregate leaves off; the mod turns it on.
-// Platform note: this file is the CoreAudio backend of the mod (devices, aggregate IO callbacks, mach clocks) and
-// stays Objective-C++ and macOS-only for now; a Windows port needs its own device layer (WASAPI) next to it.
 #import <Foundation/Foundation.h>
-#include "../core/rbmod.h"
+#include "outputsync.h"
 #include <CoreAudio/CoreAudio.h>
 #include <mach/mach_time.h>
 #include <mach/mach.h>
@@ -32,23 +25,11 @@
 #include <vector>
 
 using namespace rbm;
+using namespace outputsync;
 
-// Its settings (core/settings.h): what the settings window and the config file's list show of them.
-namespace opt {
-const Setting lineup{"outputsync_lineup", true, {.label = "Line up speakers and headphones", .help = "Delays the quicker device so both sound at the same moment."}};
-const Setting offset{"outputsync_offset", 0, {.label = "Fine-tune", .help = "To the right the headphones play later, to the left earlier.", .unit = "ms", .min = -300, .max = 300, .step = 1, .slider = true, .needs = "outputsync_lineup"}};
-const Setting ms{"outputsync_ms", "auto", {.label = "Delay to use", .help = "auto: what the devices report. A number: delay the quicker devices by that many milliseconds.", .advanced = true, .needs = "outputsync_lineup"}};
+namespace outputsync::opt {
 const Setting clocks{"outputsync_clocks", false, {.label = "Log the devices' clocks every 30 seconds", .debug = true}};
-}  // namespace opt
-
-static volatile bool g_on = true;
-static volatile bool g_broken = false;    // the device field isn't what it was: stay out of the way
-static volatile bool g_lineUp = true;     // outputsync_lineup: the Preferences switch
-static volatile int g_offsetMs = 0;       // outputsync_offset: the Preferences fine-tune slider (+ = headphones later)
-static volatile bool g_metronome = false;  // the Preferences metronome switch (not saved)
-static bool g_metroWindow = false;         // ...switched on in the platendoos Preferences window (which stops it when it closes)
-static std::string g_planDesc;  // main thread: what replan last made of the devices ("" before the first)
-static bool g_canLineUp;        // main thread: rekordbox plays to two or more devices now
+}  // namespace outputsync::opt
 
 namespace {
 
@@ -183,24 +164,16 @@ static Plan* makePlan(bool lineUp, const std::string& setting, int offsetMs) {
         }
     }
     if (parts.size() < 2) return nullptr;
-    double slowest = 0;
-    for (auto& p : parts) slowest = std::max(slowest, p.latency);
-    double ms = setting == "auto" || setting.empty() ? -1 : atof(setting.c_str());
-    // Each part's delay (seconds): the faster ones wait for the slowest, plus the fine-tune offset. A negative result
-    // (the offset wants the headphones earlier than that) delays the slowest device instead.
-    std::vector<double> delays;
-    double least = 0;
-    for (auto& p : parts) {
-        double d = 0;
-        if (lineUp && p.latency != slowest) d = (ms >= 0 ? ms / 1000 : slowest - p.latency) + offsetMs / 1000.0;
-        delays.push_back(d);
-        least = std::min(least, d);
-    }
+    // Each part's delay (seconds): the faster ones wait for the slowest, plus the fine-tune offset; a negative result
+    // (the offset wants the headphones earlier than that) delays the slowest device instead (outputsync.cpp).
+    std::vector<outputsync::Part> latencies;
+    for (auto& p : parts) latencies.push_back({p.latency, false});
+    std::vector<double> wait = outputsync::delays(latencies, lineUp, setting, offsetMs);
     auto* plan = new Plan;
     char line[256];
     for (size_t i = 0; i < parts.size(); i++) {
         auto& p = parts[i];
-        UInt32 delay = (UInt32)std::min(llround((delays[i] - least) * p.rate), (long long)p.rate);  // at most 1 s
+        UInt32 delay = (UInt32)std::min(llround(wait[i] * p.rate), (long long)p.rate);  // at most 1 s
         snprintf(line, sizeof line, "%s%s %.0f ms", plan->desc.empty() ? "" : "; ", p.name.c_str(), p.latency * 1000);
         plan->desc += line;
         if (delay) snprintf(line, sizeof line, ", delayed %.0f ms", delay / p.rate * 1000), plan->desc += line;
@@ -253,13 +226,9 @@ static void addClicks(DevicePlan& d, const AudioTimeStamp* t, AudioBufferList* o
         UInt32 frames = b.mDataByteSize / (sizeof(float) * b.mNumberChannels);
         float* io = (float*)b.mData;
         for (UInt32 f = 0; f < frames; f++, io += b.mNumberChannels) {
-            // A click every half second, the same instant on every device (the host's clock); every fourth one is
-            // the "one": higher and a little longer, so it is clear which click of the speakers belongs to which of
-            // the headphones when they are far apart.
-            double at = t0 + f / d.rate, ph = fmod(at, 0.5);
-            if (ph >= 0.04) continue;
-            bool one = fmod(at, 2.0) < 0.5;
-            float v = (float)((one ? 0.6 : 0.4) * sin(2 * M_PI * (one ? 2400 : 1200) * ph) * exp(-ph / (one ? 0.009 : 0.006)));
+            // A click every half second, the same instant on every device (the host's clock; outputsync.cpp)
+            float v = clickAt(t0 + f / d.rate);
+            if (v == 0) continue;
             for (UInt32 c = 0; c < b.mNumberChannels; c++) io[c] += v;
         }
     }
@@ -375,7 +344,7 @@ static void forgetQuiet() {
 }
 
 // The plan for the devices running now and the settings. Same devices: the delays change in place (no gap).
-static void replan() {
+void outputsync::replan() {
     static std::string lastDesc = "-";
     if (g_broken) return;
     g_lineUp = opt::lineup.integer() != 0;
@@ -400,7 +369,7 @@ static void replan() {
     lastDesc = desc;
 }
 
-static void tick() {
+void outputsync::platformTick() {
     static double at = -10, clocksAt = 0;
     if (devCommand("outputsync") == "refresh") refreshAudio("test command");
     if (!g_hostToSec) {
@@ -824,43 +793,16 @@ static void devicesChanged() {
     if (auto reload = service<void (*)()>("prefs.reload")) reload();
 }
 
-static void init() {
+void outputsync::platformInit() {
     for (const Setting* s : {&opt::lineup, &opt::offset, &opt::ms}) s->onChange(&settingChanged);
     AudioObjectPropertyAddress a{kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
     AudioObjectAddPropertyListenerBlock(kAudioObjectSystemObject, &a, dispatch_get_main_queue(), ^(UInt32, const AudioObjectPropertyAddress*) { devicesChanged(); });
 }
 
-// What runs now, in the settings window under the mod's settings: the devices, their latencies and the delay worked
-// out from them (the automatic part, which the Fine-tune slider adds to).
-static std::string statusLine() {
-    if (g_broken) return "Not working with this rekordbox build: nothing is delayed.";
-    if (g_planDesc.empty()) return "";
-    if (!g_canLineUp) return "Now: rekordbox plays to one device, nothing to line up. Choose a second output (such as PC MASTER OUT on Bluetooth speakers) in rekordbox's Audio settings.";
-    if (!g_lineUp) return "Now: two devices, nothing delayed (Line up is off).";
-    std::string ms = opt::ms.text();
-    return "Now: " + g_planDesc + ".\n" + (ms == "auto" || ms.empty() ? "The delay is worked out from the latencies the devices report; Fine-tune adds to it."
-                                                                         : "The delay is the one set under More options (Delay to use), plus Fine-tune.");
+// The metronome switched in the platendoos Preferences window: the Preferences row's switch follows.
+void outputsync::metronomeShown(bool on) {
+    if (g_metroSwitch) setToggle(g_metroSwitch, on);
 }
-static int g_statusLine = (settings::status("outputsync", &statusLine), 0);
-
-RBM_MOD({.name = "outputsync", .init = init, .tick = tick, .enabled = &g_on,
-         .title = "Speakers and headphones",
-         .about = "Lines up speakers and headphones when rekordbox plays to two devices, such as Bluetooth speakers and a controller.",
-         .area = "decks", .order = 20, .rekordboxPage = "Audio/Configuration"});
-// The metronome in the platendoos Preferences window too (settings::liveSwitch): the same clicks as the dialog's
-// switch, off again when that window closes or rekordbox goes back to one device.
-static int g_live = (settings::liveSwitch({.mod = "outputsync", .id = "outputsync.metronome",
-                                           .label = "Metronome on both, to tune by ear",
-                                           .help = "Clicks on every output, every fourth higher: move Fine-tune until they sound as one.",
-                                           .on = [] { return (bool)g_metronome; },
-                                           .set = [](bool on) {
-                                               g_metronome = on && g_canLineUp;
-                                               g_metroWindow = g_metronome;
-                                               if (g_metroSwitch) setToggle(g_metroSwitch, g_metronome);
-                                               logf("outputsync: metronome %s (the Preferences window)", g_metronome ? "on" : "off");
-                                           },
-                                           .why = [] { return g_canLineUp ? "" : "rekordbox plays to one device now: nothing to line up."; }}),
-                    0);
 
 // The settings window's Refresh audio devices button. Main thread.
 static void refreshFromSettings() { refreshAudio("the settings window"); }

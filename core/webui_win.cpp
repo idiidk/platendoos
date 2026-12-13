@@ -3,11 +3,16 @@
 #include "webui.h"
 #include "plat.h"
 #include "rbmod.h"
+#include <winsock2.h>  // (before windows.h: the local server of webui_browser_win.inc)
 #include <windows.h>
 #include <objbase.h>
 #include <map>
+#include <mutex>
+#include <thread>
 #include <vector>
 #include <WebView2.h>
+#pragma comment(lib, "ws2_32.lib")
+extern "C" BOOLEAN NTAPI SystemFunction036(PVOID buffer, ULONG bytes);  // RtlGenRandom (advapi32)
 
 namespace rbm::webui {
 
@@ -21,6 +26,12 @@ struct Window {
     bool loaded = false;
     std::vector<std::string> queue;  // posted before the page loaded
     double reloadedAt = -1e9;        // after its renderer went (seconds; the patcher links this file without core, so no rbm::now)
+    // A window in a browser outside rekordbox instead (webui_browser_win.inc): no hwnd, no web view.
+    bool browser = false;
+    SOCKET stream = INVALID_SOCKET;  // its page's event stream (`loaded` while it has one)
+    std::string title;
+    int width = 0, height = 0;
+    ULONGLONG askedAt = 0;           // when the browser was last asked to show it (GetTickCount64)
 };
 
 namespace {
@@ -44,6 +55,29 @@ std::string narrow(const wchar_t* w) {
     std::string s(n - 1, 0);
     WideCharToMultiByte(CP_UTF8, 0, w, -1, s.data(), n, nullptr, nullptr);
     return s;
+}
+
+#include "webui_browser_win.inc"
+
+// What the server's threads handed over, on the main thread.
+void browser::onEvent(browser::Event* e) {
+    auto it = windows().find(e->id);
+    if (it == windows().end() || !it->second->browser) return;
+    Window* w = it->second;
+    if (e->kind == Event::Message) {
+        if (w->onMessage) w->onMessage(e->body);
+    } else if (e->kind == Event::Connected) {
+        w->stream = e->sock;
+        w->loaded = true;
+        std::vector<std::string> q;
+        q.swap(w->queue);
+        for (const std::string& j : q) push(w->id, nullptr, j);
+    } else if (w->stream == e->sock) {  // (Gone, and not of a page another one replaced)
+        w->stream = INVALID_SOCKET;
+        w->loaded = false;
+        w->askedAt = 0;  // closed
+        w->queue.clear();  // (the next page asks for the whole state)
+    }
 }
 
 // A COM callback object around a lambda.
@@ -100,6 +134,7 @@ HWND findMainWindow() {
 }
 
 void deliver(Window* w, const std::string& json) {
+    if (w->browser) return (void)browser::push(w->id, nullptr, json);
     if (w->web) w->web->PostWebMessageAsJson(wide(json).c_str());
 }
 
@@ -110,7 +145,25 @@ void resize(Window* w) {
     w->controller->put_Bounds(r);
 }
 
+// The thread's DPI awareness set to the main window's for as long as this lives. WebView2 takes one DPI awareness
+// per browser process (its --embedded-browser-webview-dpi-awareness) and refuses a host window with another
+// (CreateCoreWebView2Controller: ERROR_INVALID_STATE, the window stays blank). A window gets the awareness of the
+// thread at the moment it is made, and rekordbox's (JUCE's) code is not always in its usual one when a mod opens a
+// window from inside it: under Wine the Preferences command runs DPI unaware, so that window came out unaware and
+// stayed blank after any other tool window had been open.
+struct DpiScope {
+    DPI_AWARENESS_CONTEXT old = nullptr;
+    explicit DpiScope(HWND like) {
+        DPI_AWARENESS_CONTEXT want = like ? GetWindowDpiAwarenessContext(like) : nullptr;
+        if (want) old = SetThreadDpiAwarenessContext(want);  // (no main window, the patcher: as the thread is)
+    }
+    ~DpiScope() {
+        if (old) SetThreadDpiAwarenessContext(old);
+    }
+};
+
 void createController(Window* w) {
+    DpiScope dpi(w->hwnd);  // (the callback below runs later, from the message loop)
     auto done = new Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler, HRESULT, ICoreWebView2Controller*>(
         [w](HRESULT hr, ICoreWebView2Controller* c) -> HRESULT {
             if (FAILED(hr) || !c) {
@@ -269,6 +322,14 @@ void registerClass() {
 Window* open(const char* id, const char* page, const char* title, int width, int height,
              std::function<void(const std::string&)> onMessage) {
     auto it = windows().find(id);
+    if (it != windows().end() && it->second->browser) {  // in the browser: to the front, or shown again after it was closed there
+        Window* w = it->second;
+        w->onMessage = std::move(onMessage);
+        ULONGLONG t = GetTickCount64();
+        if (w->loaded) browser::run(L"focus", w->id, w->page, w->width, w->height, w->title);
+        else if (!w->askedAt || t - w->askedAt > 5000) w->askedAt = t, browser::run(L"open", w->id, w->page, w->width, w->height, w->title);  // (not twice while the browser starts)
+        return w;
+    }
     if (it != windows().end() && !IsWindow(it->second->hwnd)) {  // destroyed with its owner: make a new one
         windows().erase(it);
         it = windows().end();
@@ -287,8 +348,19 @@ Window* open(const char* id, const char* page, const char* title, int width, int
     w->id = id;
     w->page = page;
     w->onMessage = std::move(onMessage);
+    if (browser::enabled() && browser::start()) {
+        w->browser = true;
+        w->title = title;
+        w->width = width, w->height = height;
+        w->askedAt = GetTickCount64();
+        windows()[id] = w;
+        browser::run(L"open", w->id, w->page, width, height, w->title);
+        rbm::logf("webui: %s opened in the browser", id);
+        return w;
+    }
 
     HWND owner = findMainWindow();
+    DpiScope dpiScope(owner);  // the window and its web view in the main window's DPI awareness (see DpiScope)
     UINT dpi = owner ? GetDpiForWindow(owner) : GetDpiForSystem();
     if (!dpi) dpi = 96;
     RECT r{0, 0, MulDiv(width, dpi, 96), MulDiv(height, dpi, 96)};
@@ -349,11 +421,16 @@ void post(Window* w, const std::string& json) {
     w->queue.push_back(json);
 }
 
-bool visible(Window* w) { return w && IsWindowVisible(w->hwnd); }
+// (A browser's window: while its page is there, and from open() until the page has had time to get there: a mod
+// that finds its window not visible takes it for closed.)
+bool visible(Window* w) {
+    if (w && w->browser) return w->loaded || (w->askedAt && GetTickCount64() - w->askedAt < 15000);
+    return w && IsWindowVisible(w->hwnd);
+}
 // An owned window always stays above its owner: an ordinary one has no owner, and a taskbar button of its own so it
 // can be found again behind rekordbox.
 void setFloating(Window* w, bool floats) {
-    if (!w || !w->hwnd) return;
+    if (!w || !w->hwnd) return;  // (a browser's window: nothing to own)
     HWND owner = floats ? findMainWindow() : nullptr;
     if ((HWND)GetWindowLongPtrW(w->hwnd, GWLP_HWNDPARENT) == owner) return;
     SetWindowLongPtrW(w->hwnd, GWLP_HWNDPARENT, (LONG_PTR)owner);
@@ -363,9 +440,16 @@ void setFloating(Window* w, bool floats) {
 }
 
 // Windows has no cheap occlusion query; minimised is the case that matters.
-bool onScreen(Window* w) { return visible(w) && !IsIconic(w->hwnd); }
+bool onScreen(Window* w) { return visible(w) && (w->browser || !IsIconic(w->hwnd)); }
 
 void close(Window* w) {
+    if (w && w->browser) {  // the page closes its window; the program too, for a browser that doesn't let a page
+        w->askedAt = 0;
+        if (!w->loaded) return;
+        browser::push(w->id, "close", "1");
+        browser::run(L"close", w->id, w->page, w->width, w->height, w->title);
+        return;
+    }
     if (w) ShowWindow(w->hwnd, SW_HIDE);
 }
 

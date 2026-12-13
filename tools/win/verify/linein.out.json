@@ -225,5 +225,55 @@
   "fn": null,
   "confidence": "high",
   "why": "Same flag semantics as mac: byte [unit+0x208] is written only by the ctor (0, 0x142da4370) and the enableInputThru code (DjSystem::enableInputThru 0x142d75f30 with both inlined, plus uncalled copies 0x142cd5190/0x142da4230); processBlock only reads it. DjSystem::enableInputThru has the mac callers: DeckMuteManager::updateMuteState 0x1418bbe30 calls it with false at 0x1418bc032 after its 'STATE CHANGE!!! DECK n : PLAY' log, then mutes via getPlayerControl vcall +0x268 and getMixerControl (0x142d76620) vcall +0x170, as mac; checkDDJRRSelector 0x1418bc910 and changeDvsMode 0x1418ee450 too. So rekordbox switches it off on its own on Windows as well: holding the flag on every block is still needed"
+ },
+ {
+  "item": "__ZN6rbxfrm21RekordboxDjPlayerUnit12processBlockERN4juce11AudioBufferIfEERNS1_10MidiBufferE",
+  "kind": "offset",
+  "verdict": "ok",
+  "fn": "__ZN6rbxfrm21RekordboxDjPlayerUnit12processBlockERN4juce11AudioBufferIfEERNS1_10MidiBufferE",
+  "kind_recipe": "add x0",
+  "nth": 0,
+  "value": "0x220",
+  "confidence": "high",
+  "why": "O_unitBuf, linein (7.2.19): RekordboxDjPlayerUnit's own input buffer (mac 0x238), as this file's processBlock entry (0x142da3c80) found it: numChannels +0x220, size +0x224 (each block copies min(numSamples, [unit+0x224]) frames), channels +0x230, isClear +0x340 (O_bufClear's entry: 0x220+0x120); the BPM detector [unit+0x360] gets lea rdx,[unit+0x220] while the thru byte +0x208 is set. The same code and offsets in 7.2.20 (0x142e71f60) and 7.3.0 (0x142f56f00), checked 2026-12-12 (rekordbox-<build>.add). The mod sets +0x224 to the block's length around the original call, as on mac (the detector otherwise hears the prepared size per block and reads the tempo low)"
+ },
+ {
+  "item": "__ZNK8DjSystem22getInputThruBPMManagerEi",
+  "kind": "sym",
+  "verdict": "unknown",
+  "confidence": "low",
+  "why": "linein, the input's tempo (2026-12-12): not checked in 7.2.19 (its exe wasn't at hand); until it is, 7.2.19 has no input tempo (optional in the mod). In 7.2.20 0x142e446c0, 7.3.0 0x142f29590 (tools/win/verify/rekordbox-<build>.add): 'mov r8,[rcx+0x58]', the 0x5e715e28 vbtable check, 'cmp edx,[r8+0x51c]; jge ret 0', [[r8+0x510]+deck*8]+0x358; its one caller is VirtualDeckPanel::TapComp's constructor (decks 3/4: getDjSystem, then the result to +0x158 and the listener array +0x198). Look for the same next to DjSystem::enableInputThru 0x142d75f30"
+ },
+ {
+  "item": "__ZN6rbxfrm10BPMManager19onAutoBpmCalculatedEv",
+  "kind": "offset",
+  "verdict": "unknown",
+  "fn": "__ZN6rbxfrm10BPMManager19onAutoBpmCalculatedEv",
+  "kind_recipe": "ldr x0",
+  "nth": 1,
+  "value": "0x180",
+  "confidence": "low",
+  "why": "O_managerDetector, linein (2026-12-12): not checked in 7.2.19. In 7.2.20 and 7.3.0 the BPMManager's AutoBPMDetectorUnit* is +0x180 (mac 0x1a0): BPMManager::prepareToPlay (primary vtable slot 6) calls setPlayConfigDetails([this+0x108], [this+0x10c], ...) then [rbx+0x180]'s vtable +0x30; onAutoBpmCalculated is only slot 1 of the AutoBPMDetectorUnit::Listener vtable (subobject +0x160): 'cmp dword [rcx+0x18],2; mov rdx,[rcx+0x20]', getBPM inlined"
+ },
+ {
+  "item": "__ZN6rbxfrm19AutoBPMDetectorUnit6getBPMEv",
+  "kind": "sym",
+  "verdict": "unknown",
+  "confidence": "low",
+  "why": "linein (2026-12-12): not checked in 7.2.19. In 7.2.20 0x142dc2fe0, 7.3.0 0x142ea7ca0: a 39-byte leaf nothing calls (inlined everywhere): 'mov rax,[rcx+0x3b0]; cmp byte [rax+0xca],0; je; mov rax,[rax+0x1d8]; mov [rcx+0x158],rax; vmovsd xmm0,[rcx+0x158]; ret' (mac 0x3d8/0xda/0x1e8/0x180), byte for byte the code inlined into onAutoBpmCalculated. Search 7.2.19 for those bytes"
+ },
+ {
+  "item": "linein_loadExternal",
+  "kind": "hook",
+  "verdict": "unknown",
+  "confidence": "low",
+  "why": "linein, the input's tempo on the deck (2026-12-13): not checked in 7.2.19; until it and linein_dropExternal are, 7.2.19 shows no tempo display (the mod needs both). 7.2.20: UiPlayer::loadSongFile 0x1426355f0 (the only user of the vtable of its local class GainInfo) calls PlayerComponent::isExternalInput 0x14197f960 at 0x14263565a with ([[this+0x450]+0xe0], [this+0x2e8]), then StatusBar get and the String common::kExternalInputOperateErrorLoad; 7.3.0 0x14271a5da -> 0x1419c9160. The same 7.2.20 and 7.3.0 entries for the display itself are in tools/win/verify/rekordbox-<build>.add (linein block of 2026-12-13); check each in 7.2.19 the same way"
+ },
+ {
+  "item": "linein_dropExternal",
+  "kind": "hook",
+  "verdict": "unknown",
+  "confidence": "low",
+  "why": "linein (2026-12-13): not checked in 7.2.19. 7.2.20: UiPlayer::handleMessageDragAndDrop 0x1425ff850 calls PlayerComponent::isExternalInput 0x14197f960 at 0x1425ffed5 ('mov edx,[rsi+0x458]; inc edx; mov rcx,[r14+0x450]; mov rcx,[rcx+0xe0]; call'), then StatusBar get and the same error String (its only users besides its initialiser and destructor are these two sites); 7.3.0 0x1426e4e55 -> 0x1419c9160"
  }
 ]

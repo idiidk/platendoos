@@ -41,12 +41,12 @@ The [mods overview](/mods/) has a line on each.
 
 The mods are the same source on both platforms. A few only exist on one:
 
-- **macOS only (10):** outputsync, betterfx, audiomem, quickframe, idlewake, syncrate, and fontcache, screeninfo, midipoll and
-  relayout (the last four fix slow macOS calls that Windows doesn't have).
+- **macOS only (7):** outputsync, betterfx, audiomem, quickframe, and fontcache, screeninfo and midipoll (idlewake and relayout's hidden-panels part are on Windows too, off there until tried on a PC)
+  (the last four fix slow macOS calls that Windows doesn't have).
 - **Windows only (1):** spotifystart, a fix for rekordbox 7.2.19 for Windows that does nothing on any other build.
 
 <!--@public intro-platform-count-->
-So the Mac has 34 mods and Windows 28. The chip's window lists what's on.
+So the Mac has 34 mods and Windows 29. The chip's window lists what's on.
 <!--@/public-->
 
 ## Supported rekordbox versions

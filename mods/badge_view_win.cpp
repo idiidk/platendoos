@@ -272,7 +272,25 @@ void setAppIcon(HWND host) {
 
 void setOnClick(void (*fn)()) { g_onClick = fn; }
 
+// Under Wine rekordbox's windows can be left without a mouse cursor: when another program's window takes the focus
+// (a tool window in the browser, anything on the Linux desktop) Wine gives rekordbox's windows an empty cursor, and
+// juce only sets one again when the cursor it wants changes, which can take a while of moving the mouse around
+// unseen. Every tick: a missing cursor over one of rekordbox's windows becomes the arrow (not while a mouse button
+// is down: juce hides the cursor itself while a knob is dragged).
+static void restoreCursorUnderWine() {
+    static const bool wine = GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version") != nullptr;
+    if (!wine) return;
+    CURSORINFO ci{sizeof ci};
+    if (!GetCursorInfo(&ci) || ci.hCursor) return;
+    if ((GetAsyncKeyState(VK_LBUTTON) | GetAsyncKeyState(VK_RBUTTON) | GetAsyncKeyState(VK_MBUTTON)) & 0x8000) return;
+    HWND under = WindowFromPoint(ci.ptScreenPos);
+    DWORD pid = 0;
+    if (!under || !GetWindowThreadProcessId(under, &pid) || pid != GetCurrentProcessId()) return;
+    SetCursor(LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)));  // IDC_ARROW
+}
+
 void update(bool on, bool hidden, const Bar* bar, const std::string& tip, bool pending, int attention) {
+    restoreCursorUnderWine();
     if (!on || !bar) {
         if (g_chip) ShowWindow(g_chip, SW_HIDE);
         return;

@@ -23,9 +23,12 @@
 // it is what you asked for.
 //   config: syncrate=0 for rekordbox's own behaviour (after a restart)
 //   test: command-syncrate in the config folder: "state" logs every deck's BEAT SYNC, behaviour, rate, hand flag, pick
-// (mac-only for now: the .mm suffix keeps it out of the Windows build, tools/win/build.sh takes only .cpp files.)
+// Windows (MSVC): the same objects; the fields are in the table (tools/win/verify/syncrate.out.json), the dispatcher's
+// refBehavior() is inlined there (its field is read instead), classes are told by MSVC's RTTI (rtti.h). Not yet run on
+// Windows: off there until syncrate=1 (.untested).
 #include "../core/rbmod.h"
 #include "../core/plat.h"
+#include "rtti.h"
 #include <cmath>
 #include <cstring>
 #include <string>
@@ -37,7 +40,9 @@ static volatile bool g_on = true;
 static const Addr A_djSystem{"__ZNK8djengine10DjEngineIF11getDjSystemEv"};
 static const Addr A_playerControl{"__ZNK8DjSystem16getPlayerControlEi"};
 static const Addr A_isSync{"__ZNK8djengine10DjEngineIF6isSyncENS_15EnPlayerChannelE"};
+#ifndef _WIN32
 static const Addr A_refBehavior{"__ZNK6rbxfrm16BehaveDispatcherINS_12DjPlayerCoreENS_19DjSyncSlaveBehaviorENS_20DummyDjSlaveBehaviorEE11refBehaviorEv"};
+#endif
 static const Addr A_pickRate{"__ZNK6rbxfrm29SlaveDjPlayerStateReqirements11getSyncRateERKNS_13DjPlayerStateEPKNS_12PlayHeadInfoE"};
 static const Addr A_resetRate{"__ZN6rbxfrm27DjSyncSlaveBehaveDispatcher22reqResetToggleSyncRateEv"};
 static const Addr A_existMaster{"__ZNK8djengine10DjEngineIF11existMasterEv"};
@@ -66,9 +71,13 @@ static const Offset O_multi{0x44, kPick, "ldr x0", 0};
 static const Offset O_playBpm{0x8, kPick, "ldr x21", 1};
 // The active behaviour: a pointer to a pointer to the deck's DjPlayerState
 static const Offset O_behState{0x40, kBehUpdate, "ldr x19", 0};
+#ifdef _WIN32
+// MSVC inlined refBehavior(): the dispatcher's active behaviour is this pointer (null: none, its dummy one stands in)
+static const char* kResetRate = "__ZN6rbxfrm27DjSyncSlaveBehaveDispatcher22reqResetToggleSyncRateEv";
+static const Offset O_behavior{0xc8, kResetRate, "win:behaviour", 0};
+#endif
 
-static const char* className(void* o) { return o ? *(const char**)((char*)(*(void***)o)[-1] + 8) : "null"; }  // RTTI, mangled
-static bool isA(const char* name, const char* mangled) { return !strcmp(name, mangled); }
+static const char* className(void* o) { return o ? rtti::name(o) : "null"; }  // RTTI (macOS mangled, Windows decorated)
 
 static const double kSteady = 0.25, kMargin = 0.03;
 namespace {
@@ -85,6 +94,7 @@ struct Look {
     char* reqs = nullptr;
     void* beh = nullptr;
     const char* behName = "none";
+    bool synced = false;  // the behaviour follows the master (beat or BPM sync)
     bool sync = false;
 };
 }  // namespace
@@ -94,20 +104,26 @@ static Look look(void* e, int d, bool all) {
     if (!l.sync && !all) return l;  // (a deck without BEAT SYNC is only looked at by the test command)
     void* sys = at<void* (*)(void*)>(A_djSystem)(e);
     char* pc = sys ? at<char* (*)(void*, int)>(A_playerControl)(sys, d) : nullptr;
-    if (pc && strstr(className(pc), "StreamingEventSender")) pc = *(char**)(pc + O_senderControl);
+    if (pc && rtti::is(pc, "N6rbxfrm28DjPlayerStreamingEventSenderE")) pc = *(char**)(pc + O_senderControl);
     // (the control is a secondary base of the unit: the offset to the whole object is in its vtable)
-    if (pc) pc += ((intptr_t*)(*(void***)pc))[-2];
-    if (!pc || !isA(className(pc), "N6rbxfrm12DjPlayerUnitE")) return l;
+    pc = rtti::whole(pc);
+    if (!pc || !rtti::is(pc, "N6rbxfrm12DjPlayerUnitE")) return l;
     l.unit = pc;
     l.disp = *(char**)(pc + O_unitDispatcher);
-    if (l.disp && !isA(className(l.disp), "N6rbxfrm27DjSyncSlaveBehaveDispatcherE")) l.disp = nullptr;  // (not what the offset should hold)
+    if (l.disp && !rtti::is(l.disp, "N6rbxfrm27DjSyncSlaveBehaveDispatcherE")) l.disp = nullptr;  // (not what the offset should hold)
     if (!l.disp) return l;
     l.reqs = *(char**)(l.disp + O_reqs);
+#ifdef _WIN32
+    // (as refBehavior: this pointer if set and aligned, else the dispatcher's dummy behaviour, which follows nothing)
+    l.beh = *(void**)(l.disp + O_behavior);
+    if ((uintptr_t)l.beh & 3) l.beh = nullptr;
+#else
     l.beh = at<void* (*)(void*)>(A_refBehavior)(l.disp);
+#endif
     l.behName = className(l.beh);
+    l.synced = rtti::is(l.beh, "N6rbxfrm16BeatSyncBehaviorE") || rtti::is(l.beh, "N6rbxfrm15BpmSyncBehaviorE");
     return l;
 }
-static bool synced(const char* b) { return isA(b, "N6rbxfrm16BeatSyncBehaviorE") || isA(b, "N6rbxfrm15BpmSyncBehaviorE"); }
 
 static void check(void* e, int d) {
     Deck& k = g_deck[d];
@@ -119,7 +135,7 @@ static void check(void* e, int d) {
         g_broken = true;
         return;
     }
-    if (!l.disp || !l.reqs || !synced(l.behName)) return reset();  // master, unsyncable, or out of range: nothing to follow
+    if (!l.disp || !l.reqs || !l.synced) return reset();  // master, unsyncable, or out of range: nothing to follow
     if (!l.reqs[O_multi]) return reset();                            // half/double sync off in rekordbox: it always picks x1
     void* ph = *(void**)(l.disp + O_master);
     void* state = *(void***)((char*)l.beh + O_behState) ? **(void***)((char*)l.beh + O_behState) : nullptr;
@@ -178,7 +194,7 @@ static void testCommand(void* e) {
             continue;
         }
         void* ph = *(void**)(l.disp + O_master);
-        void* state = synced(l.behName) && *(void***)((char*)l.beh + O_behState) ? **(void***)((char*)l.beh + O_behState) : nullptr;
+        void* state = l.synced && *(void***)((char*)l.beh + O_behState) ? **(void***)((char*)l.beh + O_behState) : nullptr;
         double pick = ph && state ? at<double (*)(void*, void*, void*)>(A_pickRate)(l.reqs, state, ph) : 0;
         logf("syncrate: deck %d: BEAT SYNC %s, %s, rate x%g, hand flag %d, rekordbox picks x%g, master %.2f BPM, track %.2f BPM, half/double %d",
              d + 1, l.sync ? "on" : "off", l.behName, *(volatile double*)(l.disp + O_rate), *(volatile char*)(l.disp + O_status + O_hand), pick,
@@ -200,4 +216,4 @@ static void init() {
 RBM_MOD({.name = "syncrate", .init = init, .enabled = &g_on,
          .title = "Sync rate follows the master",
          .about = "A synced deck that dropped to half or double tempo goes back by itself once the master's tempo allows it.",
-         .area = "decks", .order = 51});
+         .area = "decks", .order = 51, .untested = "win"});

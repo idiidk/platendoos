@@ -1,0 +1,9 @@
+[
+ {
+  "item": "__ZN2db21rekordboxDBController11modTrackBpmEjjb",
+  "kind": "sym",
+  "verdict": "unknown",
+  "confidence": "low",
+  "why": "bettergrid, the collection's BPM following the saved grid (2026-12-13): not checked in 7.2.19 (its exe wasn't at hand); until it is, 7.2.19 keeps rekordbox's BPM in the collection (optional in the mod). In 7.2.20 0x142216ff0, 7.3.0 0x1422810c0 (tools/win/verify/rekordbox-<build>.add): a virtual of rekordboxDBController (primary vtable slot 140 in 7.2.20, mac 152), the slot before modTrackBeatInfo; 'cmp dword [rcx+0x44],1; movzx edi,r9b; mov esi,r8d; mov ebp,edx; ... jne; mov eax,-1', then 'mov rax,[rcx+0x10]; add rcx,0x10; call [rax+0x9e8]' (modifyBPM), 'mov byte [rbx+0x7c],1', 'call [rax+0x5e0]' (updateTrackInfoUpdated), getCashedDataIndex, 'mov [rdi+0x3a8],esi'. Look for the same code in a slot of 7.2.19's rekordboxDBController primary vtable (RTTI .?AVrekordboxDBController@db@@)"
+ }
+]

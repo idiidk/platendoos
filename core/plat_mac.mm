@@ -2,6 +2,7 @@
 #import <Security/Security.h>
 #import <AppKit/AppKit.h>
 #include "plat.h"
+#include "portable_paths.h"
 #include <CommonCrypto/CommonDigest.h>
 #include <dlfcn.h>
 #include <libkern/OSCacheControl.h>
@@ -20,9 +21,12 @@
 #include <spawn.h>
 #include <crt_externs.h>
 #include <sys/wait.h>
+#include <mach-o/dyld.h>
+#include <pwd.h>
 #include <thread>
 #include <vector>
 #include <condition_variable>
+#include <map>
 #include <mutex>
 
 namespace rbm::plat {
@@ -82,6 +86,10 @@ std::string homeDir() {
     return h ? h : "";
 }
 std::string configDir() { return homeDir() + "/Library/Application Support/rekordbox-mods"; }
+std::string portableDir() {
+    const char* d = getenv("PLATENDOOS_PORTABLE");  // (set by portableStart below)
+    return d ? d : "";
+}
 std::string logFile() { return homeDir() + "/Library/Logs/rekordbox-mods.log"; }
 std::string cacheDir() { return homeDir() + "/Library/Caches/rekordbox-mods"; }
 std::string resourcesDir() {
@@ -224,7 +232,15 @@ static NSDictionary* secretQuery(const std::string& name) {
              (__bridge id)kSecAttrService: @"platendoos",
              (__bridge id)kSecAttrAccount: [NSString stringWithUTF8String:name.c_str()]};
 }
+static std::mutex g_secretMx;
+static std::map<std::string, std::string> g_secrets;  // a portable copy's, for the run (plat.h)
 bool secretSet(const std::string& name, const std::string& value) {
+    if (!portableDir().empty()) {
+        std::lock_guard<std::mutex> l(g_secretMx);
+        if (value.empty()) g_secrets.erase(name);
+        else g_secrets[name] = value;
+        return true;
+    }
     @autoreleasepool {
         NSDictionary* q = secretQuery(name);
         SecItemDelete((__bridge CFDictionaryRef)q);
@@ -235,6 +251,11 @@ bool secretSet(const std::string& name, const std::string& value) {
     }
 }
 std::string secretGet(const std::string& name) {
+    if (!portableDir().empty()) {
+        std::lock_guard<std::mutex> l(g_secretMx);
+        auto it = g_secrets.find(name);
+        return it == g_secrets.end() ? "" : it->second;
+    }
     @autoreleasepool {
         NSMutableDictionary* q = [secretQuery(name) mutableCopy];
         q[(__bridge id)kSecReturnData] = @YES;
@@ -408,6 +429,91 @@ std::string sha256Hex(const void* data, size_t n) {
 void* loadLibraryFunction(const std::string& path, const char* name) {
     void* h = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
     return h ? dlsym(h, name) : nullptr;
+}
+
+// ---- a portable copy -------------------------------------------------------------------------------------------
+// The patcher's portable copy (patcher/install_mac.mm makePortable) is a folder: platendoos.app, portable.txt and
+// data/. rekordbox, its rekordboxAgent and the mods keep everything in data/ instead of the user's home, so that the
+// copy runs from a USB stick on any Mac without touching the rekordbox there (its library, settings, login). rekordbox
+// finds its folders through HOME (JUCE: ~/Library/Pioneer, ~/Music/rekordbox), Foundation and the agent (Electron)
+// through CFFIXED_USER_HOME, and the mods through HOME (homeDir() above): both must be set before anything asks,
+// and they must reach the agent, which inherits them. So the app starts itself once more with them set, from here:
+// the dylib's first code (image_mac.mm's constructor), before rekordbox's own code and the mods' start.
+// Without portable.txt next to the app nothing happens: an ordinary install starts as always.
+namespace {
+// macOS starts an app that came from the internet (quarantined) from a hidden read-only copy of the bundle alone
+// (app translocation): its portable.txt and data/ aren't next to it there. The original place, from Security's
+// SecTranslocateCreateOriginalPathForURL (not in the SDK headers; looked up, so a macOS without it just says no).
+std::string untranslocated(const std::string& path) {
+    using Fn = CFURLRef (*)(CFURLRef, CFErrorRef*);
+    auto fn = (Fn)dlsym(RTLD_DEFAULT, "SecTranslocateCreateOriginalPathForURL");
+    if (!fn) return "";
+    CFURLRef in = CFURLCreateFromFileSystemRepresentation(nullptr, (const UInt8*)path.c_str(), (CFIndex)path.size(), true);
+    CFURLRef out = in ? fn(in, nullptr) : nullptr;
+    char buf[PATH_MAX] = "";
+    if (out) CFURLGetFileSystemRepresentation(out, true, (UInt8*)buf, sizeof buf);
+    if (in) CFRelease(in);
+    if (out) CFRelease(out);
+    return buf;
+}
+[[noreturn]] void portableFail(CFStringRef text) {
+    CFOptionFlags answer;
+    CFUserNotificationDisplayAlert(0, kCFUserNotificationStopAlertLevel, nullptr, nullptr, nullptr, CFSTR("platendoos can't start"), text,
+                                   CFSTR("Quit"), nullptr, nullptr, &answer);
+    _exit(1);
+}
+}  // namespace
+
+void portableStart() {
+    if (getenv("PLATENDOOS_PORTABLE")) return;  // (the second start)
+    char exe[PATH_MAX], real[PATH_MAX];
+    uint32_t n = sizeof exe;
+    if (_NSGetExecutablePath(exe, &n) != 0 || !realpath(exe, real)) return;
+    std::string app = real;  // <folder>/platendoos.app/Contents/MacOS/rekordbox
+    for (int i = 0; i < 3 && app.rfind('/') != std::string::npos; i++) app.resize(app.rfind('/'));
+    std::string folder = app.substr(0, app.rfind('/'));
+    if (access((folder + "/portable.txt").c_str(), F_OK) != 0) {
+        if (app.find("/AppTranslocation/") == std::string::npos) return;  // an ordinary app
+        std::string orig = untranslocated(app);
+        if (orig.empty() || access((orig.substr(0, orig.rfind('/')) + "/portable.txt").c_str(), F_OK) != 0) return;
+        // (run like this it would use the Mac's own folders: the rekordbox there would see its library changed)
+        portableFail(CFSTR("This portable platendoos was marked as downloaded, so macOS runs it from a hidden copy, away from "
+                           "its data folder.\n\nIn Terminal: xattr -dr com.apple.quarantine followed by the portable folder "
+                           "(drag it in), then open platendoos.app again."));
+    }
+    std::string data = folder + "/data";
+    mkdir(data.c_str(), 0755);
+    mkdir((data + "/Library").c_str(), 0755);
+    // The keychain stays the Mac's: rekordboxAgent (Chromium) keeps its storage key there, and with HOME elsewhere
+    // macOS would look for the login keychain in data/ and ask about a missing one. A link to the user's own,
+    // made again at every start (another Mac, another user).
+    if (struct passwd* pw = getpwuid(getuid()); pw && pw->pw_dir) {
+        std::string link = data + "/Library/Keychains", target = std::string(pw->pw_dir) + "/Library/Keychains";
+        struct stat st;
+        char cur[PATH_MAX];
+        ssize_t len = readlink(link.c_str(), cur, sizeof cur - 1);
+        bool isLink = lstat(link.c_str(), &st) == 0 && S_ISLNK(st.st_mode);
+        if (isLink && (len < 0 || std::string(cur, len) != target)) unlink(link.c_str()), isLink = false;
+        if (!isLink && lstat(link.c_str(), &st) != 0) symlink(target.c_str(), link.c_str());
+    }
+    portable::followMove(data, "Library", data + "/Library/Application Support/rekordbox-mods/config.txt");
+    setenv("HOME", data.c_str(), 1);
+    setenv("CFFIXED_USER_HOME", data.c_str(), 1);
+    setenv("PLATENDOOS_PORTABLE", data.c_str(), 1);
+    // The same program again (as exec, the same process), in the architecture it runs in now (Rosetta stays Rosetta).
+    posix_spawnattr_t attr;
+    posix_spawnattr_init(&attr);
+    posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETEXEC);
+#if defined(__x86_64__)
+    cpu_type_t cpu = CPU_TYPE_X86_64;
+#else
+    cpu_type_t cpu = CPU_TYPE_ARM64;
+#endif
+    size_t ok = 0;
+    posix_spawnattr_setbinpref_np(&attr, 1, &cpu, &ok);
+    posix_spawn(nullptr, real, nullptr, &attr, *_NSGetArgv(), *_NSGetEnviron());
+    // (only here when that failed: rather not start than start in the Mac's own folders)
+    portableFail(CFSTR("This portable platendoos couldn't restart itself with its own data folder."));
 }
 
 }  // namespace rbm::plat

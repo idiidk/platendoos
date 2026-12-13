@@ -47,6 +47,10 @@ std::string configDir();    // the config file's folder: mac ~/Library/Applicati
 std::string logFile();      // mac ~/Library/Logs/rekordbox-mods.log, win %LOCALAPPDATA%\rekordbox-mods\rekordbox-mods.log
 std::string cacheDir();     // mac ~/Library/Caches/rekordbox-mods, win %LOCALAPPDATA%\rekordbox-mods\cache
 std::string resourcesDir(); // the models etc. that ship with the mods (mac: the app's Resources/rbmods)
+// A portable platendoos (the patcher's portable copy, for a USB stick) keeps everything rekordbox and the mods write
+// in its own data folder: that folder, or "" for an ordinary install. The folders above are in it then without
+// asking (Windows: rbportable.dll routes them; macOS: HOME is the data folder).
+std::string portableDir();
 FILE* openFile(const std::string& utf8, const char* mode);
 bool readFile(const std::string& utf8, std::string* out);  // false if it can't be opened, or a read fails partway
 // Via a temporary file and rename. flush: the data is on the drive before the rename (fsync / FlushFileBuffers), so a
@@ -74,6 +78,8 @@ int httpGet(const std::string& url, std::string* body, double timeout = 20);
 // A POST with a JSON body, bearer token optional (any thread; blocks). HTTPS only in practice; the status as above.
 int httpPostJson(const std::string& url, const std::string& bearer, const std::string& json, std::string* body, double timeout = 60);
 // A secret kept by the OS: macOS Keychain, Windows Credential Manager. Never in a file of ours. "" deletes it.
+// A portable copy (portableDir()) keeps it for the run only: the OS's store is the computer owner's, and a key left
+// there would stay on a friend's computer.
 bool secretSet(const std::string& name, const std::string& value);
 std::string secretGet(const std::string& name);  // "" if there is none
 

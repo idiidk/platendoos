@@ -1,19 +1,19 @@
-#!/bin/zsh
+#!/bin/bash
 # Builds librbmods.dylib and a patched copy of an unmodified rekordbox (made for 7.2.19) that loads it; the
 # patcher finds the hooks' call sites by name and reports any it can't find (see hooks.def).
 #   ./build.sh [source .app] [output .app]
 #   defaults: /Applications/rekordbox 7/rekordbox.app -> ~/Applications/platendoos.app
 #   RBM_EDITION=public ./build.sh ...   the public edition (docs/editions.md); default full
 set -euo pipefail
-here=${0:A:h}
+here=$(cd "$(dirname "$0")" && pwd -P)
 source "$here/tools/build/edition.sh"
 src=${1:-/Applications/rekordbox 7/rekordbox.app}
 out=${2:-$HOME/Applications/platendoos.app}
 
-$here/compile.sh
+"$here/compile.sh"
 
 # Replacing the app under a running rekordbox (or its rekordboxAgent) breaks it: quit both first.
-[[ -d "$out" ]] && $here/tools/build/quit.sh "$out"
+[[ -d "$out" ]] && "$here/tools/build/quit.sh" "$out"
 rm -rf "$out"
 cp -c -R "$src" "$out"
 bin="$out/Contents/MacOS/rekordbox"

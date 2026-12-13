@@ -40,6 +40,9 @@ Copy `build/win/platendoos/` to the PC (any folder) and start `platendoos.exe`, 
 it to install it. It needs rekordbox 7.2.19 or 7.2.20 installed in `C:\Program Files\rekordbox`. `RBM_JOBS=<n> tools/win/build.sh`
 compiles at most n files at a time.
 
+The build scripts are bash (macOS's own is enough), and `tools/win/build.sh` also runs on Linux: see
+[Windows internals](/internals/windows#building).
+
 ## The patchers
 
 ```sh

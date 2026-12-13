@@ -352,6 +352,16 @@ std::string homeDir() { return knownFolder(FOLDERID_Profile); }
 std::string configDir() { return ensureDir(knownFolder(FOLDERID_RoamingAppData) + "/rekordbox-mods"); }
 std::string logFile() { return ensureDir(knownFolder(FOLDERID_LocalAppData) + "/rekordbox-mods") + "/rekordbox-mods.log"; }
 std::string cacheDir() { return ensureDir(knownFolder(FOLDERID_LocalAppData) + "/rekordbox-mods/cache"); }
+// rbportable.dll is loaded only in a portable copy (tools/win/launcher.cpp) and says where its data folder is.
+std::string portableDir() {
+    static const std::string dir = [] {
+        HMODULE m = GetModuleHandleW(L"rbportable.dll");
+        auto fn = m ? (const wchar_t* (*)())GetProcAddress(m, "rbportableDataDir") : nullptr;
+        const wchar_t* d = fn ? fn() : nullptr;
+        return d ? utf8(std::filesystem::path(d)) : std::string();
+    }();
+    return dir;
+}
 std::string resourcesDir() {  // next to rbmods.dll
     HMODULE self = nullptr;
     GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
@@ -544,7 +554,15 @@ int httpPostJson(const std::string& url, const std::string& bearer, const std::s
     return status;
 }
 
+static std::mutex g_secretMx;
+static std::map<std::string, std::string> g_secrets;  // a portable copy's, for the run (plat.h)
 bool secretSet(const std::string& name, const std::string& value) {
+    if (!portableDir().empty()) {
+        std::lock_guard<std::mutex> l(g_secretMx);
+        if (value.empty()) g_secrets.erase(name);
+        else g_secrets[name] = value;
+        return true;
+    }
     std::wstring target = L"platendoos/" + wide(name);
     if (value.empty()) return CredDeleteW(target.c_str(), CRED_TYPE_GENERIC, 0) || GetLastError() == ERROR_NOT_FOUND;
     CREDENTIALW c{};
@@ -558,6 +576,11 @@ bool secretSet(const std::string& name, const std::string& value) {
     return CredWriteW(&c, 0) != 0;
 }
 std::string secretGet(const std::string& name) {
+    if (!portableDir().empty()) {
+        std::lock_guard<std::mutex> l(g_secretMx);
+        auto it = g_secrets.find(name);
+        return it == g_secrets.end() ? "" : it->second;
+    }
     std::wstring target = L"platendoos/" + wide(name);
     PCREDENTIALW c = nullptr;
     if (!CredReadW(target.c_str(), CRED_TYPE_GENERIC, 0, &c)) return "";

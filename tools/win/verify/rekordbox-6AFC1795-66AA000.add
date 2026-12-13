@@ -41,3 +41,259 @@ hook stem_sep4 call 2e0eca1 2daa690
 # getCurrentThreadHolder 2b30e40 with its result through rcx, the name at Thread+8 read by StreamingReader::fileOpen
 # 2de04c0, threadShouldExit's flag +0x1ed) were here until 2026-11-19 night; they are now verified in 7.2.19
 # (tools/win/verify/tidymenu.out.json: the same code there) and the scanner finds them from its signatures.
+
+# linein, the input's tempo for its loops (2026-12-12; checked by disassembly against the macOS 7.3.0 x86_64 code, not
+# yet in 7.2.19's verification: that build's exe wasn't at hand, so 7.2.19 has no input tempo until it is).
+# DjSystem::getInputThruBPMManager(int) const is 2e446c0: graph [this+0x58], the 0x5e715e28 check through its vbtable,
+# deck < [graph+0x51c] (else 0), [[graph+0x510]+deck*8]+0x358 (mac 0x370: the unit's BPMManager, as enableInputThru
+# 2e447a0 reads it). Its one caller is VirtualDeckPanel::TapComp's constructor (19dade9, decks 3/4 only, after
+# SingletonHolder<DjEngineIF>::get 14ac910 and getDjSystem 25ddcd0), which stores the result at +0x158 and adds
+# itself to the manager's listener array at +0x198, as the Mac's constructor does (+0x150, +0x1b8).
+addr __ZNK8DjSystem22getInputThruBPMManagerEi 2e446c0
+# BPMManager's AutoBPMDetectorUnit* is +0x180 (mac 0x1a0): prepareToPlay 2e4cd70 (slot 6 of the vtable 58a0fe8)
+# calls setPlayConfigDetails 2d105c0 with [this+0x108]/[this+0x10c], then [rbx+0x180]'s prepareToPlay (vtable +0x30),
+# as the Mac's; onAutoBpmCalculated 2e4c360 is only slot 1 of the AutoBPMDetectorUnit::Listener vtable 58a1278
+# (subobject +0x160, mac __ZThn392_): mode [this+0x18] == 2, detector [this+0x20], getBPM inlined, result to +0x78.
+off __ZN6rbxfrm10BPMManager19onAutoBpmCalculatedEv|ldr x0|1 180
+# AutoBPMDetectorUnit::getBPM is 2dc2fe0, a leaf nothing calls (MSVC inlined it; DjUnitAudioGraph::enableInputThru is
+# such a copy too): rax=[this+0x3b0]; byte [rax+0xca] set: [this+0x158]=[rax+0x1d8]; return [this+0x158] in xmm0 =
+# the Mac's 0x3d8 / 0xda / 0x1e8 / 0x180, and byte for byte the code inlined into onAutoBpmCalculated above. It sits
+# with the class's other functions (processBlock 2dc2820, prepareToPlay 2dc2b50: slots 10 and 6 of 5899380).
+addr __ZN6rbxfrm19AutoBPMDetectorUnit6getBPMEv 2dc2fe0
+# RekordboxDjPlayerUnit's own input buffer is +0x220 (mac 0x238), as in 7.2.19 (tools/win/verify/linein.out.json,
+# processBlock): processBlock 2e71f60 copies min([rdi+4], [rbx+0x224]) frames per channel into [rbx+0x230]'s, then
+# with the thru byte +0x208 set calls [rbx+0x360]'s processBlock (vtable +0x50) with lea rdx,[rbx+0x220].
+off __ZN6rbxfrm21RekordboxDjPlayerUnit12processBlockERN4juce11AudioBufferIfEERNS1_10MidiBufferE|add x0|0 220
+
+# bettergrid, the collection's BPM following the saved grid (2026-12-13; checked by disassembly against the macOS 7.3.0
+# x86_64 code, not yet in 7.2.19's verification: tools/win/verify/bettergrid.out.json). rekordboxDBController::
+# modTrackBpm(unsigned, unsigned, bool) is 2216ff0, primary vtable 3dec5c8 slot 140 (mac slot 152, just before
+# modTrackBeatInfo 22170a0 = slot 141, as on mac); also in the DevSqlite / AppSync controllers' vtables, and called by
+# 22ddc7b (DeviceMasterDBController's, as on mac). Its code is the Mac's: state [this+0x44] == 1 returns -1;
+# modifyBPM(id, bpm) through the database base at this+0x10 (its vtable +0x9e8 = 2232bd0: [this-0x10+0x44] states 1-3,
+# then the master.db write); 0: byte [this+0x7c] = 1, and with the bool updateTrackInfoUpdated(id) (vtable +0x5e0 =
+# 2228a20, mac's +0x668), getCashedDataIndex(id, &i, false) 2229460, then [[[this+0x88]]+i*8]+0x3a8 = bpm (mac the same
+# fields). All arguments are scalars (rcx this, edx id, r8d BPM * 100, r9b), `this` the whole controller, which
+# DatabaseMediator::mainDBController 20acf80 returns (usbplayed reads +0x44 / +0x88 of the same pointer).
+addr __ZN2db21rekordboxDBController11modTrackBpmEjjb 2216ff0
+
+# tfpool's warm-up (2026-12-13; checked by disassembly against the macOS 7.3.0 x86_64 code, not yet in 7.2.19's
+# verification: tools/win/verify/tfpool.out.json; 7.2.19's madmom::analyze 1293f70 is in its table, see v2.out.json).
+# The one call of madmom::analyze(String, String, float*, float*, int, long long, bool) 13187e0 is in the json overload
+# (13187e0's only caller; function 1318970-131a3a8), as on mac: two String copies (142b3d140 = juce::String's copy
+# constructor) to [rbp+0x20] / [rbp+0x28] passed in rdx / r8, L in r9, R [rsp+0x20], the rate [rsp+0x28], the frame
+# count [rsp+0x30], the flag [rsp+0x38], the result at rsp+0x50 in rcx; then the rate is compared with 44100 as on mac.
+# 13187e0 itself: the flag [rbp+0x68] picks a copy of the first or the second String for the model, and at its end it
+# destroys both String arguments (142b3d170 on rsi and rdi: the callee destroys them, MSVC) and returns rcx in rax;
+# its result is a std::vector of (float, int) pairs (24 bytes; 1337470 moves it in).
+hook tf_madmom call 1318f7c 13187e0
+
+# betterfx, the Color FX Filter, the EQ and the isolator (2026-12-13; checked by disassembly against the macOS 7.3.0
+# x86_64 code and against 7.3.0 for Windows, whose code is the same with addresses masked; not yet in 7.2.19's
+# verification: betterfx.out.json has them as unknown there). The mod finds each vtable slot by the method's address
+# (msvcVtableSlot), so the addresses below are what places its replacements.
+# ColorFxFilterDjm900NXS2::processEffectConcrete: 2eb3720, slot 25 (+0xc8) of the class's vtable 58aa700 (mac slot +0xd0:
+# MSVC has one destructor slot): the block-size check [this+0x390], the four double buffers, then the filter knob's
+# LinearParameter at +0x260 and the PARAMETER knob's at +0x2e8 ('lea rcx,[r15+0x260]; mov rax,[rcx]; call [rax+0x40]',
+# the float result written through rdx), rounded to 0..255 into the SmoothShiftIntegers +0x370/+0x378, and the on flag
+# 'cmp byte [r15+0x3c4],0' (mac 7.3.0: 0x480 / 0x508 / 0x5e4, the same distances: on - knob 0x164, PARAMETER - knob
+# 0x88). Slot 0 is the scalar deleting destructor 1155ea0 (the table's vt:D1 line, 0).
+addr __ZN23ColorFxFilterDjm900NXS221processEffectConcreteEPfS0_i 2eb3720
+off __ZN23ColorFxFilterDjm900NXS221processEffectConcreteEPfS0_i|add x22|0 260
+off __ZN23ColorFxFilterDjm900NXS221processEffectConcreteEPfS0_i|add x22|1 2e8
+off __ZN23ColorFxFilterDjm900NXS221processEffectConcreteEPfS0_i|ldr x8|0 40
+off __ZN23ColorFxFilterDjm900NXS221processEffectConcreteEPfS0_i|ldr x22|14 3c4
+# EffectBase::setSamplingRate 2e8b770 (slot 2: isProcessableSamplingRate, slot 1, is called first): 'cmp edx,[rcx+0xa0]',
+# then the int rate stored at +0xa0, as on mac.
+off __ZN10EffectBase15setSamplingRateEi|ldr x0|0 a0
+# EqualizerNXS2 (vtable 58b6ae0, 11 slots against mac's 12): slot 1 is processBlock(float*, float*, int) 2f779b0 (rdx, r8
+# the channels, r9d the count) and slot 2 processBlock(AudioBuffer&, int, int) 2f78480 (r8d start, r9d count; the
+# buffer goes to Filter::process, which reads numChannels at +0 and the channel pointers at +0x10): MSVC put the two
+# overloads in reverse order. setParameter 2f77970 (slot 3): band 0 -> float +0x20 (dirty +0x28), 1 -> +0x2c (+0x34),
+# 2 -> +0x38 (+0x40), as on mac. initialize 2f79190 (slots 8 and 9 jump to it): rate double [this+8], the Filters at
+# +0x48 / +0x50 / +0x58 (Filter::initialize 2f309a0 on each, then make_eq_high_shelving / make_eq_peaking 2f2e520 /
+# make_eq_low_shelving), as on mac. make_eq_peaking's coefficients are written by 2f2e820 (MSVC split it out): +0x40,
+# +0x48, +0x50, +0x58, +0x60, dirty flag +0xf8, the same stores as the mac function's own.
+addr __ZN13EqualizerNXS212processBlockERN4juce11AudioBufferIfEEii 2f78480
+addr __ZN13EqualizerNXS212processBlockEPfS0_i 2f779b0
+off __ZN13EqualizerNXS212setParameterEjf|str|0 20
+off __ZN13EqualizerNXS212setParameterEjf|str|4 2c
+off __ZN13EqualizerNXS212setParameterEjf|str|2 38
+off __ZN13EqualizerNXS210initializeEv|ldr|0 8
+off __ZN13EqualizerNXS210initializeEv|ldr|2 48
+off __ZN13EqualizerNXS210initializeEv|ldr|7 50
+off __ZN13EqualizerNXS210initializeEv|ldr|16 58
+off __ZN6Filter15make_eq_peakingEdd|str|1 60
+# The MID tables: on mac pointer variables, on Windows MSVC folded the pointers away and initialize indexes the arrays
+# in .rdata itself ('lea rdx,[image base]; movsx rcx, word [rdx+rax*2+0x57ea500]', then Q [rdx+rcx*4+0x57eaea0] into
+# xmm1 and dB [rdx+rcx*4+0x57e95a0] into xmm2, make_eq_peaking(this, Q, dB)). These lines name the arrays (the mod reads
+# them directly on Windows). Byte for byte the macOS 7.3.0 tables (256 int16, 488 floats each).
+addr __ZN13EqualizerNXS213mp_s_vr_eqtblE 57ea500
+addr __ZN13EqualizerNXS217mp_mid_LowQ_eqtblE 57eaea0
+addr __ZN13EqualizerNXS217mp_mid_Gain_eqtblE 57e95a0
+# Isolator (vtable 58b6ba0): slot 1 processBlock(float*, float*, int) 2f7a340, slot 2 processBlock(AudioBuffer&, int,
+# int) 2f7a5e0 (r8d / r9d stored as ints). setParameter 2f79ac0: band 0 -> int +0x20, 1 -> +0x24, 2 -> +0x28 (rounded
+# with roundToInt 140f35470, as mac's magic-number rounding). initialize 2f7ab10: rate [this+8] into each Filter::
+# initialize. The gain curve: on mac a pointer variable, here the array the processBlock functions index directly
+# ('lea r8,[rip+..] = 57ec590; movsxd rax,[rcx+0x20]; vmovss xmm0,[r8+rax*4]'); the 256 floats equal mac 7.3.0's.
+addr __ZN8Isolator12processBlockERN4juce11AudioBufferIfEEii 2f7a5e0
+addr __ZN8Isolator12processBlockEPfS0_i 2f7a340
+off __ZN8Isolator12setParameterEjf|str|0 20
+off __ZN8Isolator12setParameterEjf|str|2 24
+off __ZN8Isolator12setParameterEjf|str|1 28
+off __ZN8Isolator10initializeEv|ldr|1 8
+addr __ZN8Isolator9mpCurveAdE 57ec590
+
+# idlewake (2026-12-13; checked by disassembly against the macOS 7.3.0 x86_64 code and against 7.3.0, see that build's
+# .add: the same instructions with addresses masked; not yet in 7.2.19's verification, whose exe wasn't at hand: no
+# idlewake there until it is, each part is optional). 1, the MIDI output thread: MidiOutputHelper::run 255a540 waits
+# at 255a5cb (rcx = this+0x248, xmm1 = (double)[this+0x224]) on juce::WaitableEvent::wait(double) 2b13020 (mutex +8,
+# the triggered flag +0xa0: juce 8's std::mutex / condition_variable event), then reads the keep-alive [this+0x230],
+# getMillisecondCounter 2b2ce50 (timeGetTime, as juce's) minus [this+0x240] against 0xc8, the priority list's size
+# [this+0x2f8] (MSVC std::list: head +0x2f0, size +0x2f8). The constructor 2559aa0 stores the same value at +0x224 and
+# +0x228 (mac 0x1e4 / 0x1e8); sendPriorityMessage 255acd0 (lock +0x300, push to the list +0x2f0) ends with
+# "mov eax,[r13+0x228]; cmp [r13+0x224],eax; je; lea rcx,[r13+0x248]; call 2b12f50 (signal)", the mac's test.
+addr __ZN4juce4Time21getMillisecondCounterEv 2b2ce50
+off __ZN6djplay16MidiOutputHelper3runEv|add x20|0 248
+off __ZN6djplay16MidiOutputHelper3runEv|ldr x20|0 224
+off __ZN6djplay16MidiOutputHelper3runEv|ldr x20|1 230
+off __ZN6djplay16MidiOutputHelper3runEv|ldr x20|2 240
+off __ZN6djplay16MidiOutputHelper3runEv|ldr x20|17 2f8
+hook midiout_wait call 255a5cb 2b13020
+# 2, the level meters: MSVC moved LevelMeter's two startTimer calls (mac: in drawMetalTextures, drawTextures and draw)
+# into one function, 1af8fe0, which both draw paths call (drawTextures 1af8910 = slot 16 of the OpenGL subobject's
+# vtable +0x110, the software draw 1af8430 = slot 14): "if [this+0x340] > [this+0x344]: [this+0x344] = [this+0x340],
+# startTimer(this+0xf0, 0, [this+0x358])", then "jmp startTimer(this+0xf0, 1, [this+0x35c])" at 1af9033 (mac: level
+# 0x418, peak 0x41c, intervals 0x430 / 0x434). The MultiTimer subobject's timerCallback 1af8df0 (slot 1 of the vtable
+# at +0xf0) sets [this+0x250] (= +0x340 of the whole meter) to 0 for timer 1 and stops it, as the mac's.
+off __ZN6djplay10LevelMeter17drawMetalTexturesEP12MetalContextRKN4juce9RectangleIfEE|add x21|0 f0
+off __ZN6djplay10LevelMeter17drawMetalTexturesEP12MetalContextRKN4juce9RectangleIfEE|str x21|0 340
+hook meter_timer jmp 1af9033 2bf93d0
+# 3, the envelope followers: EnvelopeGeneratorArray's vtable 58b39f8 (its locator names the class; 11 slots, mac 12):
+# 0 the deleting destructor, 1 processBlock(float*, float*, int) (AbstractMixerComponent's "mov eax,2; ret"),
+# 2 processBlock(AudioBuffer&, int, int) 2f2a960 (MSVC orders the two overloads the other way): "[buffer] == [this+0x14],
+# n <= [this+0x10], channels [buffer+0x10], generators [this+0x20], count [this+0x2c]", createEnvelope 2f73080 per
+# generator, as the mac's. getAverage 2f73050 ("mov rax,[rcx+0x178]; vmovss xmm0,[rax+0x18]; ret") and getEnvelopePtr
+# 2f73070 ("mov rax,[rcx+0x140]; ret") are leaves nothing calls (inlined: the gate's processing 2f29260 reads the same
+# [gen+0x178]+0x18 and [gen+0x140]); they sit next to createEnvelope as on the Mac. For idlewake_check only.
+addr __ZN22EnvelopeGeneratorArray12processBlockERN4juce11AudioBufferIfEEii 2f2a960
+off __ZTV22EnvelopeGeneratorArray|vt:__ZN22EnvelopeGeneratorArray12processBlockERN4juce11AudioBufferIfEEii|0 10
+off __ZN22EnvelopeGeneratorArray12processBlockERN4juce11AudioBufferIfEEii|ldr x1|1 10
+off __ZN22EnvelopeGeneratorArray12processBlockERN4juce11AudioBufferIfEEii|ldr x0|3 20
+off __ZN22EnvelopeGeneratorArray12processBlockERN4juce11AudioBufferIfEEii|ldr x0|2 2c
+addr __ZNK17EnvelopeGenerator14getEnvelopePtrEv 2f73070
+addr __ZNK17EnvelopeGenerator10getAverageEv 2f73050
+
+# relayout, hidden panels (2026-12-13; checked the same way). juce::Component's vtable (5878168) has, from the Mac's
+# order less one (one destructor slot), visibilityChanged +0x60 2ce3e90, lookAndFeelChanged +0xc0 2cdf250, paint +0xf0
+# 2cdfe60, resized +0x138 2cdeac0: separate "ret 0" functions. Each class's primary vtable (its locator names it,
+# subobject 0) holds at those slots either Component's function or its own (the table's vt: lines); the class's own
+# were compared with the Mac's (strings, fields, calls): SamplerControlComp::lookAndFeelChanged 1a3e350 (the same 21
+# field stores 0x170-0x270, 53 calls), SamplerControlPanel::resized 1a4b1b0, LightingControlPanel::resized 1876f80
+# ("settingBtn.svg"), UserPadView::resized 19c0e60, HotCueComp::lookAndFeelChanged 19f7e60 ("Set Hot Cue ", "Clear
+# Hot Cue ", "Set Active Loop"), GridViewPanel::lookAndFeelChanged 1954360 ("Set the Beatgrid", "Cut phrases.", ...),
+# PlayCuePanel::lookAndFeelChanged 196db10 ("Jump Reverse", "Jump Forward", ...), HotCueComp::paint 19f7b60
+# ("cueLoopIcon.svg"), PlayCuePanel::paint 196ca90 ("WindowLayout", "newsimplemixer.xml"), LightingControlPanel::
+# visibilityChanged 1878090 (isVisible bit 2 of +0xe8, the same tests), and the other paint / visibilityChanged.
+addr __ZN4juce9Component17visibilityChangedEv 2ce3e90
+addr __ZN4juce9Component5paintERNS_8GraphicsE 2cdfe60
+addr __ZN18SamplerControlComp17visibilityChangedEv 1a3e770
+addr __ZN18SamplerControlComp5paintERN4juce8GraphicsE 1a3db90
+addr __ZN18SamplerControlComp18lookAndFeelChangedEv 1a3e350
+addr __ZN19SamplerControlPanel5paintERN4juce8GraphicsE 1a4b130
+addr __ZN19SamplerControlPanel7resizedEv 1a4b1b0
+addr __ZN6djplay20LightingControlPanel17visibilityChangedEv 1878090
+addr __ZN6djplay20LightingControlPanel5paintERN4juce8GraphicsE 1876f00
+addr __ZN6djplay20LightingControlPanel7resizedEv 1876f80
+addr __ZN6djplay11UserPadView7resizedEv 19c0e60
+addr __ZN6djplay10HotCueComp5paintERN4juce8GraphicsE 19f7b60
+addr __ZN6djplay10HotCueComp18lookAndFeelChangedEv 19f7e60
+addr __ZN6djplay13GridViewPanel17visibilityChangedEv 19549d0
+addr __ZN6djplay13GridViewPanel5paintERN4juce8GraphicsE 1954230
+addr __ZN6djplay13GridViewPanel18lookAndFeelChangedEv 1954360
+addr __ZN6djplay12PlayCuePanel17visibilityChangedEv 196e0b0
+addr __ZN6djplay12PlayCuePanel5paintERN4juce8GraphicsE 196ca90
+addr __ZN6djplay12PlayCuePanel18lookAndFeelChangedEv 196db10
+
+# outputsync, rekordbox's own two-device combiner (2026-12-13; Windows-only classes, so no macOS code to compare with:
+# named by the Itanium spelling of their RTTI names; checked by disassembly, the same instructions as 7.3.0's).
+# PC MASTER OUT with a mix device (DeviceDefs::isCombinerTarget 2452e20: not "PIONEER XDJ-AERO", and
+# getMixDeviceTargetIndex >= 0; its list has DDJ-FLX4 at 27) sets the setup's +0x90 (setMixDeviceSetup), and
+# AudioDeviceManager::setAudioDeviceSetup 2d37dd0 then calls the unit's type's createCombineDevice (vtable slot 7; WASAPI
+# 106ec80, ASIO 1074330): device 0 the PC's speakers (+0x88, "Windows Audio"), device 1 the unit (+0x80), each
+# through addDevice 10659a0 (new 0x280-byte DeviceWrapper: vptr 5891460, +0x10 the combiner, +0x18 the device,
+# +0x30 the bool: 0, then 1 for the unit).
+addr __ZTVN2rb21AudioIODeviceCombiner13DeviceWrapperE 5891450
+addr __ZTVN2rb21AudioIODeviceCombiner13DeviceWrapperE+0x10 5891460
+addr __ZN2rb21AudioIODeviceCombiner9addDeviceEPN4juce13AudioIODeviceEb 10659a0
+off __ZN2rb21AudioIODeviceCombiner9addDeviceEPN4juce13AudioIODeviceEb|win:unit|0 30
+# DeviceWrapper::audioDeviceIOCallbackWithContext 1069d80, slot 1 of its vtable (RTTI .?AUDeviceWrapper@
+# AudioIODeviceCombiner@rb@@; slot 0 the deleting destructor, 2/3 an empty function, 4 audioDeviceError): 'mov r10,
+# [rcx+0x10]' (the combiner), 'divsd xmm0,[r10+0x268]' (its sample rate: getCurrentSampleRate 1066480, slot 16 = movsd +0x268),
+# takes its block from its queue and copies it into the device's output channels (zeros when there is none).
+addr __ZN2rb21AudioIODeviceCombiner13DeviceWrapper32audioDeviceIOCallbackWithContextEPKPKfiPKPfiiRKN4juce28AudioIODeviceCallbackContextE 1069d80
+off __ZN2rb21AudioIODeviceCombiner13DeviceWrapper32audioDeviceIOCallbackWithContextEPKPKfiPKPfiiRKN4juce28AudioIODeviceCallbackContextE|win:combiner|0 10
+off __ZN2rb21AudioIODeviceCombiner13DeviceWrapper32audioDeviceIOCallbackWithContextEPKPKfiPKPfiiRKN4juce28AudioIODeviceCallbackContextE|win:combiner rate|0 268
+# The combiner's getOutputLatencyInSamples 1067100 (slot 20 of 5891c58, mac's slot 21 less one destructor): each
+# wrapper's 'mov rcx,[rcx+0x18]' device, 'call [rax+0xa0]' its getOutputLatencyInSamples (rb WASAPIAudioIODevice
+# 14106cf60: mov eax,[rcx+0x28c]; rb ASIOAudioIODevice 1410720e0: mov eax,[rcx+0xd4]), max + 2 x the block.
+addr __ZN2rb21AudioIODeviceCombiner25getOutputLatencyInSamplesEv 1067100
+off __ZN2rb21AudioIODeviceCombiner25getOutputLatencyInSamplesEv|win:device|0 18
+off __ZN2rb21AudioIODeviceCombiner25getOutputLatencyInSamplesEv|win:device latency slot|0 a0
+
+# linein, the input's tempo on the deck (its TAP / BPM display; 2026-12-13; checked by disassembly against the macOS
+# 7.3.0 x86_64 code, not yet in 7.2.19). Used only where both of rekordbox's external-input load checks (hooks
+# linein_loadExternal / linein_dropExternal, below) have sites.
+# VirtualDeckPanel::setExternalInput(bool) 19d9210: byte [this+0x345] = flag, the children but VirtualDeckComp ([+0x240],
+# its Component at +0x10) and TapComp [+0x358] hidden through vtable +0x58, TapComp's setVisible, then a jump to
+# VirtualDeckComp::updateAudioState 19cde00, as on mac (+0x345, +0x240, +0x358, +0x60). isExternalInput is the leaf
+# right after it, 19d9320 (movzx eax, byte [rcx+0x345]; ret), called from 197eb55 with
+# [[PlayerComponent+0x148] + deck*8 + 0x440] for deck 1-4 (mac showGridPanel: +0x468 for deck 0-3).
+addr __ZN6djplay16VirtualDeckPanel16setExternalInputEb 19d9210
+addr __ZNK6djplay16VirtualDeckPanel15isExternalInputEv 19d9320
+off __ZN6djplay15PlayerComponent20autoBpmExternalInputEi|ldr x8|0 448
+off __ZN6djplay16VirtualDeckPanel12setInputThruEb|ldr x19|3 240
+off __ZN6djplay16VirtualDeckPanel7autoBpmEv|ldr x0|0 358
+# updateAudioState 19cde00: the state [this+0x688] (mac 0x8d0), 3 when the panel's [+0x340] (thru) is set; the labels
+# [+0x658]..[+0x680] each shown through vtable +0x58 when the state is theirs: state 3 = INPUT THROUGH = [+0x670] (mac
+# 0x8b8). +0x58 is juce::Component::setVisible: slot 11 of Component's vtable 5878168 = 2ce3ea0 (flags byte +0xe8 bit 1
+# against the argument, as mac's slot +0x60; MSVC has one destructor slot).
+off __ZN6djplay15VirtualDeckComp16updateAudioStateEv|ldr x19|5 670
+off __ZN6djplay15VirtualDeckComp16updateAudioStateEv|ldr x8|7 58
+# TapComp (constructor 19da8a0-19daec4): its BPMManager::Listener base +0x130 (r14, its vptr stored there; mac +0x130),
+# the BpmLabel +0x140, AUTO +0x148, TAP +0x150, the manager +0x158, the overlay +0x160 (mac +0x138/0x140/0x148/0x150/
+# 0x158). Decks 3/4 only (r15-2 <= 1): getInputThruBPMManager 2e446c0, result to +0x158, r14 appended to the manager's
+# juce::Array at +0x198 (allocated +0x1a0, used +0x1a4; mac +0x1b8). The label's justification is set with 0x24
+# (centred): Label::setJustificationType 2c6dee0 (cmp [rcx+0x220], edx; store; repaint of (0, 0, [+0x40], [+0x44]); mac
+# the same with +0x1f8). buttonClicked 19db340 (slot 1 of the Button::Listener vtable, subobject +0xf0): AUTO
+# [this+0x58] = +0x148, TAP [this+0x60] = +0x150, manager [this+0x68] = +0x158. VirtualDeckPanel::autoBpm 19d9380 reads
+# [+0x358] and TapComp's +0x148 / +0x150 / +0x158 as mac's does +0x140 / +0x148 / +0x150.
+off __ZN6djplay16VirtualDeckPanel7TapCompC1Ei|add x19|3 130
+off __ZN6djplay16VirtualDeckPanel7TapCompC1Ei|ldr x0|1 198
+off __ZN6djplay16VirtualDeckPanel7TapComp7resizedEv|ldr x19|4 140
+off __ZN6djplay16VirtualDeckPanel7TapComp13buttonClickedEPN4juce6ButtonE|ldr x0|0 148
+off __ZN6djplay16VirtualDeckPanel7TapComp13buttonClickedEPN4juce6ButtonE|ldr x19|1 150
+off __ZN6djplay16VirtualDeckPanel7autoBpmEv|ldr x19|2 158
+addr __ZN4juce5Label20setJustificationTypeENS_13JustificationE 2c6dee0
+# TapComp::onBPMChanged 19db7a0 is slot 2 of the BPMManager::Listener vtable 3aeba48 (subobject +0x130; slot 1
+# onTapBpmApplied; mac __ZThn304_): getBPMMode == 1 returns, else getCurrentBPM, BpmLabel [this+0x10] setNumberOfDecimal(0),
+# setValue(rounded), as mac's. It takes the subobject as `this`: adj 304.
+addr __ZN6djplay16VirtualDeckPanel7TapComp12onBPMChangedEPKN6rbxfrm10BPMManagerE 19db7a0
+adj __ZN6djplay16VirtualDeckPanel7TapComp12onBPMChangedEPKN6rbxfrm10BPMManagerE 304
+# BPMManager::onAutoBpmCalculated 2e4c360 (slot 1 of the AutoBPMDetectorUnit::Listener vtable 58a1278, subobject +0x160;
+# see linein's lines above): takes the subobject: adj 352.
+addr __ZN6rbxfrm10BPMManager19onAutoBpmCalculatedEv 2e4c360
+adj __ZN6rbxfrm10BPMManager19onAutoBpmCalculatedEv 352
+# juce::Component's width: getScreenBounds 2ce2de0 starts with the inlined getLocalBounds, (0, 0, [rcx+0x40], [rcx+0x44])
+# (mac getLocalBounds: [rdi+0x40]); MSVC has no getLocalBounds of its own to call.
+off __ZNK4juce9Component15getScreenBoundsEv|win:width|0 40
+# linein's two external-input load checks (2026-12-13; with them the display above is used). MSVC kept
+# PlayerComponent::isExternalInput(int) 197f960 as a function ([this+0x148], deck 1-4, [+deck*8+0x440], then a jump to
+# VirtualDeckPanel::isExternalInput 19d9320), so both mac sites are plain calls: UiPlayer::loadSongFile 26355f0 (found by
+# the RTTI of its local class GainInfo; vtable 3e9b4b0 used only there) calls it at 263565a with ([[this+0x450]+0xe0],
+# [this+0x2e8]), and handleMessageDragAndDrop 25ff850 at 25ffed5 with ([[r14+0x450]+0xe0], [rsi+0x458]+1); each is
+# followed, when true, by StatusBar's get 1468240 and common::kExternalInputOperateErrorLoad 60e40b8 (whose only
+# other users are its initialiser and destructor), as on mac (+0x448 / +0x2c8, +0x450).
+hook linein_loadExternal call 263565a 197f960
+hook linein_dropExternal call 25ffed5 197f960
+

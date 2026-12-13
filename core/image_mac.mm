@@ -775,9 +775,13 @@ static void runStock(void** slot) {
     });
 }
 
-// The dylib's entry point: rekordbox's slide, the patched binary's hook slot, then core's start().
+namespace rbm::plat { void portableStart(); }  // plat_mac.mm
+
+// The dylib's entry point: rekordbox's slide, the patched binary's hook slot, then core's start(). A portable copy
+// starts itself again first, with its own data folder as the home (plat_mac.mm portableStart; returns at once otherwise).
 __attribute__((constructor)) static void rbm_init() {
     using namespace rbm;
+    plat::portableStart();
     for (uint32_t i = 0; i < _dyld_image_count(); i++) {
         const struct mach_header* h = _dyld_get_image_header(i);
         if (h->filetype == MH_EXECUTE) { g_slide = _dyld_get_image_vmaddr_slide(i); break; }

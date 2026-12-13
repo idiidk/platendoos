@@ -16,12 +16,18 @@ The mods' windows need **WebView2**, which Windows 11 has built in.
 | | Mods |
 |---|---|
 <!--@public windows-mods-->
-| On Windows (28) | analyzer, artcache, autocue, badge, bettergrid, betterkey, betterstems, fastwave, flx4, framerate, genres, keepmaster, keycolumn, multisort, parallel, quickdeck, spotifyapi, spotifyaudio, spotifydl, spotifyfix, spotifylog, spotifystart, stemcache, streamio, tfpool, tidymenu, timing, xfadelock |
+| On Windows (29) | analyzer, artcache, autocue, badge, bettergrid, betterkey, betterstems, fastwave, flx4, framerate, genres, keepmaster, keycolumn, multisort, parallel, quickdeck, spotifyapi, spotifyaudio, spotifydl, spotifyfix, spotifylog, spotifystart, stemcache, streamio, syncrate, tfpool, tidymenu, timing, xfadelock |
 <!--@/public-->
-| macOS only (10) | audiomem, betterfx, outputsync, syncrate (not ported yet); quickframe (rekordbox's Metal window; Windows draws through OpenGL); idlewake and most of relayout (rekordbox's own code, the same on Windows: not ported yet); fontcache, screeninfo, midipoll (fix macOS calls Windows doesn't have) |
+| macOS only (5) | audiomem (not ported yet); quickframe (rekordbox's Metal window; Windows draws through OpenGL); fontcache, screeninfo, midipoll (fix macOS calls Windows doesn't have) |
 | Windows only | spotifystart (rekordbox 7.2.19 for Windows) |
 
-Smaller differences: the collection BPM following bettergrid's grid is macOS only; tfpool's warm-up is macOS only;
+Off by default on Windows until they have been tried there: [syncrate](/mods/syncrate) (`syncrate=1` switches it on), [idlewake](/mods/idlewake) (`idlewake=1`),
+[relayout](/mods/relayout) (`relayout=1`; on Windows only its hidden-panels part), [outputsync](/mods/outputsync) (`outputsync=1`;
+PC MASTER OUT through rekordbox's own two-device mode, settings in the settings window), [betterfx](/mods/betterfx) (`betterfx=1`;
+on Windows the filter, EQ and isolator, not yet the reverb, echo and roll) and [flx4](/mods/flx4)'s move of a playing track to the other side (`flx4_move=1`).
+
+Smaller differences: with rekordbox 7.2.19 the collection BPM following bettergrid's grid, tfpool's warm-up and
+linein's tempo on the deck aren't there yet (they are with 7.2.20 and 7.3.0);
 stems are stored at most at 192 kbps AAC (Windows' encoder).
 
 ## The GPU (DirectML)

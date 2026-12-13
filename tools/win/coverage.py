@@ -17,13 +17,13 @@ dirs = ('core', 'mods', 'engines') + (('private/mods',) if edition == 'full' els
 for f in sorted(f for d in dirs for f in glob.glob(os.path.join(repo, d, '*.cpp'))):
     if f.endswith('_win.cpp'): continue
     src = open(f).read()
-    consts = dict(re.findall(r'const\s+char\s*\*\s*(?:const\s+)?(k\w+)\s*=\s*"([^"]+)"', src))
+    consts = {(a or b): v for a, b, v in re.findall(r'const\s+char\s*(?:\*\s*(?:const\s+)?(k\w+)|(k\w+)\s*\[\s*\])\s*=\s*"([^"]+)"', src)}
     a = set()
     for m in re.finditer(r'\bAddr\s+\w+\s*\{\s*("((?:[^"\\]|\\.)+)"|(k\w+))\s*(,\s*0x([0-9a-f]+))?', src):
         n = (m.group(2) or '').replace('\\"', '"') or consts.get(m.group(3), m.group(3))
         a.add(n + ('+0x%x' % int(m.group(5), 16) if m.group(5) else ''))
     o = set()
-    for m in re.finditer(r'\bOffset\s+\w+\s*\{\s*(0x[0-9a-f]+|\d+)\s*,\s*("([^"]+)"|(k\w+))\s*,\s*"([^"]+)"\s*,\s*(\d+)\s*(?:,\s*"[^"]*"\s*)?\}', src):
+    for m in re.finditer(r'\bOffset\s+\w+\s*\{\s*(0x[0-9a-f]+|\d+)\s*,\s*("([^"]+)"|(k\w+))\s*,\s*"([^"]+)"\s*,\s*(\d+)\s*(?:,\s*X86\{[^}]*\}\s*)?(?:,\s*"[^"]*"\s*)?\}', src):
         o.add('%s|%s|%s' % (m.group(3) or consts.get(m.group(4), m.group(4)), m.group(5), m.group(6)))
     h = {hk for mod, hk in hookmod if mod == modname(f)} if not f.endswith('_panel.cpp') else set()
     ma, mo, mh = a - addr, o - off, h - hook

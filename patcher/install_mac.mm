@@ -1,6 +1,8 @@
 // platendoos patcher on macOS: ~/Applications/platendoos.app from the installed rekordbox (what build.sh does,
 // without Python, Xcode or the repository): a copy of rekordbox.app whose binary loads librbmods.dylib, with the
 // mods' files, the FLX4 mapping and an inverted icon, signed ad hoc for this Mac.
+// A portable copy (makePortable) is the same app in a folder of its own (a USB stick), next to portable.txt and a data
+// folder that becomes its home when it starts (core/plat_mac.mm portableStart).
 #import <AppKit/AppKit.h>
 #include "patcher.h"
 #include "macho.h"
@@ -9,6 +11,7 @@
 #include "../core/rbmod.h"
 #include <copyfile.h>
 #include <stdarg.h>
+#include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
 
@@ -252,6 +255,7 @@ Target find() {
         add("fail", "rekordbox", "not found in /Applications (install rekordbox 7 from rekordbox.com first)");
         say("fail", "rekordbox isn't installed. Install rekordbox 7 from rekordbox.com, then press Check again.");
         t.mods = modChecks({}, true);
+        t.portableProblem = "A portable copy is made from the rekordbox on this Mac: install rekordbox 7 first.";
         return t;
     }
     t.found = true;
@@ -267,6 +271,7 @@ Target find() {
         add("fail", "Program", t.problem);
         say("fail", t.problem);
         t.mods = modChecks({}, true);
+        t.portableProblem = t.problem;
         return t;
     }
     static const char kMarker[] = "RBMHOOKS";
@@ -275,6 +280,7 @@ Target find() {
         add("fail", "Program", "already patched (not an original rekordbox)");
         say("fail", "This rekordbox has been changed. Reinstall it from rekordbox.com, then press Check again.");
         t.mods = modChecks({}, true);
+        t.portableProblem = t.problem;
         return t;
     }
     macho::Result r = macho::check(bin);
@@ -283,6 +289,7 @@ Target find() {
         add("fail", "Program", r.error);
         say("fail", "This rekordbox can't be patched (" + r.error + ").");
         t.mods = modChecks({}, true);
+        t.portableProblem = t.problem;
         return t;
     }
     t.build = r.uuid;
@@ -343,6 +350,11 @@ Target find() {
     else if (r.patched == 0 || (intel && !x86->patched)) t.problem = "This rekordbox version is too different.";
     else if (freeBytes && freeBytes < need) t.problem = "Not enough disk space.";
     t.supported = t.problem.empty();
+    // A portable copy needs the same, but not the disk space here (it goes elsewhere: checked when it is made). It
+    // may be started on an Intel Mac too: the copy keeps both halves of rekordbox, patched where they can be.
+    if (!payOk) t.portableProblem = "The patcher is incomplete.";
+    else if (r.patched == 0) t.portableProblem = "This rekordbox version is too different.";
+    t.portable = t.portableProblem.empty();
     return t;
 }
 
@@ -510,6 +522,91 @@ std::string uninstall(const Target& t, const Step& step) {
     return "";
 }
 
+std::string portableConfigFile(const std::string& made) {
+    return made + "/data/Library/Application Support/rekordbox-mods/config.txt";
+}
+
+// The portable copy: <folder>/platendoos/{platendoos.app, portable.txt, data/}. The app is made as install's (a copy
+// of rekordbox's app, patched and signed ad hoc, which holds on any Mac: the signature doesn't depend on the machine
+// or the path), next to the old one and swapped in when complete; data/ is left as it is.
+std::string makePortable(const Target& t, const Options& o, const std::string& folder, const Step& step, std::string* made) {
+    if (!t.portable) return t.portableProblem;
+    NSFileManager* fm = NSFileManager.defaultManager;
+    NSString* chosen = ns(folder).stringByStandardizingPath;
+    NSString* dir = [fm fileExistsAtPath:[chosen stringByAppendingPathComponent:@"portable.txt"]] ? chosen : [chosen stringByAppendingPathComponent:@"platendoos"];
+    // A Mac app is a folder with symbolic links in it (its frameworks): a drive formatted exFAT or FAT (as most USB
+    // sticks come, and as Windows reads) has none, and the app would be broken on it. Such a drive needs a disk image
+    // made on it (Disk Utility: File > New Image > Blank Image, format APFS), or to be formatted APFS / Mac OS Extended.
+    struct statfs fsInfo;
+    if (statfs(chosen.fileSystemRepresentation, &fsInfo) == 0 && strcmp(fsInfo.f_fstypename, "apfs") && strcmp(fsInfo.f_fstypename, "hfs"))
+        return "The drive " + folder + " is on is formatted " + std::string(fsInfo.f_fstypename) +
+               ", which can't hold a Mac app. Make a disk image on it (Disk Utility, File > New Image > Blank Image, format APFS), "
+               "open it, and make the portable copy in there; or format the drive as APFS or Mac OS Extended.";
+    NSString* app = [dir stringByAppendingPathComponent:@"platendoos.app"];
+    if ([fm fileExistsAtPath:dir] && ![fm fileExistsAtPath:[dir stringByAppendingPathComponent:@"portable.txt"]] &&
+        [fm contentsOfDirectoryAtPath:dir error:nil].count)
+        return str(dir) + " is in the way (a folder that isn't a portable platendoos): choose another folder, or remove it.";
+    if ([fm fileExistsAtPath:app] && !replaceable(app, t)) return str(app) + " is not a platendoos app: it is not replaced.";
+    *made = str(dir);
+    uint64_t need = treeSize(ns(t.app)) + treeSize(ns(payload())) + (200ull << 20);
+    NSDictionary* fs = [fm attributesOfFileSystemForPath:chosen error:nil];
+    uint64_t freeBytes = [fs[NSFileSystemFreeSize] unsignedLongLongValue];
+    if (freeBytes && freeBytes < need)
+        return "Not enough space on that drive: about " + humanSize((double)need) + " is needed, " + humanSize((double)freeBytes) + " is free.";
+    if (![fm createDirectoryAtPath:[dir stringByAppendingPathComponent:@"data"] withIntermediateDirectories:YES attributes:nil error:nil])
+        return "The folder couldn't be made: " + str(dir);
+
+    const double N = 9;
+    NSString* tmp = [dir stringByAppendingPathComponent:@".platendoos-new.app"];
+    NSString* old = [dir stringByAppendingPathComponent:@".platendoos-old.app"];
+    for (NSString* p in @[ tmp, old ])
+        if ([fm fileExistsAtPath:p]) {
+            if (!replaceable(p, t)) return str(p) + " is in the way: remove it, then try again.";
+            [fm removeItemAtPath:p error:nil];
+        }
+    step("Making a portable copy in " + *made, 0.5 / N);
+    std::string e = build(t, o, step, tmp, N);
+    if (!e.empty()) {
+        [fm removeItemAtPath:tmp error:nil];
+        return e;
+    }
+    step("Putting it in place", 8.5 / N);
+    run(@"/bin/zsh", @[ @"-c", ns(kQuitScript), @"quit", app ]);  // (a copy that is running from there)
+    if ([fm fileExistsAtPath:app] && rename(app.UTF8String, old.UTF8String) != 0) {
+        [fm removeItemAtPath:tmp error:nil];
+        return "The old app in the portable copy couldn't be replaced: " + std::string(strerror(errno));
+    }
+    if (rename(tmp.UTF8String, app.UTF8String) != 0) {
+        std::string why = strerror(errno);
+        rename(old.UTF8String, app.UTF8String);
+        [fm removeItemAtPath:tmp error:nil];
+        return "The app couldn't be put in place: " + why;
+    }
+    [fm removeItemAtPath:old error:nil];
+    NSString* note = @"This folder is a portable platendoos, made by the platendoos patcher.\n\n"
+                      "Open platendoos.app. It is rekordbox with the mods, and everything rekordbox and the mods write stays in the data "
+                      "folder here: the library, the settings, the login, the mods' config and caches. A rekordbox installed on the Mac "
+                      "keeps its own and never sees this one's. The folder can be renamed or moved.\n\n"
+                      "This file is what makes it portable: without it, platendoos.app uses the Mac's own rekordbox library and "
+                      "settings. To update the copy, make the portable copy again into this folder: the data stays.\n";
+    if (![note writeToFile:[dir stringByAppendingPathComponent:@"portable.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil])
+        return "portable.txt couldn't be written to " + *made;
+    step("At its first start on a Mac, macOS asks whether rekordbox may use the microphone (allow it) and may ask about files on a removable volume", 0.98);
+    step("Done: open platendoos.app in " + *made + ". At its first start rekordbox asks you to log in.", 1);
+    return "";
+}
+
+void pickFolder(std::function<void(const std::string&)> done) {
+    NSOpenPanel* p = [NSOpenPanel openPanel];
+    p.canChooseDirectories = YES;
+    p.canChooseFiles = NO;
+    p.canCreateDirectories = YES;
+    p.allowsMultipleSelection = NO;
+    p.message = @"Where should the portable copy go? (a platendoos folder is made in it)";
+    p.prompt = @"Make it here";
+    done([p runModal] == NSModalResponseOK && p.URL ? str(p.URL.path) : std::string());
+}
+
 // Not straight after the old one was quit: a few seconds for it and its rekordboxAgent to be gone for good (install.sh
 // does the same).
 void launch(const Target& t) {
@@ -548,7 +645,7 @@ void reveal(const std::string& path) {
 
 int main(int argc, const char** argv) {
     @autoreleasepool {
-        if (argc > 1 && !strncmp(argv[1], "--", 2)) return patcher::cli(argv[1]);
+        if (argc > 1 && !strncmp(argv[1], "--", 2)) return patcher::cli(argv[1], argc > 2 ? argv[2] : "");
         NSApplication* app = NSApplication.sharedApplication;
         app.activationPolicy = NSApplicationActivationPolicyRegular;
         NSMenu* bar = [NSMenu new];

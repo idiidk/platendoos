@@ -50,14 +50,22 @@ void resolve(const Offset& o) {
     }
 }
 
-// The mod a source file belongs to: mods/analyzer_panel.mm -> "analyzer", core/... -> "core".
+// The mod a source file belongs to: mods/analyzer_panel.mm, mods/outputsync_win.cpp -> "analyzer", "outputsync";
+// core/... -> "core".
 std::string modOf(const char* file) {
     std::string f = file;
-    if (f.find("/core/") != std::string::npos) return "core";
+    // (the release builds map the checkout's path away, so a file is "core/symbols.cpp" here, and "core\symbols.cpp"
+    // in a Windows build: with only "/core/" and '/' looked for, a Windows mod was "mods\flx4", which no mod is called,
+    // so a mod lacking an address in this rekordbox build stayed on; and a core file counted as a mod of its own)
+    if (f.find("/core/") != std::string::npos || f.find("\\core\\") != std::string::npos || !f.compare(0, 5, "core/") || !f.compare(0, 5, "core\\"))
+        return "core";
     if (f.find("hooks.def") != std::string::npos) return "";
-    f = f.substr(f.rfind('/') + 1);
+    f = f.substr(f.find_last_of("/\\") + 1);
     f = f.substr(0, f.find('.'));
     if (f.size() > 6 && !f.compare(f.size() - 6, 6, "_panel")) f.resize(f.size() - 6);
+    // a mod's platform part (mods/outputsync_win.cpp, outputsync_mac.mm) belongs to the mod
+    for (const char* p : {"_mac", "_win"})
+        if (f.size() > 4 && !f.compare(f.size() - 4, 4, p)) f.resize(f.size() - 4);
     return f;
 }
 

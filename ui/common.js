@@ -12,11 +12,22 @@
 (function () {
   var wk = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.rbm;
   var wv = window.chrome && window.chrome.webview;
+  // A third way, for rekordbox under Wine (core/webui_browser_win.inc): the page is open in an ordinary browser,
+  // served by the mod on 127.0.0.1 as <token>/<page>.html?w=<window id>. Messages go as POSTs (one at a time, in
+  // order), the mod's come as server-sent events.
+  var hb = !wk && !wv && location.protocol === 'http:' && /^\?w=[\w-]+$/.test(location.search) ? location.search : null;
+  var hbQueue = [], hbBusy = false;
+  function hbNext() {
+    if (hbBusy || !hbQueue.length) return;
+    hbBusy = true;
+    var done = function () { hbBusy = false; hbNext(); };
+    fetch('send' + hb, { method: 'POST', body: hbQueue.shift() }).then(done, done);
+  }
   var rbm = window.rbm = {
     onState: null,
     send: function (obj) {
       var s = JSON.stringify(obj);
-      if (wk) wk.postMessage(s); else if (wv) wv.postMessage(s);
+      if (wk) wk.postMessage(s); else if (wv) wv.postMessage(s); else if (hb) { hbQueue.push(s); hbNext(); }
     },
     esc: function (t) {
       return String(t == null ? '' : t).replace(/[&<>"']/g, function (c) {
@@ -55,6 +66,13 @@
     while (box.lastElementChild && box.lastElementChild.__k === undefined) box.removeChild(box.lastElementChild);
   };
   if (wv) wv.addEventListener('message', function (e) { if (rbm.onState) rbm.onState(e.data); });
+  if (hb) {
+    var es = new EventSource('events' + hb);
+    es.onmessage = function (e) { if (rbm.onState) rbm.onState(JSON.parse(e.data)); };
+    es.addEventListener('close', function () { window.close(); });  // the mod closes the window
+    // The stream broke: if the mod doesn't answer at all, rekordbox has quit and its windows go with it.
+    es.onerror = function () { fetch('ping' + hb).then(null, function () { es.close(); window.close(); }); };
+  }
   document.addEventListener('contextmenu', function (e) { e.preventDefault(); });
   // pages call rbm.ready() once their onState is set: the mod then (re)sends its state
   rbm.ready = function () { rbm.send({ cmd: 'ready' }); };

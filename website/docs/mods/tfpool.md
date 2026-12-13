@@ -20,7 +20,8 @@ At launch it loads and runs the network once (the warm-up), so the first track o
 | `tfpool` | `1` | `0` switches the mod off (restart). |
 | `tfpool_warmup` | `1` | `0` skips the warm-up at launch. |
 
-The warm-up is macOS only.
+On Windows the warm-up works with rekordbox 7.2.20 and 7.3.0 (with 7.2.19 not yet). It starts after the first
+analysis has noted which models rekordbox uses, from the next start on.
 
 ## Related
 

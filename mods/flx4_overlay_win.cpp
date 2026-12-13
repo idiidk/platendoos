@@ -16,6 +16,27 @@ namespace {
 
 constexpr double kPi = 3.14159265358979323846;
 
+// The text's font family: Segoe UI, else the first of Arial, Tahoma that is installed, else GDI+'s generic sans
+// serif. GDI+ draws no text at all with a family that isn't installed, and some Windows have no Segoe UI (Wine
+// without a font substitute for it, stripped-down installs). Arial before Tahoma: Tahoma has no "→" (the move's
+// toasts), and Wine then draws the rest of the line in another font. Made once, on the main thread's first drawing
+// (after GdiplusStartup), and kept: nothing is deleted after GDI+'s shutdown that way.
+const Gdiplus::FontFamily* uiFont() {
+    static const Gdiplus::FontFamily* f = [] {
+        for (const wchar_t* name : {L"Segoe UI", L"Arial", L"Tahoma"}) {
+            auto* family = new Gdiplus::FontFamily(name);
+            if (family->GetLastStatus() == Gdiplus::Ok && family->IsAvailable()) {
+                if (wcscmp(name, L"Segoe UI")) rbm::logf("flx4: no Segoe UI font here: the overlays' text is drawn in %ls", name);
+                return (const Gdiplus::FontFamily*)family;
+            }
+            delete family;
+        }
+        rbm::logf("flx4: no Segoe UI, Arial or Tahoma font here: the overlays' text is drawn in the generic sans serif");
+        return Gdiplus::FontFamily::GenericSansSerif();
+    }();
+    return f;
+}
+
 // rekordbox's main window: its largest visible top-level window titled "rekordbox" (as badge_view_win.cpp).
 HWND mainWindow() {
     struct Find { HWND best; LONG area; } f{nullptr, 0};
@@ -36,6 +57,17 @@ HWND mainWindow() {
         },
         (LPARAM)&f);
     return f.best;
+}
+
+// The overlays can't be shown now: rekordbox's window is minimised, or (under Wine) another window has the user's
+// attention. On Windows a layered window owned by the main window sits right above it, under whatever else is in
+// front. Under Wine it is an unmanaged X11 window, which stays above every other window on the screen: over
+// rekordbox's own dialogs, the tool windows and other programs. There the overlays are only shown while the main
+// window is the foreground one.
+bool hiddenNow(HWND host) {
+    if (IsIconic(host)) return true;
+    static const bool wine = GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version") != nullptr;
+    return wine && GetForegroundWindow() != host;
 }
 
 double scaleOf(HWND h) {
@@ -163,7 +195,7 @@ void drawMarks(Gdiplus::Graphics& g) {
     Color blue = rgb(0.16, 0.47, 0.92), orange = rgb(1, 0.55, 0.1);
     // a knob's angle in degrees for GDI+ (clockwise from 3 o'clock): 7 o'clock at 0, 5 o'clock at 127
     auto angle = [](double v) { return (float)(-135 + 270 * v / 127.0 - 90); };
-    FontFamily family(L"Segoe UI");
+    const FontFamily* family = uiFont();
     for (int d = 0; d < 4; d++) {  // CFX knobs, as rekordbox draws its mixer's knobs
         Rect r = g_marks.cfxKnob[d];
         int val = g_marks.cfxValue[d];
@@ -182,7 +214,7 @@ void drawMarks(Gdiplus::Graphics& g) {
         g.DrawLine(&pointer, (float)(cx + cos(a) * rad * 0.55), (float)(cy + sin(a) * rad * 0.55), (float)(cx + cos(a) * (rad - 0.5)),
                    (float)(cy + sin(a) * (rad - 0.5)));
         Rect lr = g_marks.cfxLabel[d];
-        Font font(&family, 8.5f, FontStyleBold, UnitPixel);
+        Font font(family, 8.5f, FontStyleBold, UnitPixel);
         StringFormat center;
         center.SetAlignment(StringAlignmentCenter);
         center.SetLineAlignment(StringAlignmentCenter);
@@ -223,14 +255,16 @@ void drawMarks(Gdiplus::Graphics& g) {
 constexpr float kGaugeW = 150, kGaugeH = 220;
 constexpr float kTrackX = 44, kTrackTop = 56, kTrackLen = 100;
 Layer g_gauge[2];
+Layer g_loop[4];              // the decks' loop labels
+std::string g_loopDrawn[4];   // as drawn, "" hidden
 flx4ui::TempoGauge g_gaugeDrawn[2];  // as drawn, and where (the layer's own position)
 bool g_gaugeUp[2];
 
 // Up to two lines: the first bold.
 void gaugeText(Gdiplus::Graphics& g, const std::string& text, float x, float y, const Gdiplus::Color& color) {
     using namespace Gdiplus;
-    FontFamily family(L"Segoe UI");
-    Font bold(&family, 11, FontStyleBold, UnitPixel), regular(&family, 11, FontStyleRegular, UnitPixel);
+    const FontFamily* family = uiFont();
+    Font bold(family, 11, FontStyleBold, UnitPixel), regular(family, 11, FontStyleRegular, UnitPixel);
     SolidBrush brush(color);
     std::wstring all = wide(text);
     size_t nl = all.find(L'\n');
@@ -250,11 +284,11 @@ void drawGauge(Gdiplus::Graphics& g, const flx4ui::TempoGauge& t) {
     roundedRect(edge, 1, 1, kGaugeW - 2, kGaugeH - 2, 7);
     Pen edgePen(t.caught ? blue : orange, 2);
     g.DrawPath(&edgePen, &edge);
-    FontFamily family(L"Segoe UI");
+    const FontFamily* family = uiFont();
     StringFormat center;
     center.SetAlignment(StringAlignmentCenter);
     SolidBrush whiteBrush(white), greyBrush(grey), orangeBrush(orange), blueBrush(blue);
-    Font title(&family, 12, FontStyleBold, UnitPixel), mark(&family, 12, FontStyleRegular, UnitPixel), hint(&family, 10.5f, FontStyleRegular, UnitPixel);
+    Font title(family, 12, FontStyleBold, UnitPixel), mark(family, 12, FontStyleRegular, UnitPixel), hint(family, 10.5f, FontStyleRegular, UnitPixel);
     std::wstring head = wide(t.title);
     g.DrawString(head.c_str(), -1, &title, RectF(6, 9, kGaugeW - 12, 16), &center, &whiteBrush);
     // the track, "−" (slower) at its top end, "+" at its bottom end, a tick at its middle (0 %)
@@ -310,7 +344,7 @@ static flx4ui::Rect g_decks[4];  // where the decks are (setMixerMarks), for the
 void toast(int side, const std::string& titleText, const std::string& detailText, int deck) {
     using namespace Gdiplus;
     HWND host = mainWindow();
-    if (!host || IsIconic(host) || side < 0 || side > 1) return;
+    if (!host || hiddenNow(host) || side < 0 || side > 1) return;
     Layer& t = g_toast[side];
     if (!t.ensure(host)) return;
     double s = scaleOf(host);
@@ -332,10 +366,10 @@ void toast(int side, const std::string& titleText, const std::string& detailText
         roundedRect(edge, 1, 1, lw - 2, lh - 2, 7);
         Pen pen(rgb(0.16, 0.47, 0.92), 2);
         g.DrawPath(&pen, &edge);
-        FontFamily family(L"Segoe UI");
+        const FontFamily* family = uiFont();
         StringFormat center;
         center.SetAlignment(StringAlignmentCenter);
-        Font big(&family, 24, FontStyleBold, UnitPixel), little(&family, 12, FontStyleRegular, UnitPixel);
+        Font big(family, 24, FontStyleBold, UnitPixel), little(family, 12, FontStyleRegular, UnitPixel);
         SolidBrush white(Color(255, 255, 255, 255)), grey(rgb(0.75, 0.75, 0.75));
         std::wstring title = wide(titleText), detail = wide(detailText);
         g.DrawString(title.c_str(), -1, &big, RectF(8, 10, lw - 16, 34), &center, &white);
@@ -362,7 +396,7 @@ void toast(int side, const std::string& titleText, const std::string& detailText
 void setMixerMarks(const MixerMarks& m) {
     for (int d = 0; d < 4; d++) g_decks[d] = m.deck[d];
     HWND host = mainWindow();
-    bool on = host && m.shown && !IsIconic(host);
+    bool on = host && m.shown && !hiddenNow(host);
     std::vector<int> drawn{on};
     Rect area{};
     auto unite = [&](Rect r) {
@@ -418,7 +452,7 @@ void setMixerMarks(const MixerMarks& m) {
 void setTempoGauge(int side, const TempoGauge& t) {
     if (!t.shown && !g_gaugeUp[side]) return;  // (the usual case: nothing to do)
     HWND host = mainWindow();
-    if (!t.shown || !host || IsIconic(host)) {
+    if (!t.shown || !host || hiddenNow(host)) {
         g_gauge[side].hide();
         g_gaugeUp[side] = false;
         return;
@@ -453,6 +487,57 @@ void setTempoGauge(int side, const TempoGauge& t) {
         drawGauge(g, t);
     }
     delete bmp;
+    l.alpha = 255;
+    l.show(x, y);
+}
+
+void setLoopLabel(int deck, const std::string& text) {
+    using namespace Gdiplus;
+    if (deck < 0 || deck > 3 || (text.empty() && g_loopDrawn[deck].empty())) return;  // (the usual case: nothing to do)
+    HWND host = mainWindow();
+    Layer& l = g_loop[deck];
+    if (text.empty() || !host || hiddenNow(host)) {
+        l.hide();
+        g_loopDrawn[deck].clear();
+        return;
+    }
+    if (!l.ensure(host)) return;
+    double s = scaleOf(host);
+    const float lw = 190, lh = 26;
+    int w = (int)lround(lw * s), h = (int)lround(lh * s);
+    RECT cr;
+    GetClientRect(host, &cr);
+    POINT o{0, 0};
+    ClientToScreen(host, &o);
+    // At the deck's top, else (two decks on screen) over its side's half, clear of the toasts; deck 3's under deck 1's
+    int x = o.x + (int)lround(cr.right * (deck & 1 ? 0.75 : 0.25)) - w / 2;
+    int y = o.y + (int)lround(cr.bottom * 0.6 * 0.6) - h / 2 - (int)lround((deck < 2 ? 100 : 68) * s);
+    if (g_decks[deck].w > 0) {
+        Rect d = g_decks[deck];
+        x = (int)lround((d.x + d.w / 2.0) * s) - w / 2, y = (int)lround((d.y + 12) * s);
+    }
+    if (text == g_loopDrawn[deck] && l.w == w && l.h == h && l.x == x && l.y == y && IsWindowVisible(l.wnd)) return;
+    Bitmap* bmp = l.canvas(w, h);
+    if (!bmp) return;
+    {
+        Graphics g(bmp);
+        g.SetSmoothingMode(SmoothingModeAntiAlias);
+        g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
+        g.ScaleTransform((REAL)s, (REAL)s);
+        GraphicsPath box;
+        roundedRect(box, 0, 0, lw, lh, 6);
+        SolidBrush fill(rgb(1, 0.55, 0.1)), ink(rgb(0.08, 0.08, 0.08));
+        g.FillPath(&fill, &box);
+        const FontFamily* family = uiFont();
+        Font font(family, 13, FontStyleBold, UnitPixel);
+        StringFormat center;
+        center.SetAlignment(StringAlignmentCenter);
+        center.SetLineAlignment(StringAlignmentCenter);
+        std::wstring t = wide(text);
+        g.DrawString(t.c_str(), -1, &font, RectF(4, 0, lw - 8, lh), &center, &ink);
+    }
+    delete bmp;
+    g_loopDrawn[deck] = text;
     l.alpha = 255;
     l.show(x, y);
 }

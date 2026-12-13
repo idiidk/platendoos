@@ -11,7 +11,7 @@ device your computer sees: a USB turntable, an audio interface with a turntable 
 
 It uses rekordbox's own **INPUT THROUGH** mode of a deck (what THROUGH in the DVS deck menu does), so:
 
-- the deck's display says **INPUT THROUGH**; on a Mac it shows the input's **tempo** instead, with **AUTO** and
+- the deck shows the input's **tempo** instead of **INPUT THROUGH** (on Windows with rekordbox 7.2.20 and 7.3.0; with 7.2.19 it still says INPUT THROUGH), with **AUTO** and
   **TAP** under it, like rekordbox's own decks 3 and 4 with an external input,
 - rekordbox reads the tempo from what comes in, for the Beat FX,
 - the deck's own track, if one is loaded, is silent meanwhile.
@@ -26,7 +26,7 @@ It uses rekordbox's own **INPUT THROUGH** mode of a deck (what THROUGH in the DV
 3. The first time, macOS asks whether rekordbox may use the **microphone**. Say yes: that permission covers every
    audio input.
 
-Deck 1 now plays the turntable through its channel and shows its tempo (INPUT THROUGH on Windows).
+Deck 1 now plays the turntable through its channel and shows its tempo.
 
 **Two devices of the same make** have the same name. Write `USB AUDIO CODEC #2` for the second one, or use the
 devices' UIDs: the log lists every input with its UID (the command file `command-linein` with the word `list` in it,
@@ -66,7 +66,35 @@ a Mac the deck shows it in the middle of the jog, where the track's tempo would 
   the record within a few seconds.
 - **TAP**: tap the tempo in (or SHIFT + headphone CUE on a controller); hold TAP to go back to AUTO.
 
-On Windows the deck still says INPUT THROUGH and shows no tempo; the Beat FX follow the input there too.
+On Windows the deck shows it the same way with rekordbox 7.2.20 and 7.3.0 (tried under Wine, not yet on a PC). With
+7.2.19 the deck still says INPUT THROUGH and shows no tempo until that build's addresses are checked; the Beat FX follow
+the input there too, and so do the loops below.
+
+## Looping the input
+
+With a DDJ-FLX4 and [flx4](./flx4), the loop buttons loop what the deck's input plays, as they loop a track:
+
+| Press | What it does |
+|---|---|
+| **LOOP IN**, then **LOOP OUT** | Loops what was played in between. |
+| **4 BEAT** | Loops the 4 beats from here. While a loop plays: leaves it. |
+| **CUE/LOOP CALL <** / **>** | Halves / doubles the loop. |
+| **SHIFT + 4 BEAT** (RELOOP/EXIT) | Leaves the loop; pressed again, goes back into it. |
+
+- **The record keeps playing** under the loop, like slip mode: leaving the loop is back at the live input.
+- With the deck's **QUANTIZE** on, LOOP OUT makes the loop a whole number of beats (or a half or a quarter beat), counted from
+  where LOOP IN was pressed. The tempo is the one rekordbox detects (AUTO), measured more exactly than its whole BPM. A
+  tempo tapped in with TAP isn't used for loops.
+- While a loop is on, an orange label on the deck says so with its length, and the controller's LOOP IN and LOOP OUT
+  lights blink.
+- The longest loop is about 47 seconds (at 44.1 kHz). RELOOP works until the input since has replaced the recording, at least
+  about as long again.
+- 4 BEAT needs the tempo: just after the record starts it may say *NO TEMPO YET*. On Windows the tempo comes from the same
+  detection, for rekordbox 7.2.20 and 7.3.0; with 7.2.19 it isn't known yet (4 BEAT says *NO TEMPO*, LOOP IN / LOOP OUT
+  aren't quantized).
+- New, and not yet tried with a controller and a turntable. On Windows it ran in rekordbox 7.3.0 under Wine on Linux with a
+  drum loop as the input, from the test commands instead of the buttons: rekordbox found 120 and 133 BPM, and 4 BEAT
+  and LOOP IN / LOOP OUT made loops of whole beats.
 
 ## Options
 
@@ -79,6 +107,7 @@ On Windows the deck still says INPUT THROUGH and shows no tempo; the Beat FX fol
 | `linein_1_gain` … `linein_4_gain` | `0` | Gain in dB on the input, -24 to 24. |
 | `linein_empty` | `1` | A deck plays its input only while no track is loaded on it. `0`: always. |
 | `linein_extra_ms` | `0` | Latency to add, for an input whose audio arrives unevenly. |
+| `linein_loop` | `1` | `0`: the loop buttons don't loop the input (saves 32 MB of memory per deck that plays one). |
 | `linein_log` | `0` | `1`: every 10 s per deck, the input's clock against the engine's, the distance kept, the level. |
 
 Everything applies within a second or two of changing it; no restart.

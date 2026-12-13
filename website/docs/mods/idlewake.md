@@ -1,9 +1,16 @@
-# idlewake <span class="pd-tag">mac</span>
+# idlewake
 
 Less work while nothing plays: three things rekordbox keeps doing around the clock now rest until there is
 something to do.
 
-<ModInfo name="idlewake" platform="mac" group="Quieter in the background" />
+<ModInfo name="idlewake" group="Quieter in the background" />
+
+On Windows it is off by default until it has been tried on a PC: `idlewake=1` switches it on. It has run in
+rekordbox 7.3.0 under Wine on Linux for about a quarter of an hour: the meters' timers and the silent channels rested,
+a channel's meter still moved with an input and fell back to zero after it, and `idlewake_check` counted 146,000
+skipped blocks that left the measurement as it was and none that changed it. Not yet on a PC. The MIDI part needs a
+controller and was only checked in a test that runs rekordbox's own code. (CPU under Wine was the same with and
+without it: Wine's own drawing outweighs it there, which says nothing about Windows.)
 
 ## Why
 
@@ -41,7 +48,7 @@ a second earlier or later than it would have.
 
 | Option | Default | What it does |
 |---|---|---|
-| `idlewake` | `1` | `0` switches the mod off (restart). |
+| `idlewake` | `1` (Windows: `0`) | `0` switches the mod off, `1` on (restart). |
 | `idlewake_midi` | `1` | `0`: the MIDI output thread wakes every millisecond again. |
 | `idlewake_meters` | `1` | `0`: level meters restart their timer on every frame again. |
 | `idlewake_envelope` | `1` | `0`: silent channels are measured again. |

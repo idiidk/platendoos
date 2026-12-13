@@ -1,6 +1,4 @@
-// mac-only: an AppKit notification rekordbox listens to for every window, and two call sites of the mac binary; leave
-// it out of a Windows build.
-// relayout: two things rekordbox does again and again while its window is laid out.
+// relayout: three things rekordbox does again and again while its window is laid out.
 //
 // 1. It lays out its whole main window whenever *any* window is put on a screen: a pop-up menu, a drop-down, a
 //    tooltip, Preferences. Its NSWindowListener observes NSWindowDidChangeScreenNotification for all windows
@@ -27,15 +25,26 @@
 //    Here a panel of the classes below that isn't showing skips its resized() or lookAndFeelChanged() and does it
 //    when it is about to be seen: at its next paint, when it is made visible, when one of the two is called again
 //    while it shows, or by the tick below (at most 0.1 s later, for a panel that shows without being painted).
+//
+// Windows: part 3 only, the same code (JUCE's Component, rekordbox's panels). MSVC's vtables have one destructor
+// slot where mac has two and no virtual-base word before the slots, so juce::Component's four slots are +0x60
+// (visibilityChanged), +0xc0 (lookAndFeelChanged), +0xf0 (paint), +0x138 (resized) in all seven classes (the table's
+// "vt:" lines). A class's slots are swapped only where each holds the table's address of the method it should (the
+// class's own, or juce::Component's for the two it inherits); a build whose table lacks one leaves that class alone.
+// Part 1 is AppKit's (relayout_mac.mm). Part 2 is macOS only: its cost there was CoreGraphics (each image a bitmap
+// context, freeing one walks CoreGraphics' list of all of them); rekordbox for Windows makes the same images with JUCE 8's
+// Direct2D images, which have no such list, and it was not measured there. Not yet run on a Windows PC: off there
+// until relayout=1 (.untested).
 //   config: relayout=0 to disable; relayout_hidden=0 lays hidden panels out as rekordbox does;
 //   relayout_log=1 logs how many buttons kept their images; relayout_check=1 (for
 //   testing) renders them all the same and logs every button whose new images differ from the ones it would have kept
-#import <AppKit/AppKit.h>
 #include "../core/rbmod.h"
-#include <objc/runtime.h>
+#include <stdio.h>
+#include <string.h>
 #include <mutex>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 using namespace rbm;
@@ -49,28 +58,23 @@ const Setting log{"relayout_log", false, {.label = "Log each layout pass", .debu
 
 static volatile bool g_on = true;
 
+#ifndef _WIN32
+// ---- 1: other windows' screen changes (relayout_mac.mm) -------------------------------------------------------------
+
 static const Addr A_mainComponent{"__ZN13MainComponent11getInstanceEv"};
 static const Addr A_getPeer{"__ZNK4juce9Component7getPeerEv"};
 static const Addr A_windowNumber{"__ZN9OSXHelper15getWindowNumberEPN4juce13ComponentPeerE"};  // -1: no window
 
-static IMP g_origScreen;
-static int g_skipped;
 static unsigned g_screens;  // counts changes of the displays, or of the main window's screen or scale
 
-// Main thread (AppKit posts the notification where the window changed).
-static void windowDidChangeScreen(id self, SEL cmd, NSNotification* note) {
-    if (g_on && [note.object isKindOfClass:[NSWindow class]]) {
-        void* main = at<void* (*)()>(A_mainComponent)();
-        void* peer = main ? at<void* (*)(void*)>(A_getPeer)(main) : nullptr;
-        int number = peer ? at<int (*)(void*)>(A_windowNumber)(peer) : -1;
-        if (number >= 0 && number != (int)[(NSWindow*)note.object windowNumber]) {
-            if (!g_skipped++) logf("relayout: another window's screen change no longer lays out the main window");
-            return;
-        }
-    }
-    g_screens++;  // the main window on another screen: another scale, maybe
-    ((void (*)(id, SEL, NSNotification*))g_origScreen)(self, cmd, note);
+// The main window's number (-1: none). Main thread.
+static int mainWindowNumber() {
+    void* main = at<void* (*)()>(A_mainComponent)();
+    void* peer = main ? at<void* (*)(void*)>(A_getPeer)(main) : nullptr;
+    return peer ? at<int (*)(void*)>(A_windowNumber)(peer) : -1;
 }
+// relayout_mac.mm: part 1 (false: rekordbox's NSWindowListener not found, left as it is: then nothing else either)
+bool relayoutWatchScreens(volatile bool* on, unsigned* screens, int (*mainWindowNumber)());
 
 // ---- 2: button images -----------------------------------------------------------------------------------------------
 
@@ -145,7 +149,7 @@ static std::vector<uint8_t> pixelsOf(void* drawableImage) {
 // CustomTextButton::setDrawable -> createImage (its only caller): after it, note what the images were made from.
 extern "C" void rbm_hook_ctb_images(void* button, const void* drawable, const void* drawableOn) {
     RBM_ORIG(ctb_images, void (*)(void*, const void*, const void*))(button, drawable, drawableOn);
-    if (![NSThread isMainThread]) return;
+    if (!plat::isMainThread()) return;
     if (g_made.size() > 20000) g_made.clear();  // (buttons that are gone stay in it: start over now and then)
     g_made[button] = stateOf(button);
     g_rendered++;
@@ -154,7 +158,7 @@ extern "C" void rbm_hook_ctb_images(void* button, const void* drawable, const vo
 // CustomTextButton::setDrawablePosition -> setDrawable(copies of its own two drawables): the position is stored by
 // then. Left out when the images there are the ones made from exactly this.
 extern "C" void rbm_hook_ctb_position(void* button, const void* drawable, const void* drawableOn) {
-    if (g_on && [NSThread isMainThread]) {
+    if (g_on && plat::isMainThread()) {
         auto it = g_made.find(button);
         if (it != g_made.end() && it->second == stateOf(button)) {
             g_kept++;
@@ -170,6 +174,8 @@ extern "C" void rbm_hook_ctb_position(void* button, const void* drawable, const 
     }
     RBM_ORIG(ctb_position, void (*)(void*, const void*, const void*))(button, drawable, drawableOn);
 }
+#endif  // !_WIN32
+// windows-optional: ctb_position ctb_images   (part 2 is macOS only)
 
 // ---- 3: hidden panels ------------------------------------------------------------------------------------------------
 
@@ -312,7 +318,54 @@ template <int C> static bool installLazy() {
     if (ok && (k.defer & kLookAndFeel)) ok = patchSlot(&vt[k.lookAndFeel / 8], (void*)&lazyLookAndFeel<C>);
     return ok;
 }
+#ifndef _WIN32
 template <int... C> static bool installAllLazy(std::integer_sequence<int, C...>) { return (installLazy<C>() & ...); }
+#else
+// Windows: what each class's swapped slots hold before the swap: its own method or juce::Component's (both of which are
+// separate functions there, "ret 0"), by the table's addresses (tools/win/verify/rekordbox-<build>.add). Optional:
+// a class whose functions the table lacks, or whose slots hold anything else, is left as rekordbox has it.
+#define FN(var, sym) static const Addr var{sym, intptr_t(0), ""}
+FN(A_compVisibility, "__ZN4juce9Component17visibilityChangedEv");
+FN(A_compPaint, "__ZN4juce9Component5paintERNS_8GraphicsE");
+FN(A_visSamplerSlot, "__ZN18SamplerControlComp17visibilityChangedEv");
+FN(A_paintSamplerSlot, "__ZN18SamplerControlComp5paintERN4juce8GraphicsE");
+FN(A_lafSamplerSlot, "__ZN18SamplerControlComp18lookAndFeelChangedEv");
+FN(A_paintSamplerPanel, "__ZN19SamplerControlPanel5paintERN4juce8GraphicsE");
+FN(A_resizedSamplerPanel, "__ZN19SamplerControlPanel7resizedEv");
+FN(A_visLighting, "__ZN6djplay20LightingControlPanel17visibilityChangedEv");
+FN(A_paintLighting, "__ZN6djplay20LightingControlPanel5paintERN4juce8GraphicsE");
+FN(A_resizedLighting, "__ZN6djplay20LightingControlPanel7resizedEv");
+FN(A_resizedUserPads, "__ZN6djplay11UserPadView7resizedEv");
+FN(A_paintHotCue, "__ZN6djplay10HotCueComp5paintERN4juce8GraphicsE");
+FN(A_lafHotCue, "__ZN6djplay10HotCueComp18lookAndFeelChangedEv");
+FN(A_visGridView, "__ZN6djplay13GridViewPanel17visibilityChangedEv");
+FN(A_paintGridView, "__ZN6djplay13GridViewPanel5paintERN4juce8GraphicsE");
+FN(A_lafGridView, "__ZN6djplay13GridViewPanel18lookAndFeelChangedEv");
+FN(A_visPlayCue, "__ZN6djplay12PlayCuePanel17visibilityChangedEv");
+FN(A_paintPlayCue, "__ZN6djplay12PlayCuePanel5paintERN4juce8GraphicsE");
+FN(A_lafPlayCue, "__ZN6djplay12PlayCuePanel18lookAndFeelChangedEv");
+#undef FN
+struct LazyFns { const Addr &visibility, &paint, &deferred; };  // in g_lazy's order; deferred: the slot `defer` names
+static const LazyFns g_lazyFns[] = {
+    {A_visSamplerSlot, A_paintSamplerSlot, A_lafSamplerSlot}, {A_compVisibility, A_paintSamplerPanel, A_resizedSamplerPanel},
+    {A_visLighting, A_paintLighting, A_resizedLighting},      {A_compVisibility, A_compPaint, A_resizedUserPads},
+    {A_compVisibility, A_paintHotCue, A_lafHotCue},           {A_visGridView, A_paintGridView, A_lafGridView},
+    {A_visPlayCue, A_paintPlayCue, A_lafPlayCue},
+};
+static_assert(sizeof g_lazyFns / sizeof *g_lazyFns == kLazyClasses);
+static bool slotsAsExpected(int c) {
+    const LazyClass& k = g_lazy[c];
+    const LazyFns& f = g_lazyFns[c];
+    const Offset& deferred = k.defer & kResized ? k.resized : k.lookAndFeel;
+    if (!k.vtable || !f.visibility || !f.paint || !f.deferred) return false;
+    void** vt = (void**)(at<char*>(k.vtable) + 0x10);
+    return vt[k.visibility / 8] == at<void*>(f.visibility) && vt[k.paint / 8] == at<void*>(f.paint) && vt[deferred / 8] == at<void*>(f.deferred);
+}
+// The classes whose slots were swapped, as bits (1 << class).
+template <int... C> static int installCheckedLazy(std::integer_sequence<int, C...>) {
+    return ((slotsAsExpected(C) && installLazy<C>() ? 1 << C : 0) | ...);
+}
+#endif
 
 static void* componentAt(const std::vector<int>& path) {
     void* c = nullptr;
@@ -396,11 +449,15 @@ static void tick() {  // main thread, every 0.1 s
         deferred[c] = g_lazy[c].deferred, caught[c] = g_lazy[c].caughtUp;
     }
     if (log && !line.empty()) logf("relayout: hidden panels: %s", line.c_str());
+#ifndef _WIN32
     if (kept == g_kept && rendered == g_rendered) return;
     if (opt::check.integer()) logf("relayout: check: %d buttons rendered again came out the same, %d different (since launch)", g_same, g_differ);
     else if (log) logf("relayout: %d buttons kept their images, %d rendered", g_kept - kept, g_rendered - rendered);
     else if (!kept && g_kept) logf("relayout: buttons that didn't change keep their images in a layout pass");
     kept = g_kept, rendered = g_rendered;
+#else
+    (void)kept, (void)rendered;
+#endif
 }
 
 // The window's sidebar area this mod is shown in (core/settings.h: the first declaration of an area counts).
@@ -408,14 +465,21 @@ namespace { const rbm::settings::Area kArea{"speed", "Speed",
     "A quicker window and less work in the background.",
     "<path d=\"M9 1.5 3.5 9H8l-1 5.5L12.5 7H8z\"/>", 70}; }
 
-RBM_MOD({.name = "relayout", .init = [] {
-             Method m = class_getInstanceMethod(objc_getClass("NSWindowListener"), @selector(windowDidChangeScreen:));
-             if (!m) return logf("relayout: rekordbox's NSWindowListener not found, left as it is");
-             g_origScreen = method_setImplementation(m, (IMP)windowDidChangeScreen);
-             for (NSNotificationName name in @[NSApplicationDidChangeScreenParametersNotification, NSWindowDidChangeBackingPropertiesNotification])
-                 [[NSNotificationCenter defaultCenter] addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification*) { g_screens++; }];
-             if (!installAllLazy(std::make_integer_sequence<int, kLazyClasses>{})) logf("relayout: a hidden panel's methods could not be replaced");
-         }, .tick = tick, .enabled = &g_on,
+static void init() {
+#ifndef _WIN32
+    if (!relayoutWatchScreens(&g_on, &g_screens, mainWindowNumber)) return;
+    if (!installAllLazy(std::make_integer_sequence<int, kLazyClasses>{})) logf("relayout: a hidden panel's methods could not be replaced");
+#else
+    int done = installCheckedLazy(std::make_integer_sequence<int, kLazyClasses>{});
+    std::string left;
+    for (int c = 0; c < kLazyClasses; c++)
+        if (!(done >> c & 1)) left += std::string(left.empty() ? "" : ", ") + g_lazy[c].name;
+    if (left.empty()) logf("relayout: hidden panels wait with their layout until they show (%d kinds)", kLazyClasses);
+    else logf("relayout: hidden panels wait with their layout until they show, except %s (this build's table lacks them, or their slots differ): laid out as rekordbox does", left.c_str());
+#endif
+}
+
+RBM_MOD({.name = "relayout", .init = init, .tick = tick, .enabled = &g_on,
          .title = "Lighter layout",
          .about = "Menus and Preferences open sooner and resizing is smoother: rekordbox no longer lays out what isn't showing.",
-         .area = "speed", .order = 30});
+         .area = "speed", .order = 30, .untested = "win"});

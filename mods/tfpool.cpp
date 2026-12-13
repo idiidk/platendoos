@@ -14,6 +14,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <new>
 #include <map>
 #include <thread>
 #include <tuple>
@@ -131,13 +132,14 @@ extern "C" Model* rbm_hook_tf_model2(Model* m, const std::string& path, bool a, 
 }
 
 // windows-optional: tf_madmom
-#if defined(__aarch64__) || (defined(__APPLE__) && defined(__x86_64__))
 // Warm-up. The first beat detection after a launch also loads the model (~1.3 s) and has TensorFlow optimise the graph on
 // its first run (another ~1 s), so the first track loaded gets its grid ~2 s later than the rest. madmom's call (its two
 // model paths, the sample rate and the flag that picks the model; madmom::analyze(String, String, float* L, float* R, int,
 // long long frames, bool) -> a result in memory: through x8, on x86_64 a pointer in rdi) is noted in a file, and at
 // the next launch it runs once in the background on a few seconds of quiet noise, once for each model: that leaves
 // loaded, already optimised models in the pool.
+// Windows: the same (tools/win/verify/rekordbox-<build>.add: madmom::analyze and its one call, in the json overload).
+// A build whose table lacks the call notes nothing, so it has no warm-up (7.2.19 until it is verified there).
 static std::string warmupFile() { return plat::configDir() + "/tfpool_warmup.txt"; }
 static std::atomic<bool> g_noted{false};
 
@@ -187,6 +189,9 @@ _rbm_hook_tf_madmom:
 // Intel Macs: the result pointer is the first argument (rdi; returned in rax), the Strings are pointers to the
 // caller's copies (rsi, rdx; the caller destroys them), L and R in rcx and r8, the rate in r9d, the frame count and
 // the flag on the stack (7.2.19 and 7.2.20, AnalyzeJobBeatDetector's madmom::analyze overload): a plain C hook.
+// Windows: the same C hook. MSVC passes the result pointer in rcx, the Strings by address in rdx and r8 (copies the
+// caller made; madmom::analyze destroys them itself, so the hook hands the same two on and destroys nothing), L in r9,
+// R, the rate, the frame count and the flag on the stack.
 extern "C" void* rbm_hook_tf_madmom(void* result, const JStr* a, const JStr* b, float* L, float* R, int rate,
                                     long long frames, bool flag) {
     rbm_tf_note(a, b, L, R, rate, frames, flag);
@@ -235,16 +240,23 @@ static void warmUp() {
         // The flag picks the model: true the first path's (model7), false the second's (model8); rekordbox picks per track.
         typedef MadmomResult (*Fn)(const JStr*, const JStr*, float*, float*, int, long long, bool);
         for (bool flag : {lines[3] == "1", lines[3] != "1"}) {
+#ifdef _WIN32
+            // (MSVC: the Strings are passed by address and madmom::analyze destroys them: made in raw storage, never
+            // destroyed here. Its result, a std::vector of 24 bytes, comes back through the pointer in rcx.)
+            alignas(JStr) char aBuf[sizeof(JStr)], bBuf[sizeof(JStr)];
+            JStr* a = new (aBuf) JStr(lines[0].c_str());
+            JStr* b = new (bBuf) JStr(lines[1].c_str());
+            auto* res = new MadmomResult();  // kept: its contents aren't ours to free
+            *res = at<Fn>(A_madmom)(a, b, L.data(), R.data(), rate, frames, flag);
+#else
             JStr a(lines[0].c_str()), b(lines[1].c_str());
             auto* res = new MadmomResult();  // kept: its contents aren't ours to free
             *res = at<Fn>(A_madmom)(&a, &b, L.data(), R.data(), rate, frames, flag);
+#endif
         }
         logf("tfpool: warmed up in %.2fs (%d models loaded)", now() - t0, g_loaded);
     }).detach();
 }
-#else
-static void warmUp() {}
-#endif
 
 // The window's sidebar area this mod is shown in (core/settings.h: the first declaration of an area counts).
 namespace { const rbm::settings::Area kArea{"speed", "Speed",

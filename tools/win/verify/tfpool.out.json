@@ -1,0 +1,9 @@
+[
+ {
+  "item": "tf_madmom",
+  "kind": "hook",
+  "verdict": "unknown",
+  "confidence": "low",
+  "why": "tfpool's warm-up (2026-12-13): not checked in 7.2.19 (its exe wasn't at hand); until it is, 7.2.19 notes no model paths and has no warm-up (the hook is windows-optional). v2.out.json: madmom::analyze 0x141293f70 is called from the json overload 0x141294100. In 7.2.20 the site is 0x141318f7c -> 0x1413187e0, 7.3.0 0x1413420ac -> 0x141341910 (tools/win/verify/rekordbox-<build>.add): after two juce::String copy constructors into [rbp+0x20] / [rbp+0x28], 'mov byte [rsp+0x38],r14b; ... mov [rsp+0x20],rbx; mov r9,rdi; mov r8,rsi; mov rdx,rax; lea rcx,[rsp+0x50]; call madmom::analyze', then 'cmp r12d,0xac44'. Look for the same call in 7.2.19's json overload"
+ }
+]

@@ -292,11 +292,14 @@ Any other value of the last three counts as their default.
 
 ## Platform notes
 
-- Runs on both. On Windows it was tested writing 220 cues; the Claude Code option builds there but hadn't been run
-  on Windows yet.
+- Runs on both. On Windows it was tested writing 220 cues. The Claude Code option ran in rekordbox 7.3.0 under Wine
+  on Linux on 2026-12-13, with a stand-in `claude.cmd` that gives canned answers: found in `%APPDATA%\npm`, started
+  through cmd.exe, its model list and answers read; not yet with the real Claude Code on a PC.
 - The layout, memory cues, the rulesets and **No model** (0.6.0) were tested on the Mac in rekordbox: writing hot
-  and memory cues, **Replace existing cues**, **Undo write**, and the rulesets on four tracks. On Windows they build
-  but haven't been run yet.
+  and memory cues, **Replace existing cues**, **Undo write**, and the rulesets on four tracks. On Windows **No model**
+  with a ruleset (build cues 8 bars early, intro on the drums, outro 32 bars from the end, one memory cue) wrote 7
+  cues to a track and **Undo write** took them out again, in rekordbox 7.3.0 under Wine on Linux (2026-12-13); not
+  yet on a PC.
 - Analysing per stem needs [betterstems](./betterstems) and its model; without it the window says so and uses three
   bands of the mix.
 

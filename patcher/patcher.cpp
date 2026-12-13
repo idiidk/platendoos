@@ -82,17 +82,18 @@ FILE* openUtf8(const std::string& path, const char* mode) {
 #endif
 }
 
-// The config's lines, and the mods it turns off (<mod>=0, as core's modEnabled reads it).
-std::vector<std::string> readConfig() {
+// The config's lines (this computer's, or a portable copy's), and the mods it turns off (<mod>=0, as core's
+// modEnabled reads it).
+std::vector<std::string> readConfig(const std::string& path = configFile()) {
     {   // a config from before it had the .txt
         namespace fs = std::filesystem;
         std::error_code ec;
-        fs::path now = fs::u8path(configFile()), old = now;
+        fs::path now = fs::u8path(path), old = now;
         old.replace_extension();
         if (fs::exists(old, ec) && !fs::exists(now, ec)) fs::rename(old, now, ec);
     }
     std::vector<std::string> lines;
-    if (FILE* f = openUtf8(configFile(), "r")) {
+    if (FILE* f = openUtf8(path, "r")) {
         char line[1024];
         while (fgets(line, sizeof line, f)) {
             std::string s(line);
@@ -125,10 +126,11 @@ std::set<std::string> modsOff() {
     return off;
 }
 // Writes the choices: <mod>=0 for the mods turned off, <mod>=1 where the config had one off that is on now (and
-// for a mod that is off unless asked for, when it is ticked); every other line stays.
-bool saveChoices(const Options& o) {
+// for a mod that is off unless asked for, when it is ticked); every other line stays. path: this computer's config,
+// or a portable copy's (which starts with only these lines).
+bool saveChoices(const Options& o, const std::string& path = configFile()) {
     const std::set<std::string>& off = o.off;
-    std::vector<std::string> lines = readConfig();
+    std::vector<std::string> lines = readConfig(path);
     std::set<std::string> done;
     for (auto& l : lines) {
         std::string k = keyOf(l);
@@ -139,7 +141,6 @@ bool saveChoices(const Options& o) {
         if (!done.count(k) && !offUnlessAsked(k.c_str())) lines.push_back(k + "=0");  // (off anyway without a line)
     for (auto& m : gen::kMods)
         if (offUnlessAsked(m.name) && !off.count(m.name) && !done.count(m.name)) lines.push_back(std::string(m.name) + "=1");
-    std::string path = configFile();
     std::error_code ec;
     std::filesystem::create_directories(std::filesystem::u8path(path).parent_path(), ec);
     FILE* f = openUtf8(path, "w");
@@ -157,6 +158,8 @@ std::vector<std::string> g_steps;
 double g_progress = 0;
 std::string g_phase = "finding";  // finding, ready, working, done, failed, removed
 std::string g_error;
+std::string g_job = "install";    // what working / done / failed are about: install, uninstall, portable
+std::string g_made;               // the portable copy made last
 
 std::string checksJson(const std::vector<Check>& v) {
     using web::jsonStr;
@@ -176,6 +179,8 @@ void send() {
     j += ",\"build\":" + jsonStr(t.build) + ",\"tested\":" + b(t.tested) + ",\"supported\":" + b(t.supported);
     j += ",\"problem\":" + jsonStr(t.problem) + ",\"dest\":" + jsonStr(t.dest);
     j += std::string(",\"installed\":") + b(t.installed) + ",\"phase\":" + jsonStr(g_phase) + ",\"error\":" + jsonStr(g_error);
+    j += ",\"job\":" + jsonStr(g_job) + ",\"made\":" + jsonStr(g_made) + ",\"canPortable\":" + b(t.portable) +
+         ",\"portableProblem\":" + jsonStr(t.portableProblem);
     j += std::string(",\"flx4\":") + b(g_opt.flx4) + ",\"desktop\":" + b(g_opt.desktop);
     j += ",\"off\":[";
     for (auto it = g_opt.off.begin(); it != g_opt.off.end(); ++it) j += (it == g_opt.off.begin() ? "" : ",") + jsonStr(*it);
@@ -208,25 +213,32 @@ void refind(const std::string& phase) {
     });
 }
 
-void run(bool remove) {
+// job: install, uninstall, or portable (into folder).
+void run(const std::string& job, const std::string& folder = "") {
     g_phase = "working";
+    g_job = job;
     g_steps.clear();
     g_error.clear();
     g_progress = 0;
     send();
     Target t = g_target;
     Options o = g_opt;
-    background([t, o, remove] {
-        std::string err = remove ? uninstall(t, step) : install(t, o, step);
+    background([t, o, job, folder] {
+        bool remove = job == "uninstall", portable = job == "portable";
+        std::string made;
+        std::string err = remove ? uninstall(t, step) : portable ? makePortable(t, o, folder, step, &made) : install(t, o, step);
         if (err.empty() && !remove) {
-            bool ok = saveChoices(o);
+            std::string config = portable ? portableConfigFile(made) : configFile();
+            bool ok = saveChoices(o, config);
             std::string line = o.off.empty() ? "Every mod on" : std::to_string(o.off.size()) + (o.off.size() == 1 ? " mod" : " mods") + " turned off";
-            step(ok ? line + " (change it any time in the badge's window or the config)" : "Your mod choices couldn't be saved in " + configFile(), 1);
+            step(ok ? line + (portable ? " in the portable copy (its own config, in its data folder)" : " (change it any time in the badge's window or the config)")
+                    : "Your mod choices couldn't be saved in " + config, 1);
         }
         Target now = find();
-        onMain([err, remove, now] {
+        onMain([err, remove, now, made] {
             g_error = err;
             g_target = now;
+            if (!made.empty()) g_made = made;
             if (err.empty()) g_progress = 1;
             g_phase = !err.empty() ? "failed" : remove ? "removed" : "done";
             send();
@@ -250,9 +262,13 @@ void onMessage(const std::string& m) {
         if (web::jsonGet(m, "on") == "true") g_opt.off.clear();
         else for (auto& md : gen::kMods) g_opt.off.insert(md.name);
     } else if (cmd == "install" && !busy && g_target.supported) {
-        return run(false);
+        return run("install");
     } else if (cmd == "uninstall" && !busy && g_target.installed) {
-        return run(true);
+        return run("uninstall");
+    } else if (cmd == "portable" && !busy && g_target.portable) {
+        return pickFolder([](const std::string& folder) {
+            if (!folder.empty() && g_phase != "working" && g_phase != "finding") run("portable", folder);
+        });
     } else if (cmd == "again" && !busy) {
         g_steps.clear();
         g_error.clear();
@@ -261,7 +277,7 @@ void onMessage(const std::string& m) {
     } else if (cmd == "open") {
         launch(g_target);
     } else if (cmd == "reveal") {
-        reveal(g_target.dest);
+        reveal(g_job == "portable" && !g_made.empty() ? g_made : g_target.dest);
     } else if (cmd == "close") {
         if (g_phase != "working") quit();
         return;
@@ -277,7 +293,7 @@ void start() {
     refind("ready");
 }
 
-int cli(const std::string& cmd) {
+int cli(const std::string& cmd, const std::string& arg) {
     Target t = find();
     printf("platendoos patcher %s, %s edition\n", patcherVersion().c_str(), gen::kEdition);
     auto print = [](const char* head, const std::vector<Check>& v) {
@@ -292,20 +308,27 @@ int cli(const std::string& cmd) {
     printf("mods turned off:%s\n", offList.empty() ? " none" : offList.c_str());
     printf("destination: %s%s\n", t.dest.c_str(), t.installed ? " (installed)" : "");
     if (!t.problem.empty()) printf("problem: %s\n", t.problem.c_str());
+    printf("portable copy: %s\n", t.portable ? "can be made (--portable <folder>)" : t.portableProblem.c_str());
     if (cmd == "--check") return t.supported ? 0 : 1;
     Step step = [](const std::string& s, double p) { if (!s.empty()) printf("%3d%%  %s\n", (int)(p * 100), s.c_str()), fflush(stdout); };
     std::string err;
+    Options o;
+    o.off = modsOff();
+    if (const char* f = getenv("PLATENDOOS_FLX4")) o.flx4 = strcmp(f, "0") != 0;
     if (cmd == "--install") {
         if (!t.supported) return 1;
-        Options o;
-        o.off = modsOff();
-        if (const char* f = getenv("PLATENDOOS_FLX4")) o.flx4 = strcmp(f, "0") != 0;
         err = install(t, o, step);
         if (err.empty() && !saveChoices(o)) err = "the mod choices couldn't be saved in " + configFile();
+    } else if (cmd == "--portable" && !arg.empty()) {
+        if (!t.portable) return 1;
+        std::string made;
+        err = makePortable(t, o, arg, step, &made);
+        if (err.empty() && !saveChoices(o, portableConfigFile(made))) err = "the mod choices couldn't be saved in " + portableConfigFile(made);
+        if (err.empty()) printf("portable copy: %s\n", made.c_str());
     } else if (cmd == "--uninstall") {
         err = uninstall(t, step);
     } else {
-        printf("usage: --check | --install | --uninstall\n");
+        printf("usage: --check | --install | --uninstall | --portable <folder>\n");
         return 2;
     }
     if (!err.empty()) printf("failed: %s\n", err.c_str());

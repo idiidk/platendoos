@@ -66,7 +66,15 @@ NSPoint sideHalfOrigin(NSView* host, int side, NSSize size, NSView* self) {
 static RBMFlx4Toast* g_toast[2];
 static NSView* g_overlay;  // the mixer marks' view (RBMFlx4Mixer)
 static NSView* g_gauge[2];  // the tempo gauges (RBMFlx4Gauge)
+static NSView* g_loop[4];   // the decks' loop labels (RBMFlx4Loop)
 static flx4ui::Rect g_decks[4];  // where the decks are (setMixerMarks), for the toasts
+// Whether v is one of these views: they stay above rekordbox's own, in any order among themselves.
+static bool isOverlay(NSView* v) {
+    if (!v) return false;
+    for (NSView* o : {(NSView*)g_toast[0], (NSView*)g_toast[1], g_overlay, g_gauge[0], g_gauge[1], g_loop[0], g_loop[1], g_loop[2], g_loop[3]})
+        if (v == o) return true;
+    return false;
+}
 static int g_toastShown[2];  // counts showings, so a toast shown again isn't faded out by the one before
 
 namespace flx4ui {
@@ -248,8 +256,7 @@ void setTempoGauge(int side, const TempoGauge& gauge) {
         o = NSMakePoint(NSMaxX(d) - 10 - size.width, NSMidY(d) - size.height / 2);
     }
     NSRect frame = NSMakeRect(round(o.x), round(o.y), size.width, size.height);
-    NSView* top = host.subviews.lastObject;
-    bool onTop = v.superview == host && (top == v || top == g_gauge[1 - side] || top == g_overlay || top == g_toast[0] || top == g_toast[1]);
+    bool onTop = v.superview == host && isOverlay(host.subviews.lastObject);
     if (!onTop) {  // above rekordbox's own views, like the toast
         [v removeFromSuperview];
         [host addSubview:v positioned:NSWindowAbove relativeTo:nil];
@@ -394,8 +401,7 @@ void setMixerMarks(const MixerMarks& m) {
     g_marks = m;
     if (!g_overlay) g_overlay = [[RBMFlx4Mixer alloc] initWithFrame:NSZeroRect];
     NSRect frame = NSInsetRect(area, -12, -12);
-    NSView* top = host.subviews.lastObject;  // above rekordbox's own views (e.g. its browser), below a toast or gauge
-    if (g_overlay.superview != host || (top != g_overlay && top != g_toast[0] && top != g_toast[1] && top != g_gauge[0] && top != g_gauge[1])) {
+    if (g_overlay.superview != host || !isOverlay(host.subviews.lastObject)) {  // above rekordbox's own views (e.g. its browser), below a toast or gauge
         [g_overlay removeFromSuperview];
         [host addSubview:g_overlay positioned:NSWindowAbove relativeTo:nil];
     }
@@ -404,6 +410,58 @@ void setMixerMarks(const MixerMarks& m) {
         g_drawn = drawn;
         g_overlay.needsDisplay = YES;
     }
+}
+
+}  // namespace flx4ui
+
+// ---- the loop labels ----------------------------------------------------------------------------
+
+@interface RBMFlx4Loop : NSView
+@property(copy) NSString* text;
+@end
+
+@implementation RBMFlx4Loop
+- (NSView*)hitTest:(NSPoint)p {
+    return nil;  // only shows; the mouse goes to rekordbox
+}
+- (void)drawRect:(NSRect)dirty {
+    [orangeColor() setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:6 yRadius:6] fill];
+    NSMutableParagraphStyle* center = [NSMutableParagraphStyle new];
+    center.alignment = NSTextAlignmentCenter;
+    NSRect b = self.bounds;
+    [self.text drawInRect:NSMakeRect(4, (b.size.height - 17) / 2, b.size.width - 8, 17)
+        withAttributes:@{NSFontAttributeName: [NSFont boldSystemFontOfSize:13], NSForegroundColorAttributeName: [NSColor colorWithWhite:0.08 alpha:1],
+                         NSParagraphStyleAttributeName: center, NSKernAttributeName: @0.5}];
+}
+@end
+
+namespace flx4ui {
+
+void setLoopLabel(int deck, const std::string& text) {
+    if (deck < 0 || deck > 3) return;
+    RBMFlx4Loop* v = (RBMFlx4Loop*)g_loop[deck];
+    if (text.empty() && !v.superview) return;  // (the usual case: nothing to do)
+    NSView* host = mainWindow().contentView;
+    if (text.empty() || !host) return [v removeFromSuperview];
+    if (!v) v = (RBMFlx4Loop*)(g_loop[deck] = [[RBMFlx4Loop alloc] initWithFrame:NSZeroRect]);
+    const NSSize size = NSMakeSize(190, 26);
+    const double below = 12;
+    NSRect area = g_decks[deck].w > 0 ? onWindowRect(host, g_decks[deck]) : NSZeroRect;
+    double x = NSMidX(area) - size.width / 2, y = host.isFlipped ? NSMinY(area) + below : NSMaxY(area) - below - size.height;
+    if (g_decks[deck].w <= 0) {  // clear of the toasts, which are 100 high at most
+        NSPoint o = sideHalfOrigin(host, deck & 1, size, v);
+        double up = 100 - (deck < 2 ? 0 : 32);  // (two decks on screen: deck 3's under deck 1's)
+        x = o.x, y = host.isFlipped ? o.y - up : o.y + up;
+    }
+    NSRect frame = NSMakeRect(round(x), round(y), size.width, size.height);
+    if (v.superview != host || !isOverlay(host.subviews.lastObject)) {
+        [v removeFromSuperview];
+        [host addSubview:v positioned:NSWindowAbove relativeTo:nil];
+    }
+    if (!NSEqualRects(v.frame, frame)) v.frame = frame;
+    NSString* t = [NSString stringWithUTF8String:text.c_str()];
+    if (![v.text isEqualToString:t]) v.text = t, v.needsDisplay = YES;
 }
 
 }  // namespace flx4ui

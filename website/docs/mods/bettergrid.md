@@ -124,7 +124,7 @@ skips beat detection, so it keeps rekordbox's grid. Turn Cloud Analysis off for 
 - **Windows:** it runs through rekordbox's own ONNX Runtime, on the GPU with DirectML (about 0.9 s per minute of
   track on a Radeon RX 580). Where it is slow (no usable GPU, or `gpu=0`), a track loaded on a **deck** gets
   rekordbox's grid at once instead of waiting 15 to 25 s; tracks analysed from the analysis window still get the
-  Beat This! grid. The collection BPM following the grid is macOS only. See [Windows notes](/guides/windows).
+  Beat This! grid. The collection BPM following the grid works on Windows with rekordbox 7.2.20 and 7.3.0 (with 7.2.19 not yet). See [Windows notes](/guides/windows).
 
 ## Related
 

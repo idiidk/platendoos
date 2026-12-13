@@ -1,6 +1,6 @@
 // flx4's deck move: a track that plays on one deck goes to another deck without the listener hearing it
-// (flx4_move.mm; macOS only for now). The engine knows nothing about the controller: mods/flx4.cpp picks the decks
-// and does the sides' bookkeeping.
+// (flx4_move.cpp; macOS on Apple Silicon, and Windows, where it is off by default until tried with an FLX4). The engine
+// knows nothing about the controller: mods/flx4.cpp picks the decks and does the sides' bookkeeping.
 #pragma once
 #include <functional>
 #include <string>

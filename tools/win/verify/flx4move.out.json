@@ -1,0 +1,545 @@
+[
+ {
+  "item": "__ZNK8djengine10DjEngineIF6isSyncENS_15EnPlayerChannelE",
+  "kind": "sym",
+  "verdict": "ok",
+  "win": "0x14253e2c0",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). getPlayerControl 0x142cd74d0 via [this+0xb8] (mac +0xc8); ctl slot 0x2a8 (mac 0x2b0) = refDjPlayerState, then state slot 0x30 (mac 0x38) with sret out; test dword[out+4]&0x1000 = bit 44 (mac shr 0x2c, and 1) (Sonnet batch v30, cross-checked)"
+ },
+ {
+  "item": "__ZN8djengine10DjEngineIF7setSyncENS_15EnPlayerChannelEb",
+  "kind": "sym",
+  "verdict": "ok",
+  "win": "0x14253e280",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). getPlayerControl 0x142cd74d0 via [this+0xb8] (mac +0xc8); tail-jmp ctl slot 0xb0 (mac 0xb8), bool in r8b -> edx (Sonnet batch v30, cross-checked)"
+ },
+ {
+  "item": "__ZNK8djengine10DjEngineIF19getCrossFaderAssignENS_14EnMixerChannelE",
+  "kind": "sym",
+  "verdict": "ok",
+  "win": "0x14253ef30",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). getNumOfPlayer 0x142cd7230 bound check, getMixerState 0x142cd7450 (+0x160, mac +0x188 = control+8), slot 0xd8 (mac 0xe0); result 0->1,1->2,else 0 equals mac table {1,2,0} (checked in mac __const) (Sonnet batch v30, cross-checked)"
+ },
+ {
+  "item": "__ZN8djengine10DjEngineIF15setChannelFaderENS_14EnMixerChannelEd",
+  "kind": "sym",
+  "verdict": "ok",
+  "win": "0x14253e9c0",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). bound check, getMixerControl 0x142cd7490 (+0x158), double xmm2 -> vcvtsd2ss -> xmm2, slot 0x58 (mac 0x60); non-zero result goes to log/-1 path as on mac (Sonnet batch v30, cross-checked)"
+ },
+ {
+  "item": "__ZN8djengine10DjEngineIF14setDigitalTrimENS_14EnMixerChannelEd",
+  "kind": "sym",
+  "verdict": "ok",
+  "win": "0x14253eb70",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). same shape as setChannelFader: getMixerControl, double->float in xmm2, slot 0x10 (mac 0x18) (Sonnet batch v30, cross-checked)"
+ },
+ {
+  "item": "__ZN8djengine10DjEngineIF12setEqualizerENS_14EnMixerChannelENS_15EnEqualizerBandEd",
+  "kind": "sym",
+  "verdict": "ok",
+  "win": "0x14253efb0",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). band (r8d) passed through: 0->0,1->1,2->2, >=3 -> 1 (mac: band<3?band:1); double is 4th arg in xmm3 -> float xmm3; ctl slot 0x28 (mac 0x30) with r8d=band (Sonnet batch v30, cross-checked)"
+ },
+ {
+  "item": "__ZN8djengine10DjEngineIF19setCrossFaderAssignENS_14EnMixerChannelENS_18EnCrossFaderAssignE",
+  "kind": "sym",
+  "verdict": "ok",
+  "win": "0x14253ee30",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). mapped like mac: in 0->2, 1->0, 2->1, other->2; getMixerControl, slot 0x78 (mac 0x80) with mapped value in r8d (Sonnet batch v30, cross-checked)"
+ },
+ {
+  "item": "__ZN8djengine10DjEngineIF22setInputChHeadphoneCueENS_14EnMixerChannelEb",
+  "kind": "sym",
+  "verdict": "ok",
+  "win": "0x14253f2d0",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). bound check; DjSystem at [this+0xb0] (mac +0xc0), DjSystem::getMixerControl 0x142d76620, slot 0x80 (mac 0x88), bool normalised to 0/1 in r8b; returns -1 (Sonnet batch v30, cross-checked)"
+ },
+ {
+  "item": "__ZNK8djengine10DjEngineIF21getPlayingTimeFloatMsENS_15EnPlayerChannelE",
+  "kind": "sym",
+  "verdict": "ok",
+  "win": "0x14253bbc0",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). getPlayerControl 0x142cd74d0 via [this+0xb8] (mac +0xc8); ctl slot 0x2a8, then tail-jmp state slot 0x78 (mac 0x80) with edx=0 (mac esi=0); float in xmm0 (Sonnet batch v30, cross-checked)"
+ },
+ {
+  "item": "__ZNK8djengine10DjEngineIF17isMasterTempoModeENS_15EnPlayerChannelE",
+  "kind": "sym",
+  "verdict": "ok",
+  "win": "0x14253bef0",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). getPlayerControl 0x142cd74d0 via [this+0xb8] (mac +0xc8); ctl 0x2a8 then tail-jmp state slot 0xb0 (mac 0xb8) (Sonnet batch v30, cross-checked)"
+ },
+ {
+  "item": "__ZN8djengine10DjEngineIF18setMasterTempoModeENS_15EnPlayerChannelEb",
+  "kind": "sym",
+  "verdict": "ok",
+  "win": "0x14253beb0",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). direct ctl slot 0x78 (mac 0x80), bool r8b->edx; result al!=0 -> 0 else -1 (neg/sbb/neg/dec = mac movzx/dec) (Sonnet batch v30, cross-checked)"
+ },
+ {
+  "item": "__ZNK8djengine10DjEngineIF25getShiftedPlayKeySemitoneENS_15EnPlayerChannelE",
+  "kind": "sym",
+  "verdict": "ok",
+  "win": "0x14253e660",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). ctl 0x2a8 then tail-jmp state slot 0x170 (mac 0x178); int in eax (Sonnet batch v30, cross-checked)"
+ },
+ {
+  "item": "__ZN8djengine10DjEngineIF20shiftPlayKeySemitoneENS_15EnPlayerChannelEi",
+  "kind": "sym",
+  "verdict": "ok",
+  "win": "0x14253e590",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). ctl slot 0x148 (mac 0x150); channel object lookup vector [this+0xc0], size [this+0xcc] (mac 0xd0/0xdc), semitone in r8d->r8d; same -1/0 return (Sonnet batch v30, cross-checked)"
+ },
+ {
+  "item": "__ZN8djengine10DjEngineIF12resetPlayKeyENS_15EnPlayerChannelE",
+  "kind": "sym",
+  "verdict": "pick",
+  "win": "0x14253e600",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). unmatched; function right after shiftPlayKeySemitone: same channel-object lookup ([this+0xc0]/[this+0xcc]) and ctl slot 0x150 (mac 0x158), same -1/0 return (Sonnet batch v30, cross-checked)"
+ },
+ {
+  "item": "__ZNK8djengine10DjEngineIF12isKeySyncingENS_15EnPlayerChannelE",
+  "kind": "sym",
+  "verdict": "ok",
+  "win": "0x14253e830",
+  "confidence": "medium",
+  "why": "flx4 move (7.2.19). getPlayerControl 0x142cd74d0 via [this+0xb8] (mac +0xc8); ctl 0x2a8, state slot 0x160 (mac 0x168) returning via sret (rdx=rsp+0x30), cmp dword[rax],1 sete (mac cmp eax,1 sete); sret return type differs in ABI only, not checked what the callee writes (Sonnet batch v30, cross-checked)"
+ },
+ {
+  "item": "__ZN8djengine10DjEngineIF10setKeySyncENS_15EnPlayerChannelEb",
+  "kind": "sym",
+  "verdict": "ok",
+  "win": "0x14253e7d0",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). ctl slot 0x168 (mac 0x170) returns pointer, null->-1, else call [ptr+0x20] (mac 0x28) with bool, return 0 (Sonnet batch v30, cross-checked)"
+ },
+ {
+  "item": "__ZNK8djengine10DjEngineIF12isQuantizingENS_15EnPlayerChannelE",
+  "kind": "sym",
+  "verdict": "ok",
+  "win": "0x14253de90",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). ctl 0x2a8 then tail-jmp state slot 0xc8 (mac 0xd0) (Sonnet batch v30, cross-checked)"
+ },
+ {
+  "item": "__ZN8djengine10DjEngineIF13setQuantizingENS_15EnPlayerChannelEb",
+  "kind": "sym",
+  "verdict": "pick",
+  "win": "0x14253de50",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). The matcher's 0x14253e3c0 is a setSync-like function (v30: wrong); 0x14253de50 is setQuantizing: as mac, [this+0xb8] -> player control, the IDjPlayerControl slot 0x48 call with the bool (mac 0x50), beside isQuantizing 0x14253de90. Checked by disassembly."
+ },
+ {
+  "item": "__ZNK8djengine10DjEngineIF10isSlipModeENS_15EnPlayerChannelE",
+  "kind": "sym",
+  "verdict": "ok",
+  "win": "0x142540120",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). ctl 0x2a8 then tail-jmp state slot 0x1e8 (mac 0x1f0) (Sonnet batch v30, cross-checked)"
+ },
+ {
+  "item": "__ZN8djengine10DjEngineIF10enableSlipENS_15EnPlayerChannelEb",
+  "kind": "sym",
+  "verdict": "pick",
+  "win": "0x1425400e0",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). unmatched; 0x40 bytes before isSlipMode: ctl slot 0x70 (mac 0x78), bool r8b->edx, al->0/-1 (mac movzx/dec) (Sonnet batch v30, cross-checked)"
+ },
+ {
+  "item": "__ZN8djengine10DjEngineIF5pauseENS_15EnPlayerChannelE",
+  "kind": "sym",
+  "verdict": "ok",
+  "win": "0x14253b8f0",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). channel object lookup [this+0xc0]/[this+0xcc], ctl slot 0x100 (mac 0x108), al->0/-1 (Sonnet batch v30, cross-checked)"
+ },
+ {
+  "item": "__ZNK8djengine10DjEngineIF14toggleSyncRateENS_15EnPlayerChannelE",
+  "kind": "sym",
+  "verdict": "ok",
+  "win": "0x14253e4e0",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). direct tail-jmp ctl slot 0xd0 (mac 0xd8) (Sonnet batch v30, cross-checked)"
+ },
+ {
+  "item": "V_ctlState",
+  "kind": "offset",
+  "verdict": "ok",
+  "fn": "__ZNK8djengine10DjEngineIF21getPlayingTimeFloatMsENS_15EnPlayerChannelE",
+  "kind_recipe": "ldr x8",
+  "nth": 0,
+  "value": "0x2a8",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). win 0x14253bbc0: mov rdx,[rcx+0x2a8]; call rdx on the control from 0x142cd74d0, then tail-jmp state slot 0x78; equals the known Windows 0x2a8 (Sonnet batch v30, cross-checked)"
+ },
+ {
+  "item": "__ZN11DjMixerUnit12processBlockERN4juce11AudioBufferIfEERNS0_10MidiBufferE",
+  "kind": "sym",
+  "verdict": "pick",
+  "win": "0x142da8b00",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). DjMixerUnit's processBlock(AudioBuffer<float>&, MidiBuffer&) override: primary vtable 0x1457de258 (COL 0), slot 10 (byte offset 0x50), this = whole object; this only here (the other vtables 344/352/400 do not contain it). Body as mac 0x102de53b0: [this+0x370] (mac +0x398) = inner graph; if [inner+0x40]==0 enter CriticalSection [inner+0x48] and vcall [inner vptr+0x50](buffer, midi) (identical to mac [rax+0x50]), else clear the buffer (0x140f5c160); rcx=this, rdx=buffer, r8=midi. MSVC orders the overloads reversed: slot 9 (0x142c41780) is juce's default for the double overload, slot 11 processBlockBypassed(float) default (Sonnet batch v31, cross-checked)",
+  "slot": 80,
+  "col_offset": 0,
+  "adj": 0
+ },
+ {
+  "item": "__ZThn392_NK11DjMixerUnit23getChannelFaderPositionE19EMixerChannelLine_t",
+  "kind": "sym",
+  "verdict": "pick",
+  "win": "0x142da6990",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). Only in DjMixerUnit's IDjMixerState vtable 0x1457ddea8 (COL offset 352, 62 slots), slot 21 (byte offset 0xa8): same order as mac's __ZThn392_ list (deleting dtor = slot 0, then mac list in order; getChannelLevelMeterValue = slot 28 = 0x142da6520, the already known one). this = the subobject (whole + 352; whole = this - 352); the inputs vector is [this+0x150] begin / [this+0x158] end (whole 0x2b0/0x2b8). (channel) -> float: bounds check against the inputs vector [this+0x150..0x158]; if the vcall [vptr+0x1a0] (isInternalMode stub, slot 52) is true forwards to the input graph, else reads float [[this+0x138][ch]+0x1c] (mac [this+0x2c0][ch]+0x1c); returns xmm0 float, 1.0 when out of range (Sonnet batch v31, cross-checked)",
+  "slot": 168,
+  "col_offset": 352,
+  "adj": 352
+ },
+ {
+  "item": "__ZThn392_NK11DjMixerUnit15getTrimPositionE19EMixerChannelLine_t",
+  "kind": "sym",
+  "verdict": "pick",
+  "win": "0x142da6fc0",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). Only in DjMixerUnit's IDjMixerState vtable 0x1457ddea8 (COL offset 352, 62 slots), slot 16 (byte offset 0x80): same order as mac's __ZThn392_ list (deleting dtor = slot 0, then mac list in order; getChannelLevelMeterValue = slot 28 = 0x142da6520, the already known one). this = the subobject (whole + 352; whole = this - 352); the inputs vector is [this+0x150] begin / [this+0x158] end (whole 0x2b0/0x2b8). (channel) -> float: bounds check on the inputs vector [this+0x150..0x158], then tail-jmp [[graph+0x418]->vptr+0x18] (mac [graph vptr+0x268]); out of range returns the constant 1.0 in xmm0 (Sonnet batch v31, cross-checked)",
+  "slot": 128,
+  "col_offset": 352,
+  "adj": 352
+ },
+ {
+  "item": "__ZThn392_NK11DjMixerUnit13getEqPositionE19EMixerChannelLine_t14EEq_Iso_Band_t",
+  "kind": "sym",
+  "verdict": "pick",
+  "win": "0x142da6dc0",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). Only in DjMixerUnit's IDjMixerState vtable 0x1457ddea8 (COL offset 352, 62 slots), slot 19 (byte offset 0x98): same order as mac's __ZThn392_ list (deleting dtor = slot 0, then mac list in order; getChannelLevelMeterValue = slot 28 = 0x142da6520, the already known one). this = the subobject (whole + 352; whole = this - 352); the inputs vector is [this+0x150] begin / [this+0x158] end (whole 0x2b0/0x2b8). (channel, band) -> float: bounds check on the inputs vector, then tail-jmp [[graph+0x418]->vptr+0x30] with edx = band (r8d on entry) (Sonnet batch v31, cross-checked)",
+  "slot": 152,
+  "col_offset": 352,
+  "adj": 352
+ },
+ {
+  "item": "__ZThn392_NK11DjMixerUnit14isChannelCueOnEi",
+  "kind": "sym",
+  "verdict": "pick",
+  "win": "0x142da6060",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). Only in DjMixerUnit's IDjMixerState vtable 0x1457ddea8 (COL offset 352, 62 slots), slot 37 (byte offset 0x128): same order as mac's __ZThn392_ list (deleting dtor = slot 0, then mac list in order; getChannelLevelMeterValue = slot 28 = 0x142da6520, the already known one). this = the subobject (whole + 352; whole = this - 352); the inputs vector is [this+0x150] begin / [this+0x158] end (whole 0x2b0/0x2b8). (channel) -> bool in al: bounds check on the inputs vector, then reads the headphone-cue manager [this+0x178]->[+0x420] bit set (bt eax, ch), as mac's HeadPhoneManger::isOnChannelCue (Sonnet batch v31, cross-checked)",
+  "slot": 296,
+  "col_offset": 352,
+  "adj": 352
+ },
+ {
+  "item": "__ZN11DjMixerUnit23setChannelFaderPositionE19EMixerChannelLine_tf",
+  "kind": "sym",
+  "verdict": "pick",
+  "win": "0x142da6a50",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). Only in DjMixerUnit's mixer control vtable 0x1457ddcd8 (COL 344), slot 11 (byte offset 0x58), between setMergeSamplerFx (10) and selectChannelFaderCurve (12), setCrossFaderPosition (13, 0x142da6770, already verified). this = subobject (whole + 344). Body as mac 0x102de6750: bounds check vs inputs vector [this+0x158..0x160]; if byte [this+0x150] != 0 tail-jmp [[graph+0x418]->vptr+0x48] (InputChannelGraph::setChannelFaderPosition, float in xmm2 -> xmm1), else stores the float at [[this+0x140][ch]+0x1c] (count [this+0x14c]) and returns 0; returns 1 if channel out of range (Sonnet batch v31, cross-checked)",
+  "slot": 88,
+  "col_offset": 344,
+  "adj": 344
+ },
+ {
+  "item": "O_unitInternal",
+  "kind": "offset",
+  "verdict": "ok",
+  "fn": "__ZN11DjMixerUnit23setChannelFaderPositionE19EMixerChannelLine_tf",
+  "kind_recipe": "ldr x0",
+  "nth": 2,
+  "value": "0x2a8",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). byte flag: setChannelFaderPosition 0x142da6a50 (this = whole + 344): cmp byte ptr [rcx+0x150],0; jne -> forwards to the graph (mac cmp byte [rdi+0x2d0]); 0x150 + 0x158 = 0x2a8. Consistent with the getters (this = whole+352: [this+0x150] = 0x2b0 = graphs) (Sonnet batch v31, cross-checked)"
+ },
+ {
+  "item": "O_unitGraphs",
+  "kind": "offset",
+  "verdict": "ok",
+  "fn": "__ZN11DjMixerUnit23setChannelFaderPositionE19EMixerChannelLine_tf",
+  "kind_recipe": "ldr x0",
+  "nth": 1,
+  "value": "0x2b0",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). std::vector<InputChannelGraph*> begin (end at +8 = 0x2b8): setChannelFaderPosition 0x142da6a50 (this = whole + 344) reads begin [rcx+0x158] and end [rcx+0x160] (mac [rdi+0x2d8]/[rdi+0x2e0]); 0x158 + 0x158 = 0x2b0. Same field via the getters (this = whole+352: [this+0x150]) and xfadelock's [this+0x158] at 344. Element = pointer to the graph's WHOLE object on mac, but on Windows the code adds 0x418 to reach the graph's subobject (Sonnet batch v31, cross-checked)"
+ },
+ {
+  "item": "__ZN17InputChannelGraph23setChannelFaderPositionEf",
+  "kind": "sym",
+  "verdict": "pick",
+  "win": "0x142e3c510",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). InputChannelGraph::setChannelFaderPosition(float): not in the primary vtable on Windows; only in the vtable 0x1457ea198 (COL offset 1048 = 0x418, 19 slots), slot 9 (byte offset 0x48): this = graph whole + 0x418, float in xmm1. Body as mac 0x102dce9a0: fader = [this+0x38] (mac [this+0x480]); null -> returns 1; else clamp value to [0,1], multiply by 1023.0 (constant 0x145800258), vcall [fader vptr+0x18] (ChannelFader::setParameter slot 3; mac +0x20) with edx=0, xmm2=value; returns 0. DjMixerUnit::setChannelFaderPosition reaches it via 'add rcx,0x418; call [vptr+0x48]' (Sonnet batch v31, cross-checked)",
+  "slot": 72,
+  "col_offset": 1048,
+  "adj": 1048
+ },
+ {
+  "item": "O_graphFader",
+  "kind": "offset",
+  "verdict": "ok",
+  "fn": "__ZN17InputChannelGraph23setChannelFaderPositionEf",
+  "kind_recipe": "ldr x0",
+  "nth": 0,
+  "value": "0x450",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). ChannelFader* of an InputChannelGraph, whole object: InputChannelGraph::setChannelFaderPosition 0x142e3c510 has this = whole + 0x418 and reads mov rcx,[rcx+0x38]; 0x418 + 0x38 = 0x450 (mac 0x480). Value passed to ChannelFader vcall slot 3 = setParameter(0, v*1023) (Sonnet batch v31, cross-checked)"
+ },
+ {
+  "item": "__ZN12ChannelFader12setParameterEjf",
+  "kind": "sym",
+  "verdict": "pick",
+  "win": "0x142eb20b0",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). ChannelFader (RTTI .?AVChannelFader@@, vtable 0x1457f0180, COL 0, 11 slots), slot 3 (byte offset 0x18), this = whole object: edx = parameter index, xmm2 = value; index 0: clamp to [0, 1023.0] and store float at [rcx+0x30]; index 1: the 3-way state at [rcx+0x20]/[rcx+0x28] (as mac 0x102dfaa70); returns 0. Slot 2 (0x142eb2160) is processBlock(AudioBuffer<float>&,int,int) (Sonnet batch v31, cross-checked)",
+  "slot": 24,
+  "col_offset": 0,
+  "adj": 0
+ },
+ {
+  "item": "O_faderParam",
+  "kind": "offset",
+  "verdict": "ok",
+  "fn": "__ZN12ChannelFader12setParameterEjf",
+  "kind_recipe": "str x0",
+  "nth": 0,
+  "value": "0x30",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). ChannelFader::setParameter 0x142eb20b0 (this = whole ChannelFader): vmovss [rcx+0x30], xmm0 after clamping to [0,1023] (same as mac [rdi+0x30]). Processing check: ChannelFader::processBlock 0x142eb2160 (slot 2) reads vmovss xmm0,[rcx+0x30] exactly once per block, rounds it to int with 0x140f177a0 (roundToInt, as mac's +0.5 / cdqe), indexes the gain table [this+0x28] and calls GainSmoother::setTargetGain-equivalent on [this+0x38], then GainSmoother::applyGainRamp 0x142cd9d40 (Sonnet batch v31, cross-checked)"
+ },
+ {
+  "item": "__ZN16MixerControlComp13buttonClickedEPN4juce6ButtonE",
+  "kind": "sym",
+  "verdict": "ok",
+  "win": "0x141867100",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). Confirmed (compares the button with the CUE button, calls DjEngineIF::setInputChHeadphoneCue(channel, Value[+0x200 = mac +0x1e0] bool), the 'A-GAIN'/'TRIM' strings in the other branch = mac's SmartCFX branch). It is slot 1 of MixerControlComp's Button::Listener vtable 0x1439efe70 (COL offset 248, 3 slots): this = whole + 248; whole object = rcx - 0xf8. Not in the primary vtable (Sonnet batch v31, cross-checked)",
+  "slot": 8,
+  "col_offset": 248,
+  "adj": 248
+ },
+ {
+  "item": "O_stripChannel",
+  "kind": "offset",
+  "verdict": "ok",
+  "fn": "__ZN16MixerControlComp13buttonClickedEPN4juce6ButtonE",
+  "kind_recipe": "ldr x19",
+  "nth": 1,
+  "value": "0x258",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). channel int: 0x141867100 (this = whole + 248) 'mov edx,[rsi+0x160]' passed to DjEngineIF::setInputChHeadphoneCue(EnMixerChannel) 0x14253f2d0; 0x160 + 0xf8 = 0x258 (mac [rbx+0x288]) (Sonnet batch v31, cross-checked)"
+ },
+ {
+  "item": "O_stripCue",
+  "kind": "offset",
+  "verdict": "ok",
+  "fn": "__ZN16MixerControlComp13buttonClickedEPN4juce6ButtonE",
+  "kind_recipe": "ldr x0",
+  "nth": 0,
+  "value": "0x230",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). CUE CustomTextButton*: 0x141867100 (this = whole + 248) first test 'cmp rdx,[rcx+0x138]' (the clicked button vs the CUE button), then Value::getValue on [rsi+0x138]+0x200; 0x138 + 0xf8 = 0x230 (mac [rdi+0x260]). The other button ([this+0x128] = whole 0x220, mac 0x250) is the A-GAIN/TRIM one (Sonnet batch v31, cross-checked)"
+ },
+ {
+  "item": "__ZN14CrossFaderComp13buttonClickedEPN4juce6ButtonE",
+  "kind": "sym",
+  "verdict": "pick",
+  "win": "0x14186b640",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). Slot 1 of CrossFaderComp's Button::Listener vtable 0x1439f06d8 (COL offset 248, 3 slots: dtor 0x141876050, buttonClicked 0x14186b640, default), not in the primary vtable: this = whole + 248 (it calls updateCrossFaderAssignLed 0x14186cc00 with rcx = this - 0xf8). Body as mac 0x1000ef0d0: finds the button in the A array / B array (loop i<4), toggles via Button::setToggleState 0x142c1eb70 and DjEngineIF::setCrossFaderAssign 0x14253ee30(i, 0/1/2) (Sonnet batch v31, cross-checked)",
+  "slot": 8,
+  "col_offset": 248,
+  "adj": 248
+ },
+ {
+  "item": "O_assignA",
+  "kind": "offset",
+  "verdict": "ok",
+  "fn": "__ZN14CrossFaderComp13buttonClickedEPN4juce6ButtonE",
+  "kind_recipe": "ldr x19",
+  "nth": 0,
+  "value": "0x210",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). juce::Array<Button*> data pointer (A buttons): 0x14186b640 (this = whole + 248) 'mov rax,[rsi+0x118]; mov rdx,[rcx+rax]' (element size 8); 0x118 + 0xf8 = 0x210 (mac 0x240) (Sonnet batch v31, cross-checked)"
+ },
+ {
+  "item": "O_assignACount",
+  "kind": "offset",
+  "verdict": "ok",
+  "fn": "__ZN14CrossFaderComp13buttonClickedEPN4juce6ButtonE",
+  "kind_recipe": "ldr x0",
+  "nth": 0,
+  "value": "0x21c",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). int numUsed of the A array: 0x14186b640 'mov r9d,[rcx+0x124]' compared with the loop index; 0x124 + 0xf8 = 0x21c (mac 0x24c) (Sonnet batch v31, cross-checked)"
+ },
+ {
+  "item": "O_assignB",
+  "kind": "offset",
+  "verdict": "ok",
+  "fn": "__ZN14CrossFaderComp13buttonClickedEPN4juce6ButtonE",
+  "kind_recipe": "ldr x19",
+  "nth": 2,
+  "value": "0x220",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). B buttons data pointer: 0x14186b640 'mov rax,[rsi+0x128]; mov rdx,[rcx+rax]'; 0x128 + 0xf8 = 0x220 (mac 0x250) (Sonnet batch v31, cross-checked)"
+ },
+ {
+  "item": "O_assignBCount",
+  "kind": "offset",
+  "verdict": "ok",
+  "fn": "__ZN14CrossFaderComp13buttonClickedEPN4juce6ButtonE",
+  "kind_recipe": "ldr x19",
+  "nth": 1,
+  "value": "0x22c",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). B array numUsed: 0x14186b640 'cmp edi,[rsi+0x134]'; 0x134 + 0xf8 = 0x22c (mac 0x25c). All four shift by 0x30 from mac, consistently (Sonnet batch v31, cross-checked)"
+ },
+ {
+  "item": "__ZN16ChannelFaderComp18sliderValueChangedEPN4juce6SliderE",
+  "kind": "sym",
+  "verdict": "pick",
+  "win": "0x141868ba0",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). Slot 1 of ChannelFaderComp's Slider::Listener vtable 0x1439f0238 (COL offset 240, 4 slots: dtor 0x141875ffc, this, two empty defaults), not in the primary: this = whole + 240. Body: 'cmp rdx,[rcx+0x128]' (the slider), then the inlined updateSliderValue, MainComponent::getInstance 0x14182a9c0 [+0xa58] -> VideoPanel::updateAudioChannelFaderProportion 0x141a01120(channel+1, proportion) with the channel from [this+0x140] and the slider's vcall +0x1c0 (valueToProportionOfLength) (Sonnet batch v31, cross-checked)",
+  "slot": 8,
+  "col_offset": 240,
+  "adj": 240
+ },
+ {
+  "item": "O_faderChannel",
+  "kind": "offset",
+  "verdict": "ok",
+  "fn": "__ZN16ChannelFaderComp18sliderValueChangedEPN4juce6SliderE",
+  "kind_recipe": "ldr x19",
+  "nth": 0,
+  "value": "0x230",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). channel int: 0x141868ba0 (this = whole + 240) 'lea rsi,[rbx+0x140]; mov edx,[rsi]; ... inc edx' before 0x141a01120 (updateAudioChannelFaderProportion(channel+1)); also passed to DjEngineIF 0x14253e9c0 (mac +0x258); 0x140 + 0xf0 = 0x230 (Sonnet batch v31, cross-checked)"
+ },
+ {
+  "item": "O_faderSlider",
+  "kind": "offset",
+  "verdict": "ok",
+  "fn": "__ZN16ChannelFaderComp18sliderValueChangedEPN4juce6SliderE",
+  "kind_recipe": "ldr x0",
+  "nth": 0,
+  "value": "0x218",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). juce::Slider*: 0x141868ba0 (this = whole + 240) first 'cmp rdx,[rcx+0x128]' (mac cmp [rdi+0x240], rsi); 0x128 + 0xf0 = 0x218. Both fields shifted by 0x28 from mac (Sonnet batch v31, cross-checked)"
+ },
+ {
+  "item": "__ZN4juce6Slider25proportionOfLengthToValueEd",
+  "kind": "sym",
+  "verdict": "pick",
+  "win": "0x142b98f30",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). juce::Slider primary vtable 0x1457b6f38 (COL 0, 58 slots), slot 55 (byte offset 0x1b8), this = Slider; double in xmm1 -> double xmm0. Body = NormalisableRange<double>::convertFrom0to1 on [[slider+0x240]+0xf8] (clamp to [0,1] first, optional lambda at +0x60, skew) as mac 0x1029dcec0. Next slot 56 (0x1c0, 0x142b98e10) is valueToProportionOfLength (convertTo0to1, already used by CrossFaderComp as vcall +0x1c0), slot 57 snapValue (Sonnet batch v31, cross-checked)",
+  "slot": 440,
+  "col_offset": 0,
+  "adj": 0
+ },
+ {
+  "item": "__ZN9effectGui21RbxCfxControlBehavior15setCfxKnobValueEifPKNS_16RbxCfxControllerE",
+  "kind": "sym",
+  "verdict": "pick",
+  "win": "0x1416ac1a0",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). (keyed by the 7.2.20+ mac name, PKNS_, the one flx4_move uses; 7.2.19 mac has PNS_) 7.2.19 Windows function (key without const: matched under the 7.2.19 mac symbol ...EifPNS_16RbxCfxControllerE): non-virtual (not in RbxCfxControlBehavior's vtables 0x14396af40/0x14396af60), this = whole in rcx, edx = channel (clamped 0..5, logs 'setCfxKnobValue : lowerLimit/upperLimit'), xmm2 = value (clamped 0..1), r9 = sender (saved to its shadow slot, reloaded as [rbp+0x78]). Same flow as mac: SmartCFX checks, stores the value at [this+ch*4+0xd8] (mac +0xe8) or [this+0xec] for channel 5, startTimer / vcall, then captures {sender, flag, this, ch, ch+1, value} in a std::function and CallFunctionOnMessageThread (0x141e59c00). NULL SENDER: the stored value and engine/timer update are done in the body regardless; the posted lambda (_Func_impl 0x14396af78, do_call 0x1416af790; mac operator() 0x100c86ae0) starts with 'mov rcx,[sender]; test rcx,rcx; je return' and switches on sender->kind [sender+8] on both platforms, so with a nullptr sender the whole GUI part (CustomSlider::setTakeOverValue / repaint of the knob widgets and the listener loop over [this+0x138+0x168]) is skipped, nothing crashes (Sonnet batch v31, cross-checked)"
+ },
+ {
+  "item": "__ZN6browse15BrowseBasicView15loadTrackDoubleEN6djplay9ePlayerIDES2_",
+  "kind": "sym",
+  "verdict": "pick",
+  "win": "0x14140d360",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). this is unused on Windows too: rcx is overwritten at once by 'mov rcx,[MainComponent::getInstance()+0x4c0]' (UiManager; mac +0x568); edx (movsxd rbp) = source deck, r8d = target deck (mac esi = source, edx = target; on Windows the 'this' shifts them by one register). Flow as mac 0x10035ecc0: UiManager::getPlayer(target) (0x1425e82b0) = message receiver, getPlayer(source)[+0x4f8] (mac [+0x508]) = loaded track info, null/empty-path checks, copies it (0x14137f560), builds the common message (0x1234, [+0x38]=7, [+0x40]=source, [+0x48]=0x59, [+0x50]=1, -1.0 at +0x58, track at +0x60) and posts it with postCommonMessage 0x141e5a9a0 (tail call on mac, normal call on Windows). Non-virtual, called from eventOnChanged 0x14140b910 and 0x14140d270 (performInstantDouble*) (Sonnet batch v31, cross-checked)"
+ },
+ {
+  "item": "__ZN6djplay8UiPlayer20setTempoSelectStatusEi",
+  "kind": "sym",
+  "verdict": "ok",
+  "win": "0x142560370",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). Confirmed. ONLY stores + notifies, does NOT change the deck tempo: (1) store range int at [UiPlayer+0x50c] (mac +0x51c); (2) loop over the listener array [this+0x590] (mac +0x5b0) calling vcall slot 14 (+0x70; mac +0x78) with the range; (3) if the state object [this+0xcb0] (mac +0xce0) value (byte [+0x98]; mac [+0xb0]) differs or its mode [+0x94]==3, vcall [+0x58] (mac +0x60) to push the range to the device state (LED); (4) tail call SmartFader::setTempoRange(deck [this+0x2e8] (mac +0x2c8), range) 0x14187a4b0 if the SmartFader singleton exists. No getTempo/setTempo/slider access in it (mac and Windows identical in structure). Non-virtual (in no vtable), this = whole UiPlayer. Its callers do the tempo scaling themselves: deviceTempoRange (mac 0x10229c300 / Win 0x14257cc00) calls it, then reads the tempo slider value and calls DjEngineIF::setTempo (Win 0x14253bc90) with slider*newRange and notifies the listeners with the tempo (slot +0x78 Win / +0x80 mac); the on-screen button path UiPlayer::eventTempoSelect (mac 0x1024bb560, Win 0x1425991a0) does NOT call it: it writes [this+0x50c] directly, notifies listeners and rescales (tempo * new/old) by itself. Other callers: changeDvsMode, initializeDevice, finalizeDevice, AsyncTempoUpdater::handleAsyncUpdate Stores the range at +0x50c, notifies the listeners ([this+0x590], slot 0x70), updates [this+0xcb0], tail-calls SmartFader::setTempoRange 0x14187a4b0: no tempo math, the same steps as mac (cross-checked by disassembly). (Sonnet batch v31, cross-checked)",
+  "col_offset": 0,
+  "adj": 0
+ },
+ {
+  "item": "V_ctlMute",
+  "kind": "offset",
+  "verdict": "ok",
+  "fn": "__ZN6rbxfrm28DjPlayerStreamingEventSender16setPartMuteStateENS_9audiopart4PARTEb",
+  "kind_recipe": "ldr x8",
+  "nth": 0,
+  "value": "0x290",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). The sender's method is mov rcx,[rcx+0x50]; mov rax,[rcx]; jmp [rax+0x290]: the IDjPlayerControl slot (mac 0x298); the same as the sender's own vt: slot for it in the table."
+ },
+ {
+  "item": "V_ctlIso",
+  "kind": "offset",
+  "verdict": "ok",
+  "fn": "__ZN6rbxfrm28DjPlayerStreamingEventSender15setPartIsoValueENS_9audiopart4PARTEd",
+  "kind_recipe": "ldr x8",
+  "nth": 0,
+  "value": "0x298",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). The sender's method is mov rcx,[rcx+0x50]; mov rax,[rcx]; jmp [rax+0x298]: the IDjPlayerControl slot (mac 0x2a0); the same as the sender's own vt: slot for it in the table."
+ },
+ {
+  "item": "V_ctlFx",
+  "kind": "offset",
+  "verdict": "ok",
+  "fn": "__ZN6rbxfrm28DjPlayerStreamingEventSender14setPartFxStateENS_9audiopart4PARTEb",
+  "kind_recipe": "ldr x8",
+  "nth": 0,
+  "value": "0x2a0",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). The sender's method is mov rcx,[rcx+0x50]; mov rax,[rcx]; jmp [rax+0x2a0]: the IDjPlayerControl slot (mac 0x2a8); the same as the sender's own vt: slot for it in the table."
+ },
+ {
+  "item": "V_stMuted",
+  "kind": "offset",
+  "verdict": "ok",
+  "fn": "__ZTVN6rbxfrm17DjPlayerUnitStateE",
+  "kind_recipe": "vt:__ZNK6rbxfrm17DjPlayerUnitState11isPartMutedENS_9audiopart4PARTE",
+  "nth": 0,
+  "value": "0x210",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). Slot from the Windows address point 0x1457ef550 (COL 0, 69 slots; = the __ZTV symbol + 0x10): 0x142ea7470; three neighbours of the same shape (state [this+0x10] -> [+0x40] -> part array), in mac's order (mac 0x218/0x220/0x228 from its address point). flx4_move uses it as is on Windows (kStateSlotLess 0)."
+ },
+ {
+  "item": "V_stIso",
+  "kind": "offset",
+  "verdict": "ok",
+  "fn": "__ZTVN6rbxfrm17DjPlayerUnitStateE",
+  "kind_recipe": "vt:__ZNK6rbxfrm17DjPlayerUnitState14getPartIsoGainENS_9audiopart4PARTE",
+  "nth": 0,
+  "value": "0x218",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). Slot from the Windows address point 0x1457ef550 (COL 0, 69 slots; = the __ZTV symbol + 0x10): 0x142ea7410; three neighbours of the same shape (state [this+0x10] -> [+0x40] -> part array), in mac's order (mac 0x218/0x220/0x228 from its address point). flx4_move uses it as is on Windows (kStateSlotLess 0)."
+ },
+ {
+  "item": "V_stFx",
+  "kind": "offset",
+  "verdict": "ok",
+  "fn": "__ZTVN6rbxfrm17DjPlayerUnitStateE",
+  "kind_recipe": "vt:__ZNK6rbxfrm17DjPlayerUnitState14isPartFxActiveENS_9audiopart4PARTE",
+  "nth": 0,
+  "value": "0x220",
+  "confidence": "high",
+  "why": "flx4 move (7.2.19). Slot from the Windows address point 0x1457ef550 (COL 0, 69 slots; = the __ZTV symbol + 0x10): 0x142ea73b0; three neighbours of the same shape (state [this+0x10] -> [+0x40] -> part array), in mac's order (mac 0x218/0x220/0x228 from its address point). flx4_move uses it as is on Windows (kStateSlotLess 0)."
+ }
+]

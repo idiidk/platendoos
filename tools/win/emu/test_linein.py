@@ -47,7 +47,13 @@ ADDRS = {"A_djSystem": "__ZNK8djengine10DjEngineIF11getDjSystemEv", "A_enableThr
 
 # the Windows layout the test builds (verified offsets above)
 SYS_GRAPH, GRAPH_VB, GRAPH_UNITS, GRAPH_COUNT = 0x58, 0x418, 0x510, 0x51c
-UNIT_RATE, UNIT_THRU, UNIT_BPM, UNIT_BPMMODE = 0x30, 0x208, 0x358, 0x368
+UNIT_RATE, UNIT_THRU, UNIT_BPM, UNIT_BPMMODE, UNIT_OWNBUF = 0x30, 0x208, 0x358, 0x368, 0x220
+# the input's tempo (7.2.20 / 7.3.0: tools/win/verify/rekordbox-<build>.add): BPMManager's detector, mode, tempo; the
+# AutoBPMDetectorUnit's analyser (its flag and tempo) and the tempo it keeps
+MGR_DETECTOR, MGR_MODE, MGR_BPM, MGR_LISTENER = 0x180, 0x178, 0x1d8, 0x160
+DET_INNER, INNER_FLAG, INNER_BPM, DET_KEPT = 0x3b0, 0xca, 0x1d8, 0x158
+TEMPO_ADDRS = {"A_thruBpmManager": "__ZNK8DjSystem22getInputThruBPMManagerEi", "A_detectorBpm": "__ZN6rbxfrm19AutoBPMDetectorUnit6getBPMEv",
+               "A_detectorVt": "__ZTVN6rbxfrm19AutoBPMDetectorUnitE"}
 BUF_CH, BUF_CLEAR = 0x10, 0x120
 # the mod's structs (PDB types): Deck {unit, feeding +8, busy +9, switchedOff +10, Reader +16 {cap +0, chL +24, chR +28,
 # gain +32, extra +40, synced +48, pos +56, played +64, ..., underruns +128, resyncs +132}, thruOurs +82672, showing +82680,
@@ -407,6 +413,7 @@ class Rekordbox:
         self.loaded = set()
         self.thru_shown = []        # updateDVSThroughMode (panel, deck, on)
         self.processed = []         # the original processBlock: (unit, buffer, midi, L copy, R copy, isClear, thru)
+        self.own_sizes = []         # ...and the size of the unit's own buffer (the one its BPM detection reads) meanwhile
         self.bpm_calls = []
         e.set_api("QueryPerformanceCounter", lambda e: e.w64(e.arg(0), self.qpc) or 1)
         e.set_api("GetSystemTimePreciseAsFileTime", lambda e: e.w64(e.arg(0), 133000000000000000 + self.qpc))
@@ -422,6 +429,8 @@ class Rekordbox:
         e.hook(A("__ZN4juce15SingletonHolderIN8djengine10DjEngineIFENS_15CriticalSectionELb0EE3getEv"), lambda e: self.engine)
         e.hook(A("__ZNK8djengine10DjEngineIF8isLoadedENS_15EnPlayerChannelE"), lambda e: int((e.arg(1) & 3) in self.loaded))
         e.hook(A("__ZNK8djengine10DjEngineIF9isLoadingENS_15EnPlayerChannelE"), lambda e: 0)
+        if r.table_value("addr", "__ZNK8djengine10DjEngineIF12isQuantizingENS_15EnPlayerChannelE") is not None:   # (QUANTIZE: on)
+            e.hook(A("__ZNK8djengine10DjEngineIF12isQuantizingENS_15EnPlayerChannelE"), lambda e: 1)
         e.w64(self.system + SYS_GRAPH, self.graph)
         # (the graph's virtual base ExistenceConfirmable: vbtable at +0x418, its offset word, the magic 0x5e715e28)
         vb = e.alloc(16)
@@ -480,6 +489,7 @@ class Rekordbox:
         left = struct.unpack(f"<{n}f", e.mem_read(e.r64(ch), 4 * n)) if ch and n else ()
         right = struct.unpack(f"<{n}f", e.mem_read(e.r64(ch + 8), 4 * n)) if ch and n else ()
         self.processed.append((u, b, m, left, right, e.r8(b + BUF_CLEAR), e.r8(u + UNIT_THRU)))
+        self.own_sizes.append(e.r32(u + UNIT_OWNBUF + 4))
 
     def take_shown(self):
         out, self.thru_shown = self.thru_shown, []
@@ -768,6 +778,8 @@ def run(t):
     dl = [l for l in lines if l.startswith("linein: deck 1 'USB AUDIO CODEC': read at")]
     t.check(dl and "0 underruns, 1 start" in dl[0] and "peak -6.0 dBFS" in dl[0], "state: deck 1's reader: 0 underruns, 1 start, peak -6 dBFS", dl)
 
+    tempo(t, rb, deck, block, command, manage, lambda s: play(turntable, s))
+
     # gain: +6 dB
     rb.config["linein_1_gain"] = "6"
     manage()
@@ -980,6 +992,134 @@ def run(t):
     t.eq(au.live(), [], "every COM object the mod got is released")
     t.eq(sorted(set(au.taskmem) - set(au.freed)), [], "every CoTaskMemAlloc'd format and ID freed")
     t.eq([feeding(i) for i in range(4)], [0, 0, 0, 0], "no deck fed")
+
+
+def tempo(t, rb, deck, block, command, manage, play):
+    """The input's tempo for the loops (deck 1 plays its input): rekordbox's own DjSystem::getInputThruBPMManager and
+    AutoBPMDetectorUnit::getBPM (the table's) on the units' fake BPM managers, each with a fake detector that has the
+    exe's real vtables; rekordbox's onAutoBpmCalculated, run on such a manager, shows that +0x180 is the detector its
+    code reads. Then the loops through the LOOP commands (4 BEAT, LOOP IN / OUT with QUANTIZE on), what a detector that
+    isn't one or has nothing yet gives, and the unit's own buffer (what the detector hears) cut to the block."""
+    r, e, exe = t.r, t.r.emu, t.r.exe
+    tv = lambda n: r.table_value("addr", n)
+    det_off = "__ZN6rbxfrm10BPMManager19onAutoBpmCalculatedEv|ldr x0|1"
+    has = all(tv(k) is not None for k in TEMPO_ADDRS.values()) and r.table_value("off", det_off) is not None
+    bpm_lines = lambda: [l for l in r.log if l.startswith("linein: deck 1: rekordbox's tempo for its input")]
+
+    def bpm():
+        n = len(bpm_lines())
+        command("bpm")
+        got = bpm_lines()[n:]
+        return got[-1] if got else ""
+
+    if not has:   # (a build whose table doesn't have them yet)
+        n = len(r.log)
+        command("bpm")
+        t.check(any("table has no way to the input's tempo" in l for l in r.log[n:]), "no tempo in the table: 'bpm' says so", r.log[n:])
+        t.check("for its input 0.00 BPM" in bpm(), "...and the tempo is 0 (4 BEAT can't loop, LOOP OUT isn't quantized)")
+        return
+
+    # ---- the table, and the same found independently of it (RTTI, rekordbox's own code)
+    for name, key in TEMPO_ADDRS.items():
+        t.eq(r.addr(NS + name, M), exe.base + tv(key), f"{name} = the table's {key}")
+    v, ok = r.offset(NS + "O_managerDetector", M)
+    t.check(ok and v == MGR_DETECTOR, f"O_managerDetector = {MGR_DETECTOR:#x} from the table", (v, ok))
+    v, ok = r.offset("O_unitBuf", M)
+    t.check(ok and v == UNIT_OWNBUF, f"O_unitBuf = {UNIT_OWNBUF:#x} from the table", (v, ok))
+    td_det, td_mgr = exe.base + tv("__ZTIN6rbxfrm19AutoBPMDetectorUnitE"), exe.base + tv("__ZTIN6rbxfrm10BPMManagerE")
+    det_vts = msvc.class_vtables(exe, td_det)
+    t.eq(det_vts.get(0), exe.base + tv(TEMPO_ADDRS["A_detectorVt"]) + 0x10, "RTTI: AutoBPMDetectorUnit's vtable is the table's symbol + 0x10")
+    t.eq(msvc.base_offset(exe, td_mgr, exe.base + tv("__ZTIN6rbxfrm19AutoBPMDetectorUnit8ListenerE")), MGR_LISTENER,
+         "RTTI: BPMManager's AutoBPMDetectorUnit::Listener base is at +0x160")
+    mgr_vts = msvc.class_vtables(exe, td_mgr)
+    on_auto = e.r64(mgr_vts[MGR_LISTENER] + 8) if MGR_LISTENER in mgr_vts else 0   # its slot 1: onAutoBpmCalculated
+
+    def detector(bpm_, flag=1, kept=0.0):
+        d = msvc.fake_instance(e, exe, td_det, 0x400)
+        inner = e.alloc(0x200)
+        e.w64(d + DET_INNER, inner), e.w8(inner + INNER_FLAG, flag), e.wf64(inner + INNER_BPM, bpm_), e.wf64(d + DET_KEPT, kept)
+        return d
+
+    mgrs = [e.r64(u + UNIT_BPM) for u in rb.units]
+    dets = [detector(123.0) for _ in mgrs]
+    for m, d in zip(mgrs, dets):
+        e.w64(m + MGR_DETECTOR, d)
+    e.w32(mgrs[0] + MGR_MODE, 2)
+    e.wf64(mgrs[0] + MGR_BPM, 120.0)
+    e.call(on_auto, mgrs[0] + MGR_LISTENER)
+    t.near(e.f64(mgrs[0] + MGR_BPM), 123.0, "rekordbox's onAutoBpmCalculated (this = manager + 0x160) takes its tempo from the detector at +0x180")
+    t.near(e.f64(dets[0] + DET_KEPT), 123.0, "...through the inlined getBPM, which keeps it at +0x158 as the table's getBPM does")
+
+    # ---- the mod's inputBpm through rekordbox's getInputThruBPMManager and getBPM; loopTempo in manage()
+    manage()
+    line = bpm()
+    t.check("for its input 123.00 BPM, the loops' beat 0.4878 s" in line, "bpm: rekordbox's 123 BPM for deck 1's input, a beat of 60/123 s for the loops", line)
+    e.w8(e.r64(dets[0] + DET_INNER) + INNER_FLAG, 0)
+    e.wf64(dets[0] + DET_KEPT, 0.0)
+    manage()
+    line = bpm()
+    t.check("for its input 0.00 BPM, the loops' beat 0.0000 s" in line, "a detector that has found nothing yet: 0 BPM, no beat for the loops", line)
+    n = len(r.log)
+    command("loop 1 4")
+    play(0.1)
+    command("")
+    t.check(not any("loops its input" in l for l in r.log[n:]), "...and 4 BEAT doesn't loop", r.log[n:])
+    e.wf64(dets[0] + DET_KEPT, 98.5)
+    t.check("for its input 98.50 BPM" in bpm(), "the flag down: the tempo the detector kept (+0x158), as rekordbox's getBPM gives it")
+    bogus = msvc.fake_instance(e, exe, td_mgr, 0x400)   # (another class: its +0x3b0 would point nowhere)
+    e.w64(bogus + DET_INNER, 0xDEAD0000)
+    e.w64(mgrs[0] + MGR_DETECTOR, bogus)
+    t.check("for its input 0.00 BPM" in bpm(), "a detector pointer to another class (not AutoBPMDetectorUnit's vtable): not read, 0 BPM")
+    e.w64(mgrs[0] + MGR_DETECTOR, 0)
+    t.check("for its input 0.00 BPM" in bpm(), "no detector: 0 BPM")
+    e.w64(mgrs[0] + MGR_DETECTOR, dets[0])
+    e.w8(e.r64(dets[0] + DET_INNER) + INNER_FLAG, 1)
+    rb.set_units(rb.units, count=0)
+    t.check("for its input 0.00 BPM" in bpm(), "getInputThruBPMManager for a deck the graph doesn't have (count 0): no manager, 0 BPM")
+    rb.set_units(rb.units)
+    manage()
+    t.check("for its input 123.00 BPM, the loops' beat 0.4878 s" in bpm(), "back to 123 BPM")
+
+    # ---- the loops by that tempo: 4 BEAT, then LOOP IN / OUT (QUANTIZE on: the table's isQuantizing is a stand-in)
+    n = len(r.log)
+    command("loop 1 4")
+    play(0.1)
+    command("")
+    t.check(any(l == "linein: deck 1 loops its input: 1.951 s, 4.000 beats at 123.00 BPM" for l in r.log[n:]), "4 BEAT: a loop of 4 beats at 123 BPM", r.log[n:])
+    n = len(r.log)
+    command("loop 1 4")
+    play(0.05)
+    command("")
+    t.check(any(l == "linein: deck 1 plays its live input again" for l in r.log[n:]), "4 BEAT again: back to the live input", r.log[n:])
+    for wait, beats in ((0.6, 1), (1.85, 4)):
+        n = len(r.log)
+        command("loop 1 in")
+        play(wait)
+        command("loop 1 out")
+        play(0.05)
+        command("")
+        want = f"linein: deck 1 loops its input: {beats * 60 / 123:.3f} s, {beats:.3f} beats at 123.00 BPM"
+        t.check(any(l == want for l in r.log[n:]), f"LOOP IN, {wait} s, LOOP OUT: {beats} beat(s) exactly", r.log[n:])
+        command("loop 1 exit")
+        play(0.05)
+        command("")
+
+    # ---- the detector hears the block, not the unit's own buffer's prepared size (O_unitBuf)
+    u = rb.units[0]
+    e.w32(u + UNIT_OWNBUF + 4, 132)
+    rb.own_sizes.clear()
+    block(0, Buffer(e, n=128))
+    t.eq(rb.own_sizes, [128], "a 128-frame block, the unit's own buffer prepared for 132: rekordbox's processBlock sees 128")
+    t.eq(e.r32(u + UNIT_OWNBUF + 4), 132, "...and 132 again after it")
+    t.check("(blocks of 128 frames, the detector hears 128 a block)" in bpm(), "bpm: the block and what the detector hears of it")
+    rb.own_sizes.clear()
+    block(0, Buffer(e, n=132))
+    t.eq(rb.own_sizes, [132], "a block as long as the buffer: left as it is")
+    e.w32(rb.units[2] + UNIT_OWNBUF + 4, 132)
+    rb.own_sizes.clear()
+    block(2, Buffer(e, n=128))
+    t.eq(rb.own_sizes, [132], "a deck that plays no input: its unit's buffer left alone")
+    e.w32(u + UNIT_OWNBUF + 4, 0), e.w32(rb.units[2] + UNIT_OWNBUF + 4, 0)
 
 
 def freq_of(xs, rate):
