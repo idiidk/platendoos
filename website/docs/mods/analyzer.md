@@ -1,108 +1,78 @@
 # analyzer
 
-**Open analysis window** in any playlist's menu analyses that playlist, Spotify ones too. It runs several tracks at
-once, in a window that shows progress per track with pause, stop and retry.
+Analyses a whole playlist ahead of time, Spotify playlists too, six tracks at once, in a window that shows progress
+per track. rekordbox's own analysis refuses Spotify tracks and does one track at a time.
 
 <!--@public analyzer-info-->
 <ModInfo name="analyzer" group="Analysis" needs="[genres] adds the Genre column and Genre first; [betterkey] the CNN Key column" />
 <!--@/public-->
 
-## Why
-
-rekordbox's own collection analysis refuses Spotify tracks, and analyses one track at a time. So a Spotify track is
-only analysed when you load it on a deck, and you wait for it there. The analysis window analyses a whole playlist
-ahead of time, Spotify or local, six tracks at once by default.
-
-## Using it
-
-Right-click a playlist and choose **Open analysis window**, then **Analyze**.
-
 <figure class="shot"><img src="/img/analysis.webp" alt="The Playlist Analysis window: Analysing 13 of 50, a progress bar, the tracks with status, Genre, BPM, Key, CNN Key and Time"><figcaption>Analysing a 50-track Spotify playlist: three tracks at a time here, with Genre first on.</figcaption></figure>
 
-- **Analyze** analyses the tracks that aren't analysed yet; already analysed tracks are skipped.
-- **Re-analyze** analyses every track again (rekordbox is told the existing analysis is outdated).
-- The header says how far it is: analysed, already analysed, to go, time left and elapsed.
-- Filters: **All**, **To do**, **Done**, **Problems**; **Follow active tracks** scrolls the list along.
-- Columns: Track, Artist, Status, **Genre** (with [genres](./genres)), BPM, Key, **CNN Key** (with
-  [betterkey](./betterkey)), Time.
-- **Pause**, **Stop**, **Retry failed**, **Close**.
-- **Fast mode**: skip rekordbox's optional analyses (phrase, vocal detection, similarity) for tracks analysed here.
-  rekordbox adds them later, when you load the track to play it.
+## How to use
+
+1. Right-click a playlist and choose **Open analysis window**.
+2. Click **Analyze** for the tracks that aren't analysed yet, or **Re-analyze** to do them all again.
+3. Watch the header for progress and time left. **Pause**, **Stop** and **Retry failed** do what they say; the
+   filters (**To do**, **Done**, **Problems**) narrow the list.
+
+Checkboxes:
+- **Fast mode** skips phrase, vocal and similarity analysis; rekordbox adds them when you load the track to play.
 <!--@private analyzer-c-->
-- **Genre first** (with [genres](./genres)): the genres mod listens to each track first, its genre picks the tempo
-  the beat grid is made at (dubstep at 140, not 70; drum & bass at 174, not 87), and an empty Genre field is filled
-  with it. Off: the genre still picks the tempo, but isn't written.
+- **Genre first** (with [genres](./genres)) fills empty Genre fields, and the genre picks the beat grid's tempo.
 
-The left side lists the runs; the window opens by itself when a run starts. If you open another list meanwhile, the
-run pauses, and resumes when the playlist is shown again. After a restart, the playlist analysed last is opened
-again.
+For a few tracks, select them and right-click: **Re-analyze track** analyses them right away, and *Analysis window*
+in the *platendoos* submenu opens the window on just those.
 
-### Just a few tracks
+Opening another list pauses the run until you come back. After a restart the last playlist opens again.
 
-Select tracks in the track list and right-click: **Re-analyze track** (or *Re-analyze 5 tracks*) analyses them again
-right away, without rekordbox's Analysis Setting dialog. *Analysis window* in the *platendoos* submenu (with
-[tidymenu](./tidymenu); otherwise *Open analysis window for 5 tracks*) opens the window on just those.
+::: tip Before a set
+<!--@public analyzer-tip-->
+Analyse your Spotify playlists beforehand: every track then shows its waveforms, grid and key the moment it's on a
+deck.
+<!--@/public-->
+:::
 
-## Spotify tracks
+## Spotify and live use
 
-- A Spotify playlist track that isn't in the collection yet is imported first (as playing it does), since rekordbox
-  only analyses collection tracks.
-- Spotify allows about 30 track downloads a minute. When Spotify says its streaming limit is reached, no new Spotify
-  track is started until the wait it gives is over; the refused tracks are queued again instead of failing.
-- At most 3 Spotify tracks are loaded at once (`analyze_streams`), with at least 4 s between two loads
-  (`analyze_gap`), to spare the streaming service.
+- Spotify tracks not yet in the collection are imported first. At most 3 load at once, 4 s apart, and when Spotify's
+  streaming limit (about 30 a minute) is hit, refused tracks wait and are queued again.
 <!--@public analyzer-b-->
-- Spotify tracks are analysed from the stream, in memory: nothing of their audio is written to disk.
+- Spotify tracks are analysed in memory: nothing of their audio is written to disk.
 <!--@/public-->
-- Deck loads made for the analysis don't count as played: they don't turn the track green in the list.
-
-## During a set
-
-While a deck is playing, a run takes **one track at a time** (`analyze_live=1`), so analysing during a set doesn't take
-the cores the audio needs. `analyze_live=0`: the run waits until the decks have stopped.
-
+- Loads made for analysis don't mark a track as played.
+- While a deck is playing, a run takes one track at a time so the audio keeps its cores (`analyze_live=0`: wait
+  until the decks stop).
 <!--@public analyzer-free-->
-A run also stops when the disk has less than 5 GB free (`analyze_min_free_gb`).
+- A run stops when the disk has less than 5 GB free.
 <!--@/public-->
+- [Cloud Analysis](./bettergrid#cloud-analysis) in rekordbox's preferences makes some tracks skip Beat This!. Turn it
+  off for Beat This! grids on every track.
 
-## Options
+## Settings
 
 | Option | Default | What it does |
 |---|---|---|
-| `analyzer` | `1` | `0` switches the mod off (restart). |
-| `analyze_parallel` | `6` | Tracks analysed at once in direct mode (6 is fastest on a 10-core Mac). |
-| `analyze_live` | `1` | Tracks analysed at once while a deck is playing (`0`: the run waits for the decks to stop). |
-| `analyze_fast` | `0` | `1`: skip rekordbox's optional analyses (phrase, vocal detection, similarity embedding); rekordbox adds those when the track is loaded for playing. The *Fast mode* checkbox. |
+| `analyzer` | `1` | `0` turns the mod off (restart). |
+| `analyze_parallel` | `6` | Tracks analysed at once. |
+| `analyze_live` | `1` | Tracks at once while a deck plays (`0`: wait for the decks to stop). |
+| `analyze_fast` | `0` | `1`: *Fast mode*. |
 <!--@private analyzer-opt-b-->
-| `genres_on_analyse` | `0` | `1`: fill empty Genre fields when rekordbox analyses a track. The *Genre first* checkbox. |
-| `analyze_direct` | `1` | Analyse without decks. `0`: load onto spare decks (`analyze_decks`) instead. |
-| `analyze_decks` | `3,4` | Decks to use when `analyze_direct=0` (1-4). A deck you load or play is left alone. |
-| `analyze_streams` | `3` | Max Spotify tracks loaded at once, counting all decks. |
-| `analyze_gap` | `4` | Min seconds between two loads (spares the streaming service). |
-| `analyze_import` | `1` | Direct mode: import a Spotify playlist track that isn't in the collection yet; `0`: such tracks fail. |
-| `analyze_import_timeout` | `20` | Seconds to wait for an imported track to show up in the collection. |
-| `analyze_timeout` | `90` (macOS), `180` (Windows) | Seconds before a track that never finishes is given up. |
-| `analyze_start_timeout` | `15` | Seconds before a track whose analysis never starts is retried. |
+| `genres_on_analyse` | `0` | `1`: *Genre first*. |
+| `analyze_streams` | `3` | Spotify tracks loaded at once. |
+| `analyze_gap` | `4` | Seconds between two Spotify loads. |
+| `analyze_timeout` | `90` (macOS), `180` (Windows) | Seconds before a stuck track is given up. |
 <!--@public analyzer-opt-free-->
-| `analyze_min_free_gb` | `5` | Stop a run when the disk has less free space than this. |
+| `analyze_min_free_gb` | `5` | Stop a run below this much free disk space (GB). |
 <!--@/public-->
-| `analyze_window` | `1` | Open the analysis window when a run starts. |
-| `analyze_reopen` | `1` | Open the playlist analysed last after a restart. |
-| `bettergrid_min_fit` | `0.6` | Beat This!'s fit below which rekordbox's grid is kept (see [bettergrid](./bettergrid)). |
+| `analyze_window` | `1` | Open the window when a run starts. |
+| `analyze_reopen` | `1` | Reopen the last playlist after a restart. |
 
-## Tips
+The rest (`analyze_direct`, `analyze_decks`, `analyze_import`, the other timeouts) is listed in
+[Every option](/guides/settings).
 
-<!--@public analyzer-tip-->
-- Analyse a Spotify playlist before a set: every track then shows its waveforms, grid and key the moment it's on a
-  deck.
-<!--@/public-->
-- [Cloud Analysis](./bettergrid#cloud-analysis) in rekordbox's preferences makes some tracks skip beat detection
-  (and so Beat This!). Turn it off for Beat This! grids on every track.
-- The [timing](./timing) mod adds how long each stage took to each track's line in the log.
-
-## Related
-
-<!--@public analyzer-related-->
-[bettergrid](./bettergrid) · [betterkey](./betterkey) · [genres](./genres) · [parallel](./parallel) ·
-[tfpool](./tfpool) · [streamio](./streamio)
-<!--@/public-->
+::: details How it works
+By default tracks are analysed without a deck ("direct mode"); with `analyze_direct=0` it loads them onto spare decks
+(`analyze_decks`, 3 and 4) instead, leaving a deck you use alone. The [timing](./timing) mod logs how long each stage
+took.
+:::

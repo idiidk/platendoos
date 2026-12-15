@@ -25,33 +25,33 @@ features:
 <!--@public home-spotify-->
   - icon: 🎧
     title: Spotify, without the waiting
-    details: Analyse whole Spotify playlists ahead, so tracks show their waveforms, grid and key the moment they're on a deck. Spotify tracks get stems on the deck, auto cues and genres, and the Spotify lock-ups are fixed.
+    details: Analyse whole Spotify playlists ahead, so tracks are ready the moment they're on a deck. Stems, auto cues and genres for Spotify tracks, and the lock-ups fixed.
     link: /guides/spotify
     linkText: The Spotify guide
 <!--@/public-->
   - icon: 📈
     title: Better beat grids and keys
-    details: Every analysed track also goes through the Beat This! beat tracker, combined with rekordbox's own grid. A neural key detector gets 67.5 % of the GiantSteps key dataset right, against rekordbox's 56.8 %.
+    details: rekordbox's grid combined with the Beat This! beat tracker. A neural key detector gets 67.5 % of a standard key test right, rekordbox 56.8 %.
     link: /mods/bettergrid
     linkText: bettergrid
   - icon: ⚡
     title: Whole playlists, analysed
-    details: Analyse any playlist, Spotify ones too, several tracks at once, in a window with progress per track. Genre first lets the genre pick the tempo (140, not 70).
+    details: Analyse any playlist, Spotify ones too, several tracks at once, with progress per track.
     link: /mods/analyzer
     linkText: The analysis window
   - icon: 🎚️
     title: Stems that stay
-    details: Separated stems are kept on disk, so a track you've played before has its stems at once. HTDemucs v4 separates cleaner stems on the GPU.
+    details: A track you've played before has its stems at once. HTDemucs v4 separates cleaner stems on the GPU.
     link: /mods/stemcache
     linkText: stemcache
   - icon: 🎛️
     title: A DDJ-FLX4 with four decks
-    details: SHIFT combinations the FLX4 doesn't use switch a side to deck 3 or 4, turn the pads into stem pads, and the EQ knobs into stem knobs. Nothing jumps when you switch.
+    details: Unused SHIFT combinations switch a side to deck 3 or 4 and turn the pads and EQ knobs into stem controls.
     link: /guides/flx4-four-decks
     linkText: Four decks on an FLX4
   - icon: 🔇
     title: Quieter, cooler, fewer clicks
-    details: rekordbox does a lot of work while you do nothing. The mods trim it, keep the audio's memory in RAM, and stop playback from clicking when the Mac runs short of memory. On one tester's fanless MacBook Air M3, with two decks, stems, some FX and browsing for 15 minutes each, plain rekordbox 7.2.20 used 570% CPU and reached 118 °C at its hottest sensor. platendoos used 67% CPU and reached 94 °C.
+    details: Much less work while nothing changes, and no clicks when memory runs short. On a fanless MacBook Air in a 15-minute session, 67 % CPU instead of rekordbox's 570 %.
     link: /guides/performance
     linkText: Performance and dropouts
 ---
@@ -71,11 +71,12 @@ features:
 <figure><img src="/img/genres.webp" alt="The Genres window suggesting a genre for five selected tracks" loading="lazy"><figcaption>genres: a style model fills the Genre field from what the music sounds like.</figcaption></figure>
 </div>
 
-## How it works, in one paragraph
+## Get going
 
-On macOS the patcher makes a separate copy of rekordbox, `~/Applications/platendoos.app`, that loads the mods; on
-Windows `platendoos.exe` starts your installed rekordbox with the mods loaded, without changing any of its files.
-Open rekordbox the usual way whenever you want it plain. A small **PLATENDOOS** chip next to the rekordbox logo
-tells you which one you're in. Made for rekordbox **7.2.19**, **7.2.20** and **7.3.0**. [Read the introduction →](/getting-started/introduction)
+1. [Download the patcher](https://github.com/idiidk/platendoos/releases/latest) for macOS or Windows.
+2. Click **Install**: your own rekordbox stays untouched, platendoos runs next to it with the same library.
+3. Look for the **PLATENDOOS** chip, bottom left, and click it for Preferences.
+
+Made for rekordbox **7.2.19**, **7.2.20** and **7.3.0**. [Installation →](/getting-started/installation)
 
 </div>

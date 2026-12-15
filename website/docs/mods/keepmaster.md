@@ -1,34 +1,25 @@
 # keepmaster
 
-Changing the sync master never changes the tempo of a deck you hear.
+Changing the sync master never changes the tempo of a deck you hear. No more synced decks jumping when you fade out
+the master or cue the next track on it.
 
 <ModInfo name="keepmaster" group="Browsing and playing" />
 
-## Why
+- rekordbox still moves master by itself, but only when every other playing deck already runs at the master's tempo
+  (or half or double), so nothing you hear changes.
+- When the master stops (pause, end, eject), master goes to a deck playing at the same tempo.
+- If a move would change a playing deck's tempo, master stays put.
+- The **MASTER** button works as always.
 
-rekordbox picks the sync master again on every audio block, by priority (a deck whose channel fader is down ranks
-lower), and every deck with BEAT SYNC on follows the new master's BPM at once. So:
-
-- **Fade out the master** while a deck at another tempo plays, and the synced decks jump to that tempo.
-- **A stopped master stays master.** Cue the next track on it and the synced decks that are still playing follow its
-  tempo.
-
-## What it does
-
-- rekordbox may still move master by itself (for example when you pull the master's channel fader down), but only
-  while every other playing deck already runs at the master's tempo (or half or double: what a synced deck does), so
-  the move changes nothing you hear.
-- When the master **stops** (pause, end, eject), master goes straight to a deck that's playing at the same tempo,
-  as the MASTER button would.
-- If moving would change a playing deck's tempo, master stays where it is.
-- **MASTER** on a deck still works as always.
-
-## Options
+## Settings
 
 | Option | Default | What it does |
 |---|---|---|
 | `keepmaster` | `1` | `0` gives rekordbox's own behaviour back. |
 
-## Related
-
-[flx4](./flx4) (keeps a deck's tempo when a side switches) · [keycolumn](./keycolumn)
+::: details How it works
+rekordbox picks the sync master again on every audio block, by priority (a deck with its channel fader down ranks
+lower), and every synced deck follows the new master's BPM at once. So fading out the master made the synced decks
+jump to another deck's tempo, and a stopped master stayed master: cueing the next track on it changed the tempo of the
+decks still playing. keepmaster only lets a move through when it changes nothing you hear.
+:::

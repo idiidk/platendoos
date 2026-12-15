@@ -1,31 +1,25 @@
 # keycolumn
 
-A new **Key @ Master** column: each track's key as it would sound at the master deck's tempo, e.g. `8A +1.2`. It
-updates live as you move the tempo.
+A **Key @ Master** column: each track's key as it would sound at the master deck's tempo, e.g. `8A +1.2`. It updates
+live as the tempo moves.
 
 <ModInfo name="keycolumn" group="Browsing and playing" />
 
-## What it shows
+## How to use
 
-Each track's key, transposed by the pitch change it would get when played at the master deck's current BPM (with key
-lock off), and how far it moved, e.g. `8A +1.2`. With no master deck playing, the column is empty.
+Add the column like any other: right-click the column headers in the track list. It shows the key with key lock off
+and how far it moved; with no master deck playing it's empty. Sorting by it re-sorts live as the master's tempo
+moves, also within other sorted columns with [multisort](./multisort).
 
-The column sorts by the transposed key like the Key column does, and a list sorted by it re-sorts live while the
-master's tempo moves. With [multisort](./multisort), *Key @ Master* re-sorts within the other sorted columns.
-
-## Using it
-
-Add the column like any other (right-click the column headers in rekordbox's track list). On Windows its place
-(left neighbour, width, shown) is kept in the config, as `column<id>=` lines, because rekordbox's saved layout doesn't
-know it.
-
-## Options
+## Settings
 
 | Option | Default | What it does |
 |---|---|---|
-| `keycolumn` | `1` | `0` switches the mod off (restart). |
-| `keycol_title` | `Key @ Master` | Header name of the column. |
+| `keycolumn` | `1` | `0` turns the mod off (restart). |
+| `keycol_title` | `Key @ Master` | The column's header name. |
 
-## Related
-
-[betterkey](./betterkey) · [multisort](./multisort) · [keepmaster](./keepmaster)
+::: details How it works
+The column transposes each track's key by the pitch change it would get at the master deck's current BPM. On Windows
+the column's place, width and visibility are kept in the config as `column<id>=` lines, because rekordbox's saved
+layout doesn't know the column.
+:::

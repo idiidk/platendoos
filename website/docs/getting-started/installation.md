@@ -1,191 +1,78 @@
 # Installation
 
-The **platendoos patcher** installs platendoos for the rekordbox already on your computer. It carries only the mods
-(no rekordbox files), so it can be sent to anyone with rekordbox 7. You don't need to build anything.
+The **platendoos patcher** installs platendoos for the rekordbox already on your computer. Nothing to build.
 
-[Download the latest release](https://github.com/idiidk/platendoos/releases/latest) and pick the file for your
-computer:
+[Download the latest release](https://github.com/idiidk/platendoos/releases/latest) and pick your file:
 
-| | File | What's in it |
-|---|---|---|
-| **macOS** (Apple Silicon; Intel in beta) | `platendoos-patcher-mac-<version>.zip` | the app **platendoos patcher** |
-| **Windows** (x64) | `platendoos-windows-<version>.zip` | a `platendoos` folder with **platendoos patcher.exe**, `platendoos.exe` and the mods |
-
-What changed in each version: [Release notes](./release-notes).
+| | File |
+|---|---|
+| **macOS** | `platendoos-patcher-mac-<version>.zip` |
+| **Windows** | `platendoos-windows-<version>.zip` |
 
 ## macOS
 
-::: warning Intel Macs: beta
-The patcher installs platendoos on Intel Macs too, but it has only been tested under Rosetta on an Apple Silicon
-Mac so far. If you try it on an Intel Mac, the log (`~/Library/Logs/rekordbox-mods.log`) and what you did help a
-lot. Your own rekordbox stays as it was. [Details](/internals/intel-mac).
+1. Unzip it and open **platendoos patcher**.
+2. macOS refuses the first time (the patcher isn't notarised): open *System Settings > Privacy & Security* and
+   click **Open Anyway**.
+3. Wait for **Ready to install**, untick any mods you don't want, and click **Install**. It takes seconds.
+4. Click **Start platendoos** (later: **platendoos** in `~/Applications`, your home folder's Applications).
+5. On the first start macOS asks about the microphone: click **Allow**. Until you do, rekordbox waits at its start.
+
+<figure class="shot mid"><img src="/img/patcher-ready.webp" alt="The platendoos patcher on macOS: rekordbox 7.3.0 found, every check green, Ready to install, the mods list and options"><figcaption>Every check green: ready to install.</figcaption></figure>
+
+::: details What the patcher makes
+`~/Applications/platendoos.app`: a copy of rekordbox whose program is patched to load the mods, with the mods'
+models and windows, the DDJ-FLX4 mapping and an inverted icon, signed for your Mac. On APFS the copy takes no
+extra disk space. rekordbox itself isn't changed.
+
+<figure class="shot mid"><img src="/img/patcher-done.webp" alt="The patcher after installing: platendoos is installed, with the steps it took"><figcaption>Done, with every step listed.</figcaption></figure>
 :::
 
-1. **Unzip** `platendoos-patcher-mac-<version>.zip` and open **platendoos patcher**.
-2. **Gatekeeper.** The patcher isn't notarised, so the first time macOS refuses to open it. Open
-   *System Settings > Privacy & Security*, scroll down to the message about platendoos patcher and choose
-   **Open Anyway**. (Or right-click the app in Finder and choose *Open*.)
-3. **Check.** The patcher's window finds rekordbox and checks it before anything is changed (see
-   [The patcher's window](#the-patcher-s-window) below). The status top right says *Ready to install*.
-4. **Choose your mods and options.** Every mod has a checkbox, all on by default.
-5. Click **Install**. Each step shows as it goes: it copies rekordbox, patches its program to load the mods, adds
-   the mods with their models and windows, the DDJ-FLX4 mapping and an inverted icon, and signs the copy for this
-   Mac. It takes seconds.
-6. Click **Start platendoos**, or open **platendoos** from `~/Applications` later (your home folder's
-   Applications folder, not the main one).
-7. **The microphone prompt.** On the first start macOS asks whether platendoos may use the microphone: click
-   **Allow**. It asks once, because to macOS the signed copy is a new app. (Until that question is answered,
-   rekordbox's start stands still, and after two minutes it goes on without sound. See
-   [Troubleshooting](/guides/troubleshooting#rekordbox-hangs-at-start-or-has-no-sound-macos).)
-
-<figure class="shot mid"><img src="/img/patcher-ready.webp" alt="The platendoos patcher on macOS: rekordbox 7.2.20 found, every check green, Ready to install, the mods list and options"><figcaption>The patcher on macOS, ready to install for rekordbox 7.2.20.</figcaption></figure>
-
-What the install makes: `~/Applications/platendoos.app`, a copy of rekordbox whose program is patched to load the
-mods, with the mods' models and windows, the FLX4 mapping and an inverted icon, signed for that Mac. On APFS the
-copy takes no extra space. rekordbox itself isn't changed, and its own signature is kept.
-
-<figure class="shot mid"><img src="/img/patcher-done.webp" alt="The patcher after installing: platendoos is installed, with the steps it took"><figcaption>Done: every step listed, and a button to start platendoos.</figcaption></figure>
+::: warning Intel Macs are beta
+The patcher works there too, but platendoos has only been tested under Rosetta so far. [Details](/internals/intel-mac).
+:::
 
 ## Windows
 
-1. **Unzip** `platendoos-windows-<version>.zip` anywhere and open the `platendoos` folder. Keep the folder whole:
-   the patcher needs the files next to it.
-2. **Close rekordbox.** The patcher won't install while rekordbox is open.
-3. Run **platendoos patcher.exe**. It isn't signed, so SmartScreen may warn: click **More info**, then
-   **Run anyway**.
-4. **Check.** The window finds the newest rekordbox in Program Files and checks it.
-5. **Choose your mods and options**, including **Desktop shortcut** (Windows only).
-6. Click **Install**. The patcher copies platendoos to `%LOCALAPPDATA%\Programs\platendoos`, with a Start menu
-   shortcut (and a desktop one if ticked) and an entry in *Apps & features*, with rekordbox's icon inverted as on
-   macOS. If the DDJ-FLX4 option is on, Windows asks for permission to change rekordbox's FLX4 mapping.
-7. Start **platendoos** from the Start menu (or with the patcher's button).
+1. Unzip it anywhere and keep the `platendoos` folder whole.
+2. Close rekordbox.
+3. Run **platendoos patcher.exe**. If SmartScreen warns: **More info > Run anyway**.
+4. Wait for **Ready to install**, choose your mods (and a desktop shortcut if you like), and click **Install**.
+5. Start **platendoos** from the Start menu.
 
-<figure class="shot mid"><img src="/img/patcher-win.webp" alt="The patcher on Windows: rekordbox 7.2.20 found, a table for this build, 27 of 27 mods on, the macOS-only ones greyed"><figcaption>The patcher on Windows (0.3.0). macOS-only mods are greyed out; tidymenu was added for Windows in 0.3.1.</figcaption></figure>
+<figure class="shot mid"><img src="/img/patcher-win.webp" alt="The patcher on Windows: rekordbox 7.3.0 found, a table for this build, the macOS-only mods greyed out"><figcaption>On Windows the macOS-only mods are greyed out.</figcaption></figure>
 
-rekordbox's own files aren't changed, except the DDJ-FLX4 mapping when that option is on: rekordbox's own mapping
-is kept as `DDJ-FLX4.midi.csv.original` and put back on uninstall.
+platendoos goes to `%LOCALAPPDATA%\Programs\platendoos` with a Start menu entry. rekordbox's own files aren't
+changed, except its DDJ-FLX4 mapping when that option is ticked (Windows asks for permission; the original is put
+back on uninstall). The mods' windows need WebView2, which Windows 11 has built in.
 
-You can also skip the patcher: copy the `platendoos` folder anywhere and start `platendoos.exe` from it. It finds
-rekordbox by itself (`platendoos.exe --rekordbox <path to rekordbox.exe>` otherwise).
+You can also skip installing: start `platendoos.exe` straight from the unzipped folder.
 
-## A portable copy (USB stick)
-
-To take platendoos to someone else's computer without installing anything there, the patcher makes a portable
-copy: a `platendoos` folder you can put on a USB stick. It has its own copy of your rekordbox (taken from the one on
-your computer), the mods, and the DDJ-FLX4 mapping inside it, and everything rekordbox and the mods write stays in
-its `data` folder: the library, the settings, the login, the mods' config and caches.
-
-1. Plug in the stick, open the patcher and choose your mods and options (they go into the copy's own config).
-2. Decide what the copy starts with: **Portable copy: with my library and settings** (in the options, ticked unless
-   you untick it) gives it a copy of your rekordbox library and settings; unticked, it starts as a fresh rekordbox.
-   See [below](#with-your-library-and-settings). Close rekordbox first when it is ticked.
-3. Click **Portable copy…** and choose the stick (or any folder). The patcher makes a `platendoos` folder in it
-   (about 1.5 GB on Windows, plus your library when that goes along). Choosing that folder again later updates it
-   and keeps its data.
-4. On the other computer: open the folder and start **platendoos.exe** (Windows) or **platendoos.app** (macOS).
-5. **Log in.** Logins are never copied, so rekordbox asks for your AlphaTheta account (it needs the internet for
-   that). Your mods choices are there already.
-
-On a Mac where rekordbox itself was never started, rekordbox first asks for an administrator's password: that is
-rekordbox's own first-start step, which sets up its licence store on that Mac, the one thing a copy leaves there.
-On a Mac whose own rekordbox has done that already, the copy doesn't ask again. On Windows a copy never asks: it
-keeps its licence store in its own `data` folder.
-
-A rekordbox installed on that computer keeps its own library and settings and never sees the copy's, and nothing is
-installed there: no shortcuts, no FLX4 mapping in rekordbox's folder. The computer doesn't need rekordbox at all.
-The folder can be renamed or moved, and the stick may get another drive letter on every computer.
-
-On Windows the copy checks at every start that it can keep its folders apart from the computer's. If it can't (a
-Windows version it doesn't know its way around), it says so and doesn't start rekordbox, rather than start it on
-that computer's own rekordbox data.
-
-### With your library and settings
-
-With **Portable copy: with my library and settings** ticked, the copy gets a copy of what rekordbox and the mods
-keep on your computer, and is on its own from there: what you change in the copy stays in the copy, and what you
-change on your computer afterwards doesn't reach it.
-
-| | |
-|---|---|
-| Copied | rekordbox's library (the database with your tracks, playlists, cues and grids, and the analysis files: from wherever rekordbox's Preferences say the database is), rekordbox's settings (Preferences, MIDI and keyboard mappings, pad and FX settings, the models rekordbox downloaded), the sampler's sounds, and the mods' config and data |
-| Not copied | The logins: rekordbox's account and the streaming services' (the copy asks for them, so the copy and your computer never share one, and a lost stick has none on it). The mods' caches (kept stems are made again when needed). The music files |
-| Changed in the copy | The folders named in the settings (the library's, the recordings', the sampler's, the mods') become the copy's own in its `data` folder. A mod's folder setting that names a folder elsewhere (a cache on another drive) goes back to its default, inside the copy |
-
-Tracks keep the paths they have on your computer: started on your own computer the copy plays them as before; on
-another computer a track is found only when it is at the same place (the same path, or on the stick under the same
-drive letter or volume name).
-
-rekordbox has to be closed while the copy is made, so that its database is copied whole: the patcher says so and
-makes nothing when it is open. A copy that has a library of its own already (it was started, or took yours
-before) keeps it when you make the copy again: to take your library anew, remove the copy's `data` folder first.
-
-| | |
-|---|---|
-| Windows | Run under Wine so far (the copy made, moved and started up to rekordbox's login window), not yet on a PC. The folder holds `platendoos.exe`, a `rekordbox` folder (rekordbox's own, with the Visual C++ runtime it needs) and `data`. The windows need WebView2 on that PC (Windows 11 has it). |
-| macOS | Tried on a Mac's own disk: rekordbox started from the copy with its own library and the mods, up to rekordbox's login window. Not yet tried from a stick or on a second Mac. The folder holds `platendoos.app` and `data`. A Mac app needs a drive formatted APFS or Mac OS Extended: on an exFAT or FAT stick (as most come, and what Windows reads), make a disk image on it first (Disk Utility: *File > New Image > Blank Image*, format APFS), open it, and make the copy in there. macOS asks about the microphone at the first start on each Mac. |
-
-What isn't kept in the copy: tracks keep their full path in rekordbox's library, so tracks on the stick show as
-missing when the stick gets another drive letter (or volume name). An OpenRouter key for [autocue](/mods/autocue) is
-kept only until rekordbox closes (it would otherwise stay in that computer's keychain). On Windows, the web cache
-and cookies of rekordbox's requests stay in Windows' own store; on macOS the Mac's keychain is used.
-
-## The patcher's window
-
-The window checks everything before it changes anything.
-
-**rekordbox.** The version and where it is, then a list of checks, each with a ✓ (fine), **!** (a warning) or
-✕ (stops the install):
-
-| Check | What it means |
-|---|---|
-| rekordbox | Found, with its path. Not found: install rekordbox 7 from rekordbox.com first, then press *Check again*. |
-| Build | Whether this is the build platendoos was tested with (7.2.19), one every mod was run on (7.2.20, 7.3.0), or an untested one (a warning: the mods find rekordbox's code by name, and mods whose code changed switch themselves off). |
-| Hook sites (macOS) | How many of the calls the mods take over were found in this rekordbox, e.g. *145 of 145 found*. |
-| Table (Windows) | Whether the patcher has an address table for this build, or made one from its signatures (it then says how many parts it found). |
-| Mods | The patcher's own files: the mods' library, models and windows. Missing: download the patcher again (on Windows, unzip the whole folder). |
-| Disk space | Free space against what the install needs. |
-| platendoos | Whether it's already installed, and whether it's open (it is closed while it's updated). |
-
-Under the checks, anything you need to do first is spelled out: close rekordbox (Windows), an untested or
-unsupported version, a rekordbox that was already changed, not enough disk space.
-
-**Mods.** A checkbox per mod, all on by default, with *All on* and *All off*. The count says how many are on and how
-many are for the other platform only (greyed out). Your choices go into the config file as `<mod>=0` lines when
-you install, and the window starts from what the config says next time.
-
-**Options.**
+## The options
 
 | Option | What it does |
 |---|---|
-| DDJ-FLX4 mapping | Adds decks 3 and 4 and the stems rows to rekordbox's DDJ-FLX4 mapping. Needs the [flx4](/mods/flx4) mod. |
+| DDJ-FLX4 mapping | Adds decks 3 and 4 and stem controls to rekordbox's FLX4 mapping. Needs the [flx4](/mods/flx4) mod. |
 | Desktop shortcut | Windows only. |
+| Portable copy: with my library and settings | See [A portable copy](#a-portable-copy-usb-stick). |
 <!--@private install-options-->
-**Buttons.** *Install* (or *Update* when platendoos is already installed), *Check again*, *Portable copy…* (see
-[above](#a-portable-copy-usb-stick)), *Uninstall*, *Show in Finder* / *Show in Explorer*, *Start platendoos*, *Close*. If something fails, the window says what, and that
-nothing of rekordbox's own was changed; the log in the window says how far it got.
+
+Your mod choices are saved in the [config file](/guides/settings), so you can change them later in the
+Preferences window too.
 
 ## After a rekordbox update
 
-Run the patcher again. It rebuilds platendoos for the new rekordbox (the button then says *Update*). On macOS the
-copy is made from the updated rekordbox; on Windows the patcher writes the address table for the new build.
+Run the patcher again: the button then says **Update**.
 
-- A version the patcher knows (7.2.19, 7.2.20, 7.3.0): every mod on.
-- A newer version: the window warns that platendoos hasn't been tested with it. On macOS, any mod whose code
-  changed switches itself off and the rest keep working. On Windows the patcher makes a table on the spot and says
-  how many of the parts it found; mods missing one are shown as off.
-- A version that's too different: the patcher says so and changes nothing. Keep using rekordbox plain, or the
-  older rekordbox, until a new patcher is out.
-
-The PLATENDOOS chip then says *untested rekordbox build: some mods may be off*; its window lists every mod and
-whether it's on.
+- **7.2.19, 7.2.20, 7.3.0:** every mod on.
+- **A newer version:** the patcher warns, and any mod that doesn't fit switches itself off. The rest work. The
+  PLATENDOOS chip then says *untested rekordbox build*.
+- **Too different:** the patcher says so and changes nothing. Use plain rekordbox until a new patcher is out.
 
 ## Uninstalling
 
-Run the patcher and click **Uninstall**. Your rekordbox library, its settings and the mods' caches stay. On macOS
-this moves `~/Applications/platendoos.app` to the Trash; on Windows the installed folder, the shortcuts and the *Apps &
-features* entry, and the original DDJ-FLX4 mapping is put back.
-
-To remove everything the mods kept, also delete these folders (after uninstalling):
+Run the patcher and click **Uninstall**. Your library and settings stay. To remove everything the mods kept too,
+delete these folders afterwards:
 
 | | macOS | Windows |
 |---|---|---|
@@ -194,36 +81,41 @@ To remove everything the mods kept, also delete these folders (after uninstallin
 | Log | `~/Library/Logs/rekordbox-mods.log` | `%LOCALAPPDATA%\rekordbox-mods\rekordbox-mods.log` |
 <!--@private install-folders-->
 
+## A portable copy (USB stick)
+
+**Portable copy…** makes a `platendoos` folder you can take to another computer: its own rekordbox, the mods and
+everything they write, all inside the folder. Nothing is installed on the other computer, and a rekordbox there
+never sees the copy.
+
+1. Close rekordbox, open the patcher and click **Portable copy…**. Choose the stick or any folder.
+2. On the other computer, start **platendoos.exe** or **platendoos.app** in that folder.
+3. Log in to rekordbox: logins are never copied.
+
+With **Portable copy: with my library and settings** ticked (the default), the copy starts with your library,
+analysis, settings, mappings and the mods' settings. Untick it for a fresh rekordbox.
+
+::: details Good to know about portable copies
+- **Not copied:** logins, the mods' caches (made again when needed) and your music files. Tracks keep their paths,
+  so on another computer a track plays only if it's at the same place (or on the stick under the same drive
+  letter or volume name).
+- **From there on it's separate:** changes in the copy stay in the copy. Making the copy again keeps its library;
+  delete its `data` folder to take yours anew.
+- **macOS:** the stick must be APFS or Mac OS Extended. For an exFAT stick, make an APFS disk image on it (Disk
+  Utility: *File > New Image > Blank Image*) and put the copy in there. On a Mac that never ran rekordbox, the first
+  start asks for an administrator password (rekordbox's own first-start step).
+- **Status:** tested on a Mac's own disk and under Wine; not yet from a stick on a second Mac or on a real PC.
+:::
+
 ## From the command line
 
-The patcher does the same without its window:
+The patcher works without its window too:
 
 ```sh
-# macOS
-"platendoos patcher.app/Contents/MacOS/platendoos patcher" --check
-"platendoos patcher.app/Contents/MacOS/platendoos patcher" --install
-"platendoos patcher.app/Contents/MacOS/platendoos patcher" --uninstall
+"platendoos patcher.app/Contents/MacOS/platendoos patcher" --check      # or --install, --uninstall
 "platendoos patcher.app/Contents/MacOS/platendoos patcher" --portable /Volumes/STICK
 ```
 
-```bat
-:: Windows (a window program: redirect the output to a file to read it)
-"platendoos patcher.exe" --check > check.txt
-```
-
-- `--check` prints what the window would show (the checks, the notes for you, the mods, which mods are turned off
-  in the config, the destination) with the technical details: build, hook sites, address table. It exits with 0 when
-  the rekordbox can be installed for, 1 otherwise.
-- `--install` installs with the mod choices from the config.
-- `--uninstall` uninstalls.
-- `--portable <folder>` makes a portable copy in that folder (in a `platendoos` folder in it, or updates the folder
-  itself when it is one), with the mod choices from the config and with this computer's rekordbox library and
-  settings ([above](#with-your-library-and-settings)).
-- `--portable-fresh <folder>` the same, as a fresh rekordbox: nothing of this computer's library or settings.
-
-For testing: `PLATENDOOS_SOURCE=<rekordbox.app, or on Windows rekordbox.exe>` takes that rekordbox instead of the
-installed one (for example a new version unpacked from its installer), and `PLATENDOOS_DEST=<a folder>` installs
-there instead (on Windows without shortcuts or *Apps & features* entry; `PLATENDOOS_FLX4=0` leaves the FLX4 mapping
-alone).
+On Windows: `"platendoos patcher.exe" --check > check.txt` (it's a window program, so redirect the output).
+`--portable-fresh <folder>` makes a fresh portable copy. `--check` exits with 0 when it can install.
 
 Next: [first steps](./first-steps).

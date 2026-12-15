@@ -24,10 +24,11 @@ new = os.path.join(trailer, 'clips', '2026-11-19')
 SHOTS = {
     'chip':          (os.path.join(trailer, 'shots', 'main_chip.png'), None, (0, 1708, 700, 1750), 700, []),
     # (about.webp, the chip's settings window, isn't from the footage: ui/settings.html rendered in headless Chrome at
-    # 900x612, 2x, with a public edition's state from the badge mod's "state" test command; cwebp -q 88)
-    'patcher-ready': (os.path.join(trailer, 'shots', 'p3_ready.png'), None, None, 800, []),
-    'patcher-done':  (os.path.join(trailer, 'shots', 'p3_done.png'), None, None, 800, []),
-    'patcher-win':   (os.path.join(trailer, 'shots', 'p3_win.png'), None, None, 800, []),
+    # 900x612, 2x, with a public edition's state from the badge mod's "state" test command; cwebp -q 88.
+    # patcher-ready/-done/-win.webp and stems.webp are made the same way (2026-12-15): ui/patcher.html and
+    # ui/stemcache.html with their private blocks stripped (tools/build/strip_private.py), a hand-made public state
+    # passed to rbm.onState (the mods' summaries from RBM_EDITION=public tools/build/patcher_gen.py), 580x640 / 800x500
+    # at 2x, cwebp -q 88 -resize 870 / 1200.)
     'analysis':      (os.path.join(new, 'analysis.mov'), 31, None, 1600, []),
     'trackmenu':     (os.path.join(new, 'trackmenu_multi_submenu.png'), None, None, 1350, []),
     'genres':        (os.path.join(new, 'selection.mov'), 10, (566, 262, 2614, 1504), 1400, []),

@@ -1,74 +1,42 @@
 # Settings and config.txt
 
-Every mod is on by default. The quickest way to change a setting is the [PLATENDOOS chip](/mods/badge)'s window:
-click the chip, pick a mod, and set its options there; each one says what it does, and a search box finds an option
-by name. Whatever you set there is saved in one plain text file, which you can also edit yourself:
+Every mod is on by default. To change something:
 
-| Platform | File |
+- **Easiest:** click the [PLATENDOOS chip](/mods/badge) to open the Preferences window, pick an area and set the
+  options there. **Search settings** finds any option by name.
+- **By hand:** edit `config.txt`. The chip's window opens it (**Open config file**).
+
+| Platform | config.txt |
 |---|---|
 | macOS | `~/Library/Application Support/rekordbox-mods/config.txt` |
 | Windows | `%APPDATA%\rekordbox-mods\config.txt` |
 
-The chip's window opens it too (**Open config file**). The patcher writes your mod choices into it when you
-install.
+**When it applies:** options within a couple of seconds of saving. Switching a mod on or off (and a few options
+marked *restart*) applies at the next start of rekordbox; the chip pulses orange and its window has a
+**Restart rekordbox** button.
 
-## How the file works
+<figure class="shot">
+  <img src="/img/prefs.webp" alt="The Preferences window: platendoos areas (Decks & sound, Stems, Analysis, Spotify …) and rekordbox's own pages in the sidebar, a search box at the top">
+</figure>
 
-The mods create it on the first start. It lists every mod and option this platform has, with its default, each on a
-line starting with `#`, which means *off*: remove the `#` to use a line, then change its value.
+## Editing config.txt
+
+Every option is listed with its default on a line starting with `#` (off). Remove the `#` and change the value:
 
 ```ini
 # ---- stemcache ----
-# Keeps rekordbox's separated stems on disk, so a track you've had on a deck before has its stems
-# ready at once instead of separating again.
-#stemcache=1
-#   delete the least recently used chunks above this size (0 = no limit)
 #stemcache_max_gb=10
-```
-
-To keep at most 30 GB of stems:
-
-```ini
 stemcache_max_gb=30
 ```
 
-To switch a mod off:
+Switch a mod off with `<mod>=0`, for example `framerate=0`. The patcher's checkboxes write these same lines.
 
-```ini
-framerate=0
-```
-
-## When a change applies
-
-- **Options** apply as soon as you save the file: it is re-read every couple of seconds.
-- **A mod's own on/off switch** (`name=0` / `name=1`) applies at the **next start** of rekordbox: which mods are on
-  is decided once, when rekordbox starts. When the file says something else than what is running, the PLATENDOOS
-  chip's blue icon pulses orange, and its tooltip and window say *Restart rekordbox to apply: …* and list what
-  changes.
-- **A few options are read once too**, when rekordbox starts: the parts of betterfx and audiomem, `gpu`,
-  `spotifyapi_slots` (they say *restart* or *from the next launch* in their description). The Preferences window marks
-  them *applies after a restart* and counts them in *Restart rekordbox to apply*.
-- The [Preferences window](/mods/badge#the-preferences-window) has a **Restart rekordbox** button for all of these: it
-  shows up when something is waiting for a restart.
-
-The patcher's checkboxes and the config are the same thing: unticking a mod in the patcher writes `<mod>=0`, and the
-patcher's window starts from what the config says.
-
-## Other settings
-
-| Setting | Platform | What it does |
-|---|---|---|
-| `worker_priority` | Windows | The mods' own threads run one step below normal priority, so rekordbox's window and drawing go first. `-1` (default), `0`: normal, as before 0.3.0; `-2`: two steps down. The default is `0` on a PC with fewer than four logical cores. |
-| `column<id>=` | Windows | Written by the mods: where the mods' own track list columns (Key @ Master, CNN Key, BT BPM) are, since rekordbox's saved layout doesn't know them. |
-| `analyze_playlist` | both | Written by the analyzer: the playlist analysed last, reopened after a restart. |
-
-Lines the mods write themselves aren't meant to be edited.
+Some lines are written by the mods themselves (`column<id>=`, `analyze_playlist`): leave them alone.
 
 ## Every option
 
-Generated from the settings the mods declare in their own source files (`core/settings.h` in the repository). Mods marked
-<span class="pd-tag">mac</span> exist on macOS only, <span class="pd-tag">win</span> on Windows only; a few
-defaults differ per platform.
+Mods marked <span class="pd-tag">mac</span> exist on macOS only, <span class="pd-tag">win</span> on Windows only; a
+few defaults differ per platform.
 
 <!--@public settings-options-->
 ### analyzer

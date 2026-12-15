@@ -4,41 +4,25 @@ A synced deck that dropped to half or double tempo goes back by itself once the 
 
 <ModInfo name="syncrate" group="Browsing and playing" />
 
-On Windows it is off by default until it has been tried there: `syncrate=1` switches it on.
+Push the master's tempo past twice a synced deck's BPM and rekordbox drops that deck to x1/2. Bring the master back
+and rekordbox leaves it at half speed: a 172 BPM track playing at 87 beside a 174 master. syncrate puts it back to the
+rate that fits.
 
-## Why
+- It only brings a deck back to the rate that fits both tracks at their own tempos, never away from it.
+- A rate you set by hand with the sync rate toggle is left alone.
+- Needs half/double BPM sync switched on in rekordbox's Preferences.
+- Off by default on Windows until tested there: switch it on with `syncrate=1`.
 
-With BEAT SYNC, rekordbox lets a deck run at half or double the master's BPM (the **x1/2** and **x2** sync rate), so a
-172 BPM track can follow an 87 BPM master. It picks that rate only at a few moments: when BEAT SYNC is pressed, when
-the master deck changes, when a track loads, or when the deck can no longer follow. It never looks again when the
-master's tempo changes.
-
-So push the master's tempo past twice the deck's BPM and the deck drops to x1/2. Bring the master back and the deck
-stays at half speed for good: a 172 BPM track playing at 87 beside a 174 master.
-
-## What it does
-
-It only ever brings a deck back to the rate that fits the two tracks at their own tempos; it never moves one away from
-it. A master you sweep far away still takes the deck along exactly as in rekordbox.
-
-Every 50 ms, for each deck with BEAT SYNC on, rekordbox's own rule is asked what it would pick now (x1/2 when the
-master's tempo is more than 1.5 times the track's, x2 when it is below 2/3 of it, else x1). The mod acts when that
-pick differs from the deck's rate **and** is the rate that fits the two tracks at their own tempos. Once that has been
-so for a quarter of a second it has rekordbox pick again, exactly as the end of a rate toggle does. The rate changes and the x1/2 / x2 label follows.
-
-- The correction is a jump in tempo, as the drop to half was. It comes as soon as the master is back in reach, also
-  while its tempo fader is still moving.
-- A tempo resting near a limit never makes the rate flap: the pick has to be more than 3 % clear of both limits.
-- A rate you set by hand (the sync rate toggle on a controller) that differs from rekordbox's pick is **left
-  alone**. Once it is the rate that fits the two tracks again, it is automatic again.
-- Needs half/double BPM sync switched on in rekordbox's Preferences; with it off rekordbox always uses x1.
-
-## Options
+## Settings
 
 | Option | Default | What it does |
 |---|---|---|
-| `syncrate` | `1` (Windows: `0`) | `0` gives rekordbox's own behaviour back, `1` switches it on (restart). |
+| `syncrate` | `1` (Windows: `0`) | `0` gives rekordbox's own behaviour back, `1` turns it on (restart). |
 
-## Related
-
-[keepmaster](./keepmaster) · [flx4](./flx4)
+::: details How it works
+rekordbox picks the x1/2, x1 or x2 rate only when BEAT SYNC is pressed, the master changes, a track loads or the deck
+can't follow; never when the master's tempo changes. Every 50 ms syncrate asks rekordbox's own rule what it would
+pick now. When that differs from the deck's rate, is the rate that fits both tracks, and has stayed so for a quarter
+second, rekordbox picks again, as at the end of a rate toggle. The pick must be more than 3 % clear of the limits, so
+a tempo resting near one never makes the rate flap.
+:::

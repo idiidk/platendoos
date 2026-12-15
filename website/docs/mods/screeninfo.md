@@ -4,20 +4,14 @@ Stops rekordbox from asking macOS about your screen on every single redraw.
 
 <ModInfo name="screeninfo" platform="mac" group="Quieter in the background" />
 
-## What it does
-
-rekordbox's interface toolkit repaints on every display refresh and each time asks macOS for the window's screen
-description, to read the screen's number. macOS builds a new description for that every time: about 1 % of the main
-thread while idle. screeninfo hands out one per screen, rebuilt when the displays change.
-
-Windows doesn't have this slow call.
-
-## Options
+## Settings
 
 | Option | Default | What it does |
 |---|---|---|
-| `screeninfo` | `1` | `0` switches the mod off (restart). |
+| `screeninfo` | `1` | `0` turns the mod off (restart). |
 
-## Related
-
-[framerate](./framerate) · [fontcache](./fontcache) · [midipoll](./midipoll)
+::: details How it works
+On every display refresh rekordbox asks macOS for the window's screen description, just to read the screen's number,
+and macOS builds a new one each time: about 1 % of the main thread while idle. screeninfo keeps one per screen and
+rebuilds it when the displays change. Windows doesn't have this slow call.
+:::

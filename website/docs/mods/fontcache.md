@@ -1,23 +1,17 @@
 # fontcache <span class="pd-tag">mac</span>
 
-Makes drawing text, most of the work when the track list repaints, a lot cheaper. Scrolling feels lighter.
+Makes drawing text a lot cheaper, so scrolling the track list feels lighter.
 
 <ModInfo name="fontcache" platform="mac" group="Browsing and playing" />
 
-## What it does
-
-rekordbox's interface toolkit builds a fresh font object for every run of text it draws, and macOS then creates a
-Core Text font for it. Profiling showed that at about 17 % of the main thread while lists repaint. Those fonts never
-change, so fontcache hands out one shared font per typeface and size instead.
-
-Windows doesn't have this slow call, so there's no Windows version.
-
-## Options
+## Settings
 
 | Option | Default | What it does |
 |---|---|---|
-| `fontcache` | `1` | `0` switches the mod off (restart). |
+| `fontcache` | `1` | `0` turns the mod off (restart). |
 
-## Related
-
-[screeninfo](./screeninfo) · [framerate](./framerate)
+::: details How it works
+rekordbox builds a fresh font for every run of text it draws, and macOS creates a Core Text font for each: about 17 %
+of the main thread while lists repaint. Those fonts never change, so fontcache hands out one shared font per typeface
+and size. Windows doesn't have this slow call.
+:::

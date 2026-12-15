@@ -1,28 +1,20 @@
 # tfpool
 
-Keeps rekordbox's beat-detection neural network loaded between tracks instead of reloading it for each one.
+Keeps rekordbox's beat-detection network loaded between tracks instead of reloading it for each one, and warms it up
+at launch so the first track of the night isn't slower.
 
 <ModInfo name="tfpool" group="Analysis" />
 
-## What it does
-
-For every track, rekordbox's beat detection loads its neural network from disk, runs it once and deletes it again.
-Loading takes about 0.3-0.5 s, about 15 % of beat detection. tfpool keeps a pool of loaded networks: a track takes a
-loaded one, and returns it when done. Each is used by one analysis at a time, as before, and gives the same beat
-grids.
-
-At launch it loads and runs the network once (the warm-up), so the first track of the night doesn't pay for it.
-
-## Options
+## Settings
 
 | Option | Default | What it does |
 |---|---|---|
-| `tfpool` | `1` | `0` switches the mod off (restart). |
+| `tfpool` | `1` | `0` turns the mod off (restart). |
 | `tfpool_warmup` | `1` | `0` skips the warm-up at launch. |
 
-On Windows the warm-up works with rekordbox 7.2.19, 7.2.20 and 7.3.0. It starts after the first
-analysis has noted which models rekordbox uses, from the next start on.
-
-## Related
-
-[parallel](./parallel) · [streamio](./streamio) · [Loading a track](/guides/loading-a-track)
+::: details How it works
+For every track rekordbox loads its beat-detection network from disk (0.3–0.5 s, about 15 % of beat detection), runs
+it once and deletes it. tfpool keeps a pool of loaded networks; each is still used by one analysis at a time and
+gives the same beat grids. On Windows the warm-up starts from the second launch, after the first analysis has noted
+which models rekordbox uses.
+:::
