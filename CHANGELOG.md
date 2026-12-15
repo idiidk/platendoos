@@ -2,6 +2,11 @@
 
 What changed per release. Details of each mod are on the [documentation site](https://platendoos.idiidk.nl/mods/).
 
+## 0.9.2 (not released yet)
+
+- **Zoom out much further on the deck waveforms** (new mod zoomout, macOS). Five more levels on rekordbox's own zoom
+  button, from 24 seconds across the screen to 8 minutes: a whole track at once.
+
 ## 0.9.1 (2026-12-14)
 
 - **Loop a turntable or other input from the DDJ-FLX4** (linein, flx4). On a deck playing an input, LOOP IN / OUT,

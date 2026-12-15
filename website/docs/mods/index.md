@@ -46,6 +46,7 @@ Windows only.
 | [fastwave](./fastwave) | Waveforms come back in 30 ms instead of half a second. |
 | [audiomem](./audiomem) <span class="pd-tag">mac</span> | No dropouts when the Mac runs short of memory. |
 | [betterfx](./betterfx) | Better-sounding filter, EQ, isolator, reverb, echo and roll. |
+| [zoomout](./zoomout) | Zooms the deck waveforms out up to 20 times further, far enough to see a whole track (macOS). |
 | [keepmaster](./keepmaster) | Changing the sync master never changes the tempo you hear. |
 | [syncrate](./syncrate) | A synced deck stuck at half or double tempo goes back by itself. |
 | [tidymenu](./tidymenu) | A track menu without greyed-out items, the mods' items in one submenu. |

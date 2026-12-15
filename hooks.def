@@ -368,6 +368,21 @@ HOOK(linein_dropExternal, "__ZN6djplay8UiPlayer24handleMessageDragAndDropENS_9eS
 // badge (badge_view_mac.mm): BrowseMain::resized -> bl Component::toFront (rekordbox's main window comes to the front on a
 // relayout: a tool window that was key goes back in front)
 HOOK(browse_toFront, "__ZN6browse10BrowseMain7resizedEv", 0, 1, "__ZN4juce9Component7toFrontEb", -1)
+
+// zoomout: the value of a deck's zoom level: UiPlayer::getWaveRatioValue -> b getWaveRatioValueForDJ (the second one: not
+// Mix Point Link's), and handleSwitchEvent's zoom in and zoom out -> bl it (after its reset and Mix Point Link's two)
+HOOK(zoom_value, "__ZN6djplay8UiPlayer17getWaveRatioValueEv", 1, 2, "__ZN6djplay8UiPlayer22getWaveRatioValueForDJEib", -2)
+HOOK_X86(zoom_value, "__ZN6djplay8UiPlayer17getWaveRatioValueEv", 0, 1, "__ZN6djplay8UiPlayer22getWaveRatioValueForDJEib", -2)
+HOOK(zoom_in, "__ZN6djplay8UiPlayer17handleSwitchEventENS_10eMessageIDENS_9eSwitchIDENS_10eOperateIDEi", 3, 5, "__ZN6djplay8UiPlayer22getWaveRatioValueForDJEib", -1)
+HOOK(zoom_out, "__ZN6djplay8UiPlayer17handleSwitchEventENS_10eMessageIDENS_9eSwitchIDENS_10eOperateIDEi", 4, 5, "__ZN6djplay8UiPlayer22getWaveRatioValueForDJEib", -1)
+// zoomout: the waveform past the deck's audio: WaveDataZoom::readWaveData -> bl WaveZoom::readWaveZoom, its pause after a piece
+// it couldn't read (the last of its three Thread::sleep), and WidgetWaveView::initializeWave -> bl WaveZoom::setAudioSource
+HOOK(zoom_read, "__ZN6djplay12WaveDataZoom12readWaveDataEmmbbbN4juce5ArrayIiNS1_20DummyCriticalSectionELi0EEE", 0, 1, "__ZN6djplay8WaveZoom12readWaveZoomEmmbbbN4juce5ArrayIiNS1_20DummyCriticalSectionELi0EEE", -1)
+HOOK(zoom_wait, "__ZN6djplay8WaveZoom12readWaveZoomEmmbbbN4juce5ArrayIiNS1_20DummyCriticalSectionELi0EEE", 2, 3, "__ZN4juce6Thread5sleepEi", -1)
+HOOK(zoom_source, "__ZN6djplay14WidgetWaveView14initializeWaveEllPNS_8SongInfoEPNS_8WaveDataENS_8WaveTypeENS_9ColorTypeENS_8PartFlagEPNS_8BeatInfoEbN8djengine15EnPlayerChannelENS_17WaveNormalizeCoefE", 0, 1, "__ZN6djplay8WaveZoom14setAudioSourceERKN4juce4FileE", -1)// zoomout: a finished piece of waveform goes on screen: WidgetWaveView::loadWaveInfo -> bl OpenGLWaveImage::setVertices (the
+// second of four: Metal, pieces smaller than the view)
+HOOK(zoom_place, "__ZN6djplay14WidgetWaveView12loadWaveInfoEv", 1, 4, "__ZN6djplay14WidgetWaveView15OpenGLWaveImage11setVerticesEN4juce25ReferenceCountedObjectPtrINS_8WaveViewEEEi", -1)
+
 #ifdef RBM_HOOK_OR_UNUSED
 #undef HOOK_OR
 #undef RBM_HOOK_OR_UNUSED

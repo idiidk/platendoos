@@ -113,6 +113,7 @@ One line each; every mod has its own page on the [documentation site](https://pl
 | **fastwave** | Brings deck waveforms back in 30 ms instead of half a second after a stem toggle or a load. |
 | **audiomem** | Keeps rekordbox's audio memory in RAM, so playback doesn't click when the Mac runs short of memory (macOS). |
 | **betterfx** | Better-sounding Filter, EQ, isolator, Reverb, Echo and Roll. |
+| **zoomout** | Zooms the deck waveforms out up to 20 times further, far enough to see a whole track (macOS). |
 | **keepmaster** | Changing the sync master never changes the tempo of a deck you hear. |
 | **syncrate** | A synced deck stuck at half or double tempo goes back by itself. |
 | **tidymenu** | A calmer track menu: no greyed-out items, and the mods' windows in one submenu. |

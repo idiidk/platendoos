@@ -520,4 +520,12 @@ Crossfader lock: A small lock next to the on-screen crossfader holds it exactly 
 | Option | Default | Meaning |
 |---|---|---|
 | `xfadelock` | `1` | `0` switches the mod off, `1` on. Applies after a restart of rekordbox. |
+
+### zoomout <span class="pd-tag">mac</span>
+
+Zoom out further: The decks' waveforms zoom out up to 20 times further than rekordbox allows, with the same zoom buttons. [More →](/mods/zoomout)
+
+| Option | Default | Meaning |
+|---|---|---|
+| `zoomout` | `1` | `0` switches the mod off, `1` on. Applies after a restart of rekordbox. |
 <!--@/public-->
