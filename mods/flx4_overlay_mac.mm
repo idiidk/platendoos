@@ -30,7 +30,7 @@ NSPoint sideHalfOrigin(NSView* host, int side, NSSize size, NSView* self) {
     for (NSView* v in host.subviews)
         if (v != self && !v.hidden && v.frame.size.width > hb.size.width * 0.8)
             decksEnd = host.isFlipped ? NSMinY(v.frame) : hb.size.height - NSMaxY(v.frame);
-    double x = hb.size.width * (side ? 0.75 : 0.25) - size.width / 2;
+    double x = hb.size.width * (side & 1 ? 0.75 : 0.25) - size.width / 2;
     double y = decksEnd * 0.6 - size.height / 2;
     if (!host.isFlipped) y = hb.size.height - y - size.height;
     return NSMakePoint(x, y);
@@ -63,19 +63,20 @@ NSPoint sideHalfOrigin(NSView* host, int side, NSSize size, NSView* self) {
 }
 @end
 
-static RBMFlx4Toast* g_toast[2];
+static RBMFlx4Toast* g_toast[4];
 static NSView* g_overlay;  // the mixer marks' view (RBMFlx4Mixer)
-static NSView* g_gauge[2];  // the tempo gauges (RBMFlx4Gauge)
+static NSView* g_gauge[4];  // the tempo gauges (RBMFlx4Gauge)
 static NSView* g_loop[4];   // the decks' loop labels (RBMFlx4Loop)
 static flx4ui::Rect g_decks[4];  // where the decks are (setMixerMarks), for the toasts
 // Whether v is one of these views: they stay above rekordbox's own, in any order among themselves.
 static bool isOverlay(NSView* v) {
     if (!v) return false;
-    for (NSView* o : {(NSView*)g_toast[0], (NSView*)g_toast[1], g_overlay, g_gauge[0], g_gauge[1], g_loop[0], g_loop[1], g_loop[2], g_loop[3]})
+    for (NSView* o : {(NSView*)g_toast[0], (NSView*)g_toast[1], (NSView*)g_toast[2], (NSView*)g_toast[3], g_overlay,
+                      g_gauge[0], g_gauge[1], g_gauge[2], g_gauge[3], g_loop[0], g_loop[1], g_loop[2], g_loop[3]})
         if (v == o) return true;
     return false;
 }
-static int g_toastShown[2];  // counts showings, so a toast shown again isn't faded out by the one before
+static int g_toastShown[4];  // counts showings, so a toast shown again isn't faded out by the one before
 
 namespace flx4ui {
 
@@ -217,9 +218,9 @@ NSColor* blueColor() { return [NSColor colorWithSRGBRed:0.16 green:0.47 blue:0.9
 }
 @end
 
-static flx4ui::TempoGauge g_gaugeDrawn[2];  // as drawn (main thread)
-static int g_gaugeState[2];                  // 0 hidden, 1 shown, 2 fading out
-static int g_gaugeShown[2];                  // counts showings and hidings, so a fade doesn't remove a gauge shown again
+static flx4ui::TempoGauge g_gaugeDrawn[4];  // as drawn (main thread)
+static int g_gaugeState[4];                  // 0 hidden, 1 shown, 2 fading out
+static int g_gaugeShown[4];                  // counts showings and hidings, so a fade doesn't remove a gauge shown again
 
 namespace flx4ui {
 
@@ -333,7 +334,7 @@ static flx4ui::MixerMarks g_marks;  // as drawn (main thread)
             withAttributes:@{NSFontAttributeName: [NSFont boldSystemFontOfSize:8.5], NSForegroundColorAttributeName: NSColor.whiteColor,
                              NSParagraphStyleAttributeName: center}];
     }
-    for (int side = 0; side < 2; side++) {
+    for (int side = 0; side < 4; side++) {
         NSRect col = [self rect:g_marks.column[side]];
         if (col.size.width > 0) {
             [blue setStroke];
@@ -378,7 +379,7 @@ void setMixerMarks(const MixerMarks& m) {
     std::vector<int> drawn{host && m.shown};
     NSRect area = NSZeroRect;
     auto rect = [&](Rect r) { return onWindowRect(host, r); };
-    for (int side = 0; side < 2 && host && m.shown; side++) {
+    for (int side = 0; side < 4 && host && m.shown; side++) {
         NSRect col = rect(m.column[side]);
         drawn.insert(drawn.end(), {side, (int)col.origin.x, (int)col.origin.y, (int)col.size.width, (int)col.size.height});
         area = NSUnionRect(area, col);

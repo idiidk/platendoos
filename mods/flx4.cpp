@@ -15,6 +15,8 @@
 //   LOOP IN, LOOP OUT, 4 BEAT, CUE/LOOP CALL < / > and SHIFT + 4 BEAT on a deck that plays a turntable or other input
 //                         (linein) loop that input, as they loop a track: linein does it (linein_loop.h), here are the
 //                         buttons, their lights and the label on the deck
+// Two FLX4s (the flx4duo mod): each has a fixed pair of decks (the first 1/2, the second 3/4), and SHIFT +
+// PLAY on either swaps the pairs. g_side has four sides then, 2 and 3 the second controller's.
 // The beat FX CH SELECT lever (1, 2, 1&2) picks sides, not channels: 1 is the deck the left side controls, 2 the
 // right side's, so the beat FX follows a side to deck 3 or 4 (the FLX4 drives FX1 at 1, FX2 at 2).
 // Each switch shows briefly over rekordbox's window. A side's mixer strip (TRIM, EQ, CFX filter, fader) controls its
@@ -37,6 +39,7 @@
 #include "../core/rbmod.h"
 #include "flx4_overlay.h"
 #include "flx4_move.h"
+#include "flx4duo.h"
 #include "linein_loop.h"
 #include <stdarg.h>
 #include <string.h>
@@ -44,6 +47,7 @@
 #include <pthread.h>
 #endif
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <climits>
@@ -110,6 +114,7 @@ struct Side {
     std::atomic<int> deck;               // 0-3
     std::atomic<bool> stems{false};      // pads are STEMS pads
     std::atomic<bool> shift{false};
+    std::atomic<bool> switching{false};  // going to another deck on the main thread: its knobs and faders are held back until that is done
     std::atomic<int> padMode{0};         // the FLX4's pad mode (the high nibble of its pad notes)
     std::atomic<double> tempoMovedAt{0};   // when the tempo fader last moved while held back, or the side switched to a deck its fader is away from (the gauge)
     std::atomic<double> tempoCaughtAt{0};  // when it picked up while the gauge was up
@@ -160,6 +165,7 @@ enum : uint8_t {
     N_LOAD = 0x46,               // channel 7, + side
     N_SHIFT_LOAD_L = 0x68,       // channel 7: SHIFT + LOAD left (rekordbox: Related tracks)
     N_SHIFT_LOAD_R = 0x7A,       // channel 7: SHIFT + LOAD right (rekordbox: Browse view)
+    CC_CROSSFADER = 0x1F,        // channel 7 (+0x20: its fine part)
     CC_CFX = 0x17,               // channel 7, + side (decks 3/4: 0x19/0x1A)
 };
 static bool isPadModeButton(uint8_t n) {
@@ -198,6 +204,9 @@ static uint8_t isolatorCC(uint8_t cc) {  // EQ -> part isolator knob (MSB or LSB
 static const Offset O_devName{0x10, "__ZN6djplay10DeviceUnitC2EiN4juce6StringEb", "add x19", 0};  // DeviceObject: name (juce::String)
 static const Offset O_outHelper{0x460, "__ZN6djplay10DeviceMidi23handleOutputMidiMessageERKN4juce11MidiMessageERKNS1_6StringEi", "ldr x20", 2};  // DeviceMidi: MidiOutputHelper*
 static const Offset O_output{0x1d8, "__ZN6djplay16MidiOutputHelper3runEv", "ldr x20", 8};  // MidiOutputHelper: juce::MidiOutput*
+// juce::MidiOutput: its identifier (juce::String), CoreMIDI's number for the controller itself: unlike rekordbox's name for it the same after
+// the other of two was unplugged. (Optional: without it the one left over may come back on the other pair of decks.)
+static const Offset O_outputId{0x1e0, "__ZN4juce10MidiOutputC2ERKNS_6StringES3_", "add x19", 1, ""};
 static const Offset O_units{0x140, "__ZN6djplay13DeviceManager17connectMidiDeviceEN4juce6StringE", "add x20", 2};  // DeviceManager: std::map<std::string, DeviceUnit*>
 static const Offset O_unitsLock{0x100, "__ZN6djplay13DeviceManager17connectMidiDeviceEN4juce6StringE", "add x20", 1};  // DeviceManager: its CriticalSection
 static const Addr A_enter{"__ZNK4juce15CriticalSection5enterEv"};
@@ -319,9 +328,23 @@ static volatile bool g_on = true;
 static volatile bool g_log = false;
 static volatile bool g_mixerFollows = true;
 static volatile bool g_stemsOn = true;  // rekordbox's STEMS (Preferences > Extensions) is on (tick)
-static void* volatile g_dev;      // the controller's djplay::DeviceMidi (found in tick)
-static void* volatile g_output;   // its juce::MidiOutput
-static Side g_side[2];
+// The controllers: their djplay::DeviceMidi and juce::MidiOutput (found in tick). The second is only there with flx4duo;
+// a single one is always the first, so g_dev is null only when none is connected.
+static void* volatile g_devs[2];
+static void* volatile g_outputs[2];
+static void* volatile& g_dev = g_devs[0];
+static std::string g_devName[2];        // rekordbox's names for them (main thread)
+static Side g_side[4];                  // 0/1 the first controller's left and right, 2/3 the second's
+static flx4duo::Crossfader g_crossfader;
+static flx4duo::FxEcho g_fxEcho[2];
+static bool duo() { return g_devs[1] != nullptr; }
+static int sides() { return duo() ? 4 : 2; }                      // how many are in use
+static void* devOf(int side) { return g_devs[side >> 1]; }
+static int unitOf(void* dev) { return !dev ? -1 : dev == g_devs[0] ? 0 : dev == g_devs[1] ? 1 : -1; }
+static int sideOfDeck(int deck) {  // the side that controls it, else the one that would
+    for (int side = 0; side < sides(); side++) if (g_side[side].deck == deck) return side;
+    return deck & 1;
+}
 static std::atomic<bool> g_deckStems[4];  // each deck's pads are STEMS pads (a side takes its deck's on a switch)
 // Each mixer channel's PART ISOLATOR is on: the EQ knobs of the strip on that channel control the stems. Per channel,
 // as rekordbox's mapping row and its on-screen mixer strips have it; kept as rekordbox last sent its LED (also when
@@ -329,10 +352,11 @@ static std::atomic<bool> g_deckStems[4];  // each deck's pads are STEMS pads (a 
 static std::atomic<bool> g_isolator[4];
 static std::mutex g_ledLock;
 static std::map<uint16_t, uint8_t> g_led;          // rekordbox's last output per (status, data1), all decks
+static std::mutex g_lastLock;  // (two controllers: two MIDI threads)
 static std::map<uint16_t, uint8_t> g_lastValue;    // last value sent to rekordbox per (status, CC MSB), for pickup
 static std::atomic<uint8_t> g_padModeButton[4] = {0x1B, 0x1B, 0x1B, 0x1B};  // each deck's last pad mode button (HOT CUE)
 static std::atomic<int> g_meters[4];
-static std::atomic<int> g_meterResend[2];  // a side switched deck: its meter once, also for decks 1/2 (rekordbox sends on change)
+static std::atomic<int> g_meterResend[4];  // a side switched deck: its meter once, also for decks 1/2 (rekordbox sends on change)
 static std::atomic<double> g_meterLogUntil;  // development: meter messages logged until then (shortly after a switch)
 static double nowSeconds() { return rbm::now(); }
 static std::atomic<int> g_rbMeter[4] = {-1, -1, -1, -1};  // rekordbox's last level meter value per channel              // level meter messages per channel since last logged
@@ -387,17 +411,17 @@ static bool tryUnitsLock(char* dm) { return TryEnterCriticalSection((struct _RTL
 static bool tryUnitsLock(char* dm) { return pthread_mutex_trylock((pthread_mutex_t*)(dm + O_unitsLock)) == 0; }  // (as juce's tryEnter)
 #endif
 namespace {
-struct DeviceHold {  // the controller's device, alive while this is
+struct DeviceHold {  // a controller's device, alive while this is
     char* dm = g_deviceManager;
     void* dev = nullptr;
-    explicit DeviceHold(int triesMs) {
-        if (!dm || !g_dev) { dm = nullptr; return; }
+    DeviceHold(void* want, int triesMs) {
+        if (!dm || !want) { dm = nullptr; return; }
         for (int i = 0; !tryUnitsLock(dm); i++) {
             if (i >= triesMs * 5) { dm = nullptr; return; }
             std::this_thread::sleep_for(std::chrono::microseconds(200));
         }
         for (auto& [name, unit] : *(std::map<std::string, void*>*)(dm + O_units))
-            if (unit == g_dev) dev = unit;
+            if (unit == want) dev = unit;
     }
     ~DeviceHold() { if (dm) at<void (*)(void*)>(A_exit)(dm + O_unitsLock); }
     DeviceHold(const DeviceHold&) = delete;
@@ -413,13 +437,13 @@ static void inject(void* dev, uint8_t a, uint8_t b, uint8_t c) {
     MidiMessage m = message(a, b, c);
     // (from the main thread, where rekordbox also frees an unplugged controller, dev may be gone since tick last looked;
     // on the MIDI thread the message being handled keeps it)
-    if (plat::isMainThread() && DeviceHold(20).dev != dev) return;
+    if (plat::isMainThread() && DeviceHold(dev, 20).dev != dev) return;
     logMessage("in+", m.inl, 3);
     if (RBM_ORIG(midi_in, MidiInFn)(dev, m)) return;
     plat::onMain([=] {
         MidiMessage copy = m;
-        bool alive = [&] { return DeviceHold(3).dev == dev; }();  // (unplugged since?)
-        if (dev == g_dev && alive) at<void (*)(void*, MidiMessage&)>(A_midiInData)(dev, copy);
+        bool alive = [&] { return DeviceHold(dev, 3).dev == dev; }();  // (unplugged since?)
+        if (unitOf(dev) >= 0 && alive) at<void (*)(void*, MidiMessage&)>(A_midiInData)(dev, copy);
     });
 }
 static void press(void* dev, int ch, uint8_t note) {
@@ -431,12 +455,13 @@ static void press(void* dev, int ch, uint8_t note) {
 
 using SendFn = void (*)(void*, const MidiMessage&);  // juce::MidiOutput::sendMessageNow
 
-// Straight to the controller, not routed (any thread).
-static void sendOut(uint8_t a, uint8_t b, uint8_t c) {
-    DeviceHold hold((a & 0xF0) == 0xB0 ? 0 : 3);  // (a level meter isn't worth waiting for: the next comes in 30 ms)
+// Straight to a side's controller, not routed (any thread). The channel is the controller's own (left 1, right 2, ...).
+static void sendOut(int side, uint8_t a, uint8_t b, uint8_t c) {
+    const int unit = side >> 1;
+    DeviceHold hold(g_devs[unit], (a & 0xF0) == 0xB0 ? 0 : 3);  // (a level meter isn't worth waiting for: the next comes in 30 ms)
     void* helper = hold.dev ? *(void**)((char*)hold.dev + O_outHelper) : nullptr;
     void* out = helper ? *(void**)((char*)helper + O_output) : nullptr;
-    if (!out || out != g_output) return;
+    if (!out || out != g_outputs[unit]) return;
     MidiMessage m = message(a, b, c);
     if (!((a & 0xF0) == 0xB0 && b == 0x02)) logMessage("out+", m.inl, 3);  // (not the level meters)
     else if (g_log && nowSeconds() < g_meterLogUntil) logf("flx4: meter mod %02X %02X", a, c);
@@ -467,16 +492,16 @@ static uint8_t ledValue(uint16_t key, int def = 0) {
 // Where rekordbox's output for (status, data1) goes on the controller now: false if nowhere (another deck's, or a
 // STEMS pad's while that side shows stems); else its status and data1 there.
 static int mixerDeck(int side);
-static bool route(uint8_t& st, uint8_t& n) {
+static bool route(int unit, uint8_t& st, uint8_t& n) {
     int kind = st & 0xF0, ch = st & 0x0F;
     if (st == 0x9F && n <= 3) {  // decks' loaded indicators
-        int side = n & 1;
+        int side = 2 * unit + (n & 1);
         if (g_side[side].deck != n) return false;
-        n = side;
+        n = side & 1;
         return true;
     }
     if ((kind == 0x90 || kind == 0xB0) && ch <= 3) {  // a deck's controls
-        int side = ch & 1;
+        int side = 2 * unit + (ch & 1);
         Side& s = g_side[side];
         // headphone CUE: the strip's channel's (flx4_mixer=fixed). The level meter is always the side's deck's: it
         // shows what the deck selected there plays (the user's choice, 11-18).
@@ -485,23 +510,24 @@ static bool route(uint8_t& st, uint8_t& n) {
         if (kind == 0x90 && n >= N_STEM && n <= N_FX_PART + 3) {
             int pad = n < N_ISOLATOR ? n - N_STEM : n >= N_FX_PART ? 4 + n - N_FX_PART : -1;
             if (pad < 0 || !s.stems) return false;
-            st = 0x97 + 2 * side;
+            st = 0x97 + 2 * (side & 1);
             n = (uint8_t)(s.padMode << 4 | pad);
             return true;
         }
-        st = kind | side;
+        st = kind | (side & 1);
         return true;
     }
     if (kind == 0x90 && (ch == 4 || ch == 5) && n >= N_FX_CHANNEL && n < N_FX_CHANNEL + 4) {  // beat FX unit on channel
-        int deck = n - N_FX_CHANNEL, side = deck & 1;
+        int deck = n - N_FX_CHANNEL, side = 2 * unit + (deck & 1);
+        if (duo() && ch - 4 != unit) return false;  // (each of two FLX4s has its own FX unit)
         if (mixerDeck(side) != deck) return false;
-        n = (uint8_t)(N_FX_CHANNEL + side);
+        n = (uint8_t)(N_FX_CHANNEL + (side & 1));
         return true;
     }
     if (kind == 0x90 && ch >= 7 && ch <= 14) {  // pads (decks 1-4, unshifted and shifted)
-        int deck = (ch - 7) >> 1, shifted = (ch - 7) & 1, side = deck & 1;
+        int deck = (ch - 7) >> 1, shifted = (ch - 7) & 1, side = 2 * unit + (deck & 1);
         if (g_side[side].deck != deck || g_side[side].stems) return false;
-        st = kind | (7 + 2 * side + shifted);
+        st = kind | (7 + 2 * (side & 1) + shifted);
         return true;
     }
     return true;
@@ -510,6 +536,7 @@ static bool route(uint8_t& st, uint8_t& n) {
 // Repaints the controller's LEDs for a side from what rekordbox last sent (after the side switched deck or pad mode):
 // each LED the side's new deck has an output for gets it, the rest of that side's go dark.
 static void repaint(int side) {
+    const int p = side & 1;  // the side on its controller
     // the pads go to the deck's pad mode button (sent below), so the STEMS pads are sent as that mode's notes
     if (int m = padModeOf(g_padModeButton[g_side[side].deck]); m >= 0) g_side[side].padMode = m;
     std::map<uint16_t, uint8_t> leds;
@@ -521,17 +548,17 @@ static void repaint(int side) {
     for (auto& [key, v] : leds) {
         uint8_t st = key >> 8, n = key & 0xFF;
         int ch = st & 0x0F, kind = st & 0xF0;
-        bool deckLed = (st == 0x9F && n <= 3 && (n & 1) == side) ||
-                       ((kind == 0x90 || kind == 0xB0) && ch <= 3 && (ch & 1) == side) ||
-                       (kind == 0x90 && ch >= 7 && ch <= 14 && (((ch - 7) >> 1) & 1) == side);
+        bool deckLed = (st == 0x9F && n <= 3 && (n & 1) == p) ||
+                       ((kind == 0x90 || kind == 0xB0) && ch <= 3 && (ch & 1) == p) ||
+                       (kind == 0x90 && ch >= 7 && ch <= 14 && (((ch - 7) >> 1) & 1) == p);
         if (!deckLed || kind == 0xB0) continue;  // (level meters are refreshed constantly anyway)
         uint8_t rst = st, rn = n;
-        bool visible = route(rst, rn);
+        bool visible = route(side >> 1, rst, rn);
         // the physical LED of this output if its deck were shown
         uint8_t pst = st, pn = n;
         if (st == 0x9F) pn = n & 1;
         else if (ch <= 3) pst = kind | (ch & 1);
-        else pst = kind | (7 + 2 * side + ((ch - 7) & 1));
+        else pst = kind | (7 + 2 * p + ((ch - 7) & 1));
         uint16_t phys = pst << 8 | pn;
         bool stemRow = kind == 0x90 && ch <= 3 && n >= N_STEM && n <= N_FX_PART + 3;  // the mapping's own rows: no LEDs there
         if (visible) shown[rst << 8 | rn] = v;
@@ -541,36 +568,36 @@ static void repaint(int side) {
         int d = g_side[side].deck, mode = g_side[side].padMode;
         for (int pad = 0; pad < 8; pad++) {
             uint16_t key = (0x90 | d) << 8 | (pad < 4 ? N_STEM + pad : N_FX_PART + pad - 4);
-            shown[(0x97 + 2 * side) << 8 | (mode << 4 | pad)] = ledValue(key, pad < 4 ? 0x7F : 0);
+            shown[(0x97 + 2 * p) << 8 | (mode << 4 | pad)] = ledValue(key, pad < 4 ? 0x7F : 0);
         }
     } else {  // the pads of the controller's pad mode: dark where rekordbox never said otherwise (else a STEMS pad's
               // light stayed on after leaving STEMS: g_led only has what rekordbox ever sent)
         int mode = g_side[side].padMode;
-        for (int pad = 0; pad < 8; pad++) shown.emplace((0x97 + 2 * side) << 8 | (mode << 4 | pad), 0);
+        for (int pad = 0; pad < 8; pad++) shown.emplace((0x97 + 2 * p) << 8 | (mode << 4 | pad), 0);
     }
     // A pad mode button's note at 7F switches the controller's pads to that mode, so of the pad mode buttons only the
     // deck's own is sent (lit): replaying every button rekordbox ever lit left the controller in the last one sent (a
     // STEMS side went to PAD FX, its pads dark). rekordbox lights them for decks 1/2 only (MidiMapDDJFLX4), so for
     // decks 3/4 this is also what keeps the button lit at all.
     for (auto it = shown.begin(); it != shown.end();)
-        it = (it->first >> 8) == (0x90 | side) && isPadModeButton(it->first & 0xFF) ? shown.erase(it) : std::next(it);
-    shown[(0x90 | side) << 8 | g_padModeButton[g_side[side].deck]] = 0x7F;  // (before the pads: the map sends in order)
+        it = (it->first >> 8) == (0x90 | p) && isPadModeButton(it->first & 0xFF) ? shown.erase(it) : std::next(it);
+    shown[(0x90 | p) << 8 | g_padModeButton[g_side[side].deck]] = 0x7F;  // (before the pads: the map sends in order)
     if (g_log) {  // what rekordbox last sent for the side's two decks, and what the controller gets
         std::string known, sent;
         char one[16];
         for (auto& [key, v] : leds)
-            if ((key >> 8) == (0x90 | side) || (key >> 8) == (0x92 | side)) snprintf(one, sizeof one, " %04X=%02X", key, v), known += one;
+            if ((key >> 8) == (0x90 | p) || (key >> 8) == (0x92 | p)) snprintf(one, sizeof one, " %04X=%02X", key, v), known += one;
         for (auto& [key, v] : shown)
             if ((key >> 8) < 0x97) snprintf(one, sizeof one, " %04X=%02X", key, v), sent += one;
-        logf("flx4: repaint %s side: known%s", side ? "right" : "left", known.c_str());
-        logf("flx4: repaint %s side: sent%s", side ? "right" : "left", sent.c_str());
+        logf("flx4: repaint %s side: known%s", p ? "right" : "left", known.c_str());
+        logf("flx4: repaint %s side: sent%s", p ? "right" : "left", sent.c_str());
     }
-    for (auto& [key, v] : shown) sendOut(key >> 8, key & 0xFF, v);
+    for (auto& [key, v] : shown) sendOut(side, key >> 8, key & 0xFF, v);
 }
 
 // ---- on screen ------------------------------------------------------------------------------
 
-static const char* sideName(int side) { return side ? "right" : "left"; }
+static const char* sideName(int side) { return side & 1 ? "right" : "left"; }
 
 static std::string fmt(const char* f, ...) __attribute__((format(printf, 1, 2)));
 static std::string fmt(const char* f, ...) {
@@ -822,12 +849,12 @@ static int mixerDeck(int side) { return g_mixerFollows ? (int)g_side[side].deck 
 static bool isolatorOn(int side) { return g_isolator[mixerDeck(side)]; }  // a strip's EQ knobs control the stems
 static uint8_t physicalCC(int side, int control) {  // the FLX4's CC (MSB) for a strip's control
     static const uint8_t cc[C_COUNT] = {0x04, 0x07, 0x0B, 0x0F, 0x13, CC_CFX};
-    return control == C_CFX ? CC_CFX + side : cc[control];
+    return control == C_CFX ? CC_CFX + (side & 1) : cc[control];
 }
 
 
 static int g_prevShown[4][C_COUNT];  // last tick's on-screen values, and the FLX4's
-static int g_prevPhys[2][128];
+static int g_prevPhys[4][128];
 
 // Reads the on-screen mixer, for pickup and the overlay (tick).
 // The deck numbers rekordbox writes over each deck's track info (juce::Labels): the one of a deck a side controls
@@ -881,7 +908,7 @@ static void styleDeckNumbers(const MixerView& v, void* panel) {
     for (int d = 0; d < 4; d++) {
         void* l = v.numberLabel[d];
         if (!l || !panel) continue;
-        bool want = g_dev && (g_side[0].deck == d || g_side[1].deck == d);
+        bool want = g_dev && g_side[sideOfDeck(d)].deck == d;
         auto it = g_numberStyled.find(l);
         JRect lr = screenBounds(l);
         if (want) {
@@ -935,7 +962,7 @@ static void updateMixer() {
         logf("flx4: on screen%s", line);
     }
     // A control changed on screen (with the mouse, ...) while the FLX4's stayed put: the FLX4's picks it up again.
-    for (int side = 0; side < 2; side++) {
+    for (int side = 0; side < sides(); side++) {
         Side& s = g_side[side];
         int d = mixerDeck(side);
         for (int c = 0; c < C_COUNT; c++) {
@@ -950,7 +977,7 @@ static void updateMixer() {
 
     flx4ui::MixerMarks marks;
     marks.shown = v.shown;
-    for (int side = 0; side < 2; side++) {
+    for (int side = 0; side < sides(); side++) {
         int d = mixerDeck(side);
         marks.column[side] = v.column[d];
         for (int c = 0; c < C_COUNT; c++) {
@@ -1036,11 +1063,20 @@ static void setFourDeckLayout(bool four) {
 // Beat FX: the FLX4's CH SELECT lever tells rekordbox which channels its two FX units are on, as "unit u on channel c"
 // (9<4+u> <0x10+c> on/off; it also sends CH3/4, always off). The mod keeps where the lever puts each unit per side
 // (channel 1: left, 2: right) and tells rekordbox the decks those sides control instead, all four channels each time.
-static std::atomic<bool> g_fxLever[2][2];  // [unit][side]
+static std::atomic<bool> g_fxLever[2][2][2];  // [controller][FX unit][its side]
+// A controller's lever as heard before tick found the controller: [FX unit * 2 + side], -1 not heard.
+static std::mutex g_earlyLock;
+static std::map<void*, std::array<int8_t, 4>> g_earlyLever;
+static bool fxOn(int side, int fx) {  // the side has beat FX unit fx
+    int unit = side >> 1, c = side & 1;
+    if (!duo()) return g_fxLever[0][fx][c];
+    return fx == unit && (g_fxLever[unit][0][c] || g_fxLever[unit][1][c]);  // (the first FLX4 has FX1, the second FX2)
+}
 static void applyFxAssign(void* dev) {
     for (int u = 0; u < 2; u++)
         for (int d = 0; d < 4; d++) {
-            bool on = (mixerDeck(0) == d && g_fxLever[u][0]) || (mixerDeck(1) == d && g_fxLever[u][1]);
+            bool on = false;
+            for (int side = 0; side < sides(); side++) on |= mixerDeck(side) == d && fxOn(side, u);
             inject(dev, 0x94 + u, N_FX_CHANNEL + d, on ? 0x7F : 0x00);
         }
 }
@@ -1052,6 +1088,7 @@ static void selectDeck(void* dev, int side, int to, bool toast = true) {
     Side& s = g_side[side];
     int from = s.deck;
     if (s.shift && from != to) inject(dev, 0x90 | from, N_SHIFT, 0x00), inject(dev, 0x90 | to, N_SHIFT, 0x7F);  // SHIFT is still held
+    s.switching = true;  // (before the deck: a fader that had picked up the old one would go straight through to the new one)
     s.deck = to;
     s.tempoCaughtAt = 0;
     // The gauge shows for a moment right after a switch to a deck whose tempo is away from the fader: before it is touched.
@@ -1064,22 +1101,23 @@ static void selectDeck(void* dev, int side, int to, bool toast = true) {
     applyFxAssign(dev);  // the beat FX goes along
     // Absolute controls pick the new deck up where it has them.
     for (int cc = 0; cc < 128; cc++) s.dropLsb[cc] = false, s.engaged[cc] = false;
+    s.switching = false;
     if (s.stems) press(dev, to, N_STEMS_MODE);  // STEMS pads go along on screen
     // The controller's pads go to the new deck's pad mode (below): the STEMS pad LEDs are sent as notes of that mode,
     // not of the one the deck before was in (they stayed dark until a pad was pressed).
     if (int mode = padModeOf(g_padModeButton[to]); mode >= 0) s.padMode = mode;
     repaint(side);
-    sendOut(0x90 | side, g_padModeButton[to], 0x7F);  // the controller's pads to the new deck's pad mode (after repaint)
+    sendOut(side, 0x90 | (side & 1), g_padModeButton[to], 0x7F);  // the controller's pads to the new deck's pad mode (after repaint)
     bool stems = s.stems, iso = isolatorOn(side);  // (the new channel's own isolator: nothing pressed for it)
     plat::onMain([=] {
         // rekordbox sends a deck's LEDs only when they change: have it send all of the new deck's now
         void* player = at<void* (*)(int)>(A_getUiPlayer)(to);
         if (g_log) logf("flx4: deck %d's state to the controller (player %p)", to + 1, player);
         if (player) {
-            JStr name(opt::device.text().c_str());
+            JStr name(g_devName[side >> 1].c_str());
             at<void (*)(void*, JStr*)>(A_initializeDevice)((char*)player + thisDelta(A_initializeDevice), &name);  // (Windows: a base's subobject)
             if (opt::keepTempo.integer()) keepTempo(player, to);
-            sendOut(0x90 | side, g_padModeButton[to], 0x7F);  // (the pad mode again, in case that reset it)
+            sendOut(side, 0x90 | (side & 1), g_padModeButton[to], 0x7F);  // (the pad mode again, in case that reset it)
         }
         if (to >= 2) setFourDeckLayout(true);
         if (!toast) return;
@@ -1087,9 +1125,21 @@ static void selectDeck(void* dev, int side, int to, bool toast = true) {
                                  g_mixerFollows ? "and its mixer strip control" : "controls", to + 1, stems ? " · pads: STEMS" : "", iso ? " · EQ: stems" : "");
         flx4ui::toast(side, fmt("DECK %d", to + 1), detail, to);
     });
-    logf("flx4: %s side -> deck %d", side ? "right" : "left", to + 1);
+    logf("flx4: %s side -> deck %d", sideName(side), to + 1);
+}
+// Two FLX4s: the pairs of decks change places (main thread).
+static void swapPairs() {
+    if (!duo()) return;
+    bool swapped = g_side[0].deck < 2;
+    for (int side = 0; side < 4; side++) selectDeck(devOf(side), side, flx4duo::pairDeck(side, swapped), false);
+    for (int side = 0; side < 4; side++) {
+        int d = g_side[side].deck;
+        flx4ui::toast(side, fmt("DECK %d", d + 1), fmt("%s FLX4 · %s side", side < 2 ? "First" : "Second", sideName(side)), d);
+    }
+    logf("flx4: pairs swapped: first FLX4 decks %s, second %s", swapped ? "3/4" : "1/2", swapped ? "1/2" : "3/4");
 }
 static void switchDeck(void* dev, int side) {  // SHIFT + PLAY: 1 <-> 3, 2 <-> 4
+    if (duo()) return plat::onMain([] { swapPairs(); });
     int from = g_side[side].deck;
     selectDeck(dev, side, from < 2 ? from + 2 : from - 2);
 }
@@ -1132,11 +1182,13 @@ static void toggleLayout() {
         // deck 1 or 2 as SHIFT + PLAY would take it (LEDs, pads, mixer channel, beat FX).
         std::string detail;
         void* dev = g_dev;
-        for (int side = 0; side < 2 && !four && dev; side++)
+        // (Two FLX4s keep their decks, also those not on screen.)
+        for (int side = 0; side < 2 && !four && dev && !duo(); side++)
             if (g_side[side].deck >= 2) {
                 selectDeck(dev, side, side, false);
                 detail += fmt("%s%s side: deck %d", detail.empty() ? "" : " · ", side ? "Right" : "Left", side + 1);
             }
+        if (!four && duo()) detail = "The FLX4s keep their decks";
         setFourDeckLayout(four);
         flx4ui::toast(0, four ? "4 DECKS" : "2 DECKS", detail);
     });
@@ -1153,6 +1205,10 @@ static std::atomic<int> g_movedAt[4][C_COUNT];
 // Pickup: whether an absolute control's new value may go to rekordbox (MIDI thread). It may once it is where rekordbox
 // has that control (as on screen, else as last sent) or has moved across it, and from then on
 // until the side switches deck or the value is changed on screen. key: (status, CC) as sent; control: on the mixer, or -1.
+static void setLastValue(const uint8_t* b) {
+    std::lock_guard<std::mutex> l(g_lastLock);
+    g_lastValue[b[0] << 8 | b[1]] = b[2];
+}
 static bool pickup(Side& s, int deck, int control, uint16_t key, uint8_t physCC, uint8_t v) {
     int prev = s.phys[physCC].exchange(v);
     bool tempo = control < 0 && isTempoCC(physCC);
@@ -1161,7 +1217,7 @@ static bool pickup(Side& s, int deck, int control, uint16_t key, uint8_t physCC,
     // move counted as crossing the deck's tempo from there (the deck jumped).
     uint8_t twin = tempo ? physCC ^ 0x05 : physCC;
     if (tempo) s.phys[twin] = v;
-    if (g_moveTo == deck) return false;
+    if (g_moveTo == deck || s.switching) return false;
     if (s.engaged[physCC]) return true;
     // A synced deck that isn't the master follows the master's tempo, and rekordbox ignores its tempo fader: nothing to
     // pick up there, no gauge. Through as rekordbox would have it; once BEAT SYNC is off, the pickup is as usual.
@@ -1169,6 +1225,7 @@ static bool pickup(Side& s, int deck, int control, uint16_t key, uint8_t physCC,
     int want = control >= 0 ? g_onScreen[deck][control].load() : tempo ? g_tempoAt[deck].load() : -1;
     if (want < 0 && control >= 0) want = g_movedAt[deck][control] - 1;  // (stored + 1: 0 is none)
     if (want < 0) {
+        std::lock_guard<std::mutex> l(g_lastLock);
         auto it = g_lastValue.find(key);
         if (it == g_lastValue.end()) return s.engaged[twin] = s.engaged[physCC] = true;
         want = it->second;
@@ -1193,7 +1250,7 @@ static bool pickup(Side& s, int deck, int control, uint16_t key, uint8_t physCC,
         return s.engaged[twin] = s.engaged[physCC] = true;
     }
     if (tempo && (prev < 0 || abs(prev - v) > 0)) {
-        static double loggedAt[2];  // (per side)
+        static double loggedAt[4];  // (per side)
         double& at = loggedAt[&s - g_side];
         if (nowSeconds() - at > 2)
             at = nowSeconds(), logf(beyond ? "flx4: tempo fader at %d, deck %d's tempo is outside the fader's range (nearest %d): held until the range is widened"
@@ -1225,7 +1282,7 @@ static void unloadDeck(int side, int deck) {
 // ---- SHIFT + the other side's LOAD: the track that plays on this side moves to the other ------------------------------------
 // flx4_move.cpp does the move itself and knows nothing of the controller; this is the controller's part: which decks, the
 // mixer strip's isolator, and what the two sides control afterwards.
-static std::atomic<bool> g_moveHeld[2];  // the LOAD press of this side was a move's: its release is too (MIDI thread)
+static std::atomic<bool> g_moveHeld[4];  // the LOAD press of this side was a move's: its release is too (MIDI thread)
 static bool playsInput(int d) {  // the deck plays a turntable or other input (linein): it counts as playing
     auto input = service<bool (*)(int)>("linein.deckInput");
     return input && input(d);
@@ -1236,6 +1293,7 @@ static int moveTarget(int side) {
     int sel = g_side[side].deck, n = std::min(deckCount(), 4);
     auto empty = [&](int d) { return d < n && !deckLoaded(d) && !deckLoading(d) && !playsInput(d); };
     auto idle = [&](int d) { return d < n && deckLoaded(d) && !deckPlaying(d) && !playsInput(d); };
+    if (duo()) return empty(sel) || idle(sel) ? sel : -1;  // (two FLX4s: its other deck is the other one's)
     for (int d : {sel, sel ^ 2})
         if (empty(d)) return d;
     for (int d : {sel, sel ^ 2})
@@ -1251,15 +1309,15 @@ static void setIsolator(void* dev, int d, bool on) {
 // on goes to its other deck if that plays.
 static void beginMove(int src, int dst) {
     if (flx4move::running()) return;
-    int from = src & 1, to = dst & 1;  // the sides (decks 1/3 left, 2/4 right)
+    int from = sideOfDeck(src), to = sideOfDeck(dst);  // the sides (decks 1/3 left, 2/4 right)
     bool wasIsolator = g_isolator[dst];
-    if (g_dev && g_isolator[src] != wasIsolator) setIsolator(g_dev, dst, g_isolator[src]);  // (before the copy's EQ is set)
+    if (g_dev && g_isolator[src] != wasIsolator) setIsolator(devOf(to), dst, g_isolator[src]);  // (before the copy's EQ is set)
     flx4ui::toast(to, "MOVING", fmt("Deck %d → deck %d", src + 1, dst + 1), dst);
     g_moveTo = dst;
     flx4move::start(src, dst, [=](bool ok, const std::string& why) {
-        void* dev = g_dev;
+        void* dev = devOf(to);  // (null: unplugged meanwhile)
         // dst's strip and tempo fader pick the deck up again, once tick has seen its values
-        for (int side = 0; side < 2; side++)
+        for (int side = 0; side < sides(); side++)
             for (int cc = 0; cc < 128; cc++)
                 if (g_side[side].deck == dst || mixerDeck(side) == dst) g_side[side].engaged[cc] = false;
         plat::onMainAfter(0.3, [dst] { int d = dst; g_moveTo.compare_exchange_strong(d, -1); });
@@ -1285,7 +1343,7 @@ static void beginMove(int src, int dst) {
             selectDeck(dev, to, dst, false);
             detail += fmt(" · the %s side has it", sideName(to));
             int other = src ^ 2;  // (only if the side is still on the deck it moved from: it may have been switched meanwhile)
-            if (g_side[from].deck == src && other < deckCount() && deckLoaded(other) && deckPlaying(other)) {
+            if (!duo() && g_side[from].deck == src && other < deckCount() && deckLoaded(other) && deckPlaying(other)) {
                 selectDeck(dev, from, other, false);
                 detail += fmt(" · %s side: deck %d", sideName(from), other + 1);
             }
@@ -1303,6 +1361,7 @@ static void moveTrack(int from, int to) {
     int dst = moveTarget(to);
     if (dst < 0) {
         int a = g_side[to].deck;
+        if (duo()) return flx4ui::toast(to, "NO FREE DECK", fmt("Deck %d is in use", a + 1), a);
         flx4ui::toast(to, "NO FREE DECK", fmt("Decks %d and %d are both in use", std::min(a, a ^ 2) + 1, std::max(a, a ^ 2) + 1), a);
         return;
     }
@@ -1343,16 +1402,16 @@ static void updateLoops() {
         } else if (s.phase == linein::kLooping) text = fmt("DECK %d · LOOP %.2f S", d + 1, s.seconds);
         flx4ui::setLoopLabel(d, text);
     }
-    static int shown[2];  // what a side's lights show: 0 rekordbox's own, else deck, phase and blink
+    static int shown[4];  // what a side's lights show: 0 rekordbox's own, else deck, phase and blink
     bool blink = std::fmod(nowSeconds(), 0.6) < 0.3;
-    for (int side = 0; side < 2; side++) {
-        int d = g_side[side].deck, phase = g_dev ? state[d].phase : linein::kNoLoop;
+    for (int side = 0; side < sides(); side++) {
+        int d = g_side[side].deck, phase = devOf(side) ? state[d].phase : linein::kNoLoop;
         int want = phase ? 1 + d * 8 + phase * 2 + blink : 0;
         if (want == shown[side]) continue;
         shown[side] = want;
-        if (!g_dev) continue;
+        if (!devOf(side)) continue;
         auto light = [&](uint8_t n, bool on) {
-            sendOut(0x90 | side, n, phase ? (on ? 0x7F : 0) : ledValue((0x90 | d) << 8 | n));
+            sendOut(side, 0x90 | (side & 1), n, phase ? (on ? 0x7F : 0) : ledValue((0x90 | d) << 8 | n));
         };
         light(N_LOOP_IN, blink), light(N_LOOP_OUT, phase == linein::kLooping && blink), light(N_4BEAT, phase == linein::kLooping);
     }
@@ -1393,47 +1452,67 @@ static bool pressLoop(int side, uint8_t n, int action) {
 // The controller's MIDI thread.
 extern "C" bool rbm_hook_midi_in(void* dev, MidiMessage& m) {
     using Orig = MidiInFn;
-    if (g_on && dev != g_dev && m.size == 3) {
+    const int unit = unitOf(dev);
+    if (g_on && unit < 0 && m.size == 3) {
         // The controller sends its lever's position when rekordbox opens it, often before tick has found the device
-        // (g_dev): rekordbox handles that itself, but the mod must know it too, or the first side switch put the beat
+        // (g_devs): rekordbox handles that itself, but the mod must know it too, or the first side switch put the beat
         // FX on no channel at all until the lever moved (seen in the log: "DDJ-FLX4 95 11 7F" before "connected").
         const uint8_t* b = m.bytes();
-        if ((b[0] == 0x94 || b[0] == 0x95) && (b[1] == N_FX_CHANNEL || b[1] == N_FX_CHANNEL + 1) && opt::device.text() == deviceName(dev))
-            g_fxLever[b[0] - 0x94][b[1] - N_FX_CHANNEL] = b[2] > 0;
+        if ((b[0] == 0x94 || b[0] == 0x95) && (b[1] == N_FX_CHANNEL || b[1] == N_FX_CHANNEL + 1) && flx4duo::sameModel(deviceName(dev), opt::device.text())) {
+            std::lock_guard<std::mutex> l(g_earlyLock);
+            auto& lever = g_earlyLever.try_emplace(dev, std::array<int8_t, 4>{-1, -1, -1, -1}).first->second;
+            lever[2 * (b[0] - 0x94) + b[1] - N_FX_CHANNEL] = b[2] > 0;
+        }
     }
-    if (!g_on || dev != g_dev || m.size != 3) {
+    // A second FLX4 that tick has yet to find (0.1 s): what it sends is for decks 1/2 as it stands, and its knobs and
+    // faders would move theirs in the middle of a set.
+    if (g_on && unit < 0 && m.size == 3 && provided("flx4duo.pairs")) {
+        std::string name = deviceName(dev), want = opt::device.text();
+        if (flx4duo::sameModel(name, want) && (name != want || g_devs[0])) return true;
+    }
+    if (!g_on || unit < 0 || m.size != 3) {
         if (g_on && g_log) logMessage(deviceName(dev), m.bytes(), m.size);
         return RBM_ORIG(midi_in, Orig)(dev, m);
     }
+    const int left = 2 * unit;  // this controller's left side; its right is the next
     uint8_t* b = m.bytes();
-    logMessage("in ", b, 3);
+    logMessage(unit ? "in 2" : "in ", b, 3);
     int kind = b[0] & 0xF0, ch = b[0] & 0x0F;
     bool on = kind == 0x90 && b[2] > 0, off = kind == 0x80 || (kind == 0x90 && b[2] == 0);
     if (kind == 0x80) b[0] = 0x90 | ch, b[2] = 0;  // as the FLX4 sends releases (note on, velocity 0)
 
     if (kind == 0x90 && (ch == 4 || ch == 5) && b[1] >= N_FX_CHANNEL && b[1] < N_FX_CHANNEL + 4) {  // CH SELECT lever
         int c = b[1] - N_FX_CHANNEL;
-        if (c < 2 && g_fxLever[ch - 4][c] != (b[2] > 0)) {
-            g_fxLever[ch - 4][c] = b[2] > 0;
+        if (c < 2 && g_fxLever[unit][ch - 4][c] != (b[2] > 0)) {
+            g_fxLever[unit][ch - 4][c] = b[2] > 0;
             applyFxAssign(dev);
         }
         return true;
     }
+    if (duo() && (ch == 4 || ch == 5)) {  // beat FX: the first FLX4 has FX1, the second FX2
+        if (g_fxEcho[unit].echo(b[0], b[1], b[2], nowSeconds())) return true;
+        b[0] = (b[0] & 0xF0) | (4 + unit);
+    }
+    if (kind == 0xB0 && ch == 6 && (b[1] & 0x5F) == CC_CROSSFADER) {  // one crossfader for both
+        bool fine = b[1] & 0x20, through = fine ? g_crossfader.lsb(unit) : g_crossfader.msb(unit, b[2]);
+        if (duo() && !through) return true;
+    }
     if (kind <= 0x90 && ch <= 1) {  // a deck's buttons
-        Side& s = g_side[ch];
+        const int side = left + ch;
+        Side& s = g_side[side];
         uint8_t n = b[1];
         if (n == N_SHIFT) s.shift = on;
         if (n == N_SHIFT_PLAY || n == N_SHIFT_IN || n == N_SHIFT_OUT) {
-            if (on && n == N_SHIFT_PLAY) switchDeck(dev, ch);
-            if (on && n != N_SHIFT_PLAY && !g_stemsOn && !s.stems && !isolatorOn(ch))
-                plat::onMain([ch, d = (int)s.deck] { flx4ui::toast(ch, "STEMS IS OFF", "Turn it on in Preferences > Extensions > STEMS", d); });
-            else if (on && n == N_SHIFT_IN) setStems(dev, ch, !s.stems);
-            else if (on && n == N_SHIFT_OUT) toggleIsolator(dev, ch);
+            if (on && n == N_SHIFT_PLAY) switchDeck(dev, side);
+            if (on && n != N_SHIFT_PLAY && !g_stemsOn && !s.stems && !isolatorOn(side))
+                plat::onMain([side, d = (int)s.deck] { flx4ui::toast(side, "STEMS IS OFF", "Turn it on in Preferences > Extensions > STEMS", d); });
+            else if (on && n == N_SHIFT_IN) setStems(dev, side, !s.stems);
+            else if (on && n == N_SHIFT_OUT) toggleIsolator(dev, side);
             return true;
         }
         if (int action = loopAction(n)) {
             if (off && s.loopHeld[n]) return s.loopHeld[n] = false, true;
-            if (on && (s.loopHeld[n] = pressLoop(ch, n, action))) return true;
+            if (on && (s.loopHeld[n] = pressLoop(side, n, action))) return true;
         }
         // SHIFT + BEAT SYNC (tempo range) on a deck whose tempo is outside the fader's range, as the gauge asks for: only the
         // range changes. rekordbox scales the tempo with it (a deck at +9 % went to +10, +16 and then +100 %).
@@ -1451,13 +1530,13 @@ extern "C" bool rbm_hook_midi_in(void* dev, MidiMessage& m) {
             // controller's pads to that mode; only for decks 1/2 (MidiMapDDJFLX4::getMidiInputData), so the mod
             // answers for decks 3/4.
             g_padModeButton[s.deck] = n;
-            if (s.deck >= 2) sendOut(0x90 | ch, n, 0x7F);
+            if (s.deck >= 2) sendOut(side, 0x90 | ch, n, 0x7F);
             s.padMode = padModeOf(n);
-            if (s.stems) setStems(dev, ch, false, true);
+            if (s.stems) setStems(dev, side, false, true);
         }
     }
     if (kind <= 0x90 && ch >= 7 && ch <= 10) {  // pads
-        int side = (ch - 7) >> 1;
+        int side = left + ((ch - 7) >> 1);
         Side& s = g_side[side];
         s.padMode = b[1] >> 4;
         int d = s.deck;
@@ -1479,16 +1558,16 @@ extern "C" bool rbm_hook_midi_in(void* dev, MidiMessage& m) {
     // SHIFT on one side + LOAD on the other: a move. The FLX4 may send that LOAD as the plain note or as the shifted one,
     // so both count; its release goes with it (rekordbox must not load the browser's track or open Related tracks).
     if (kind <= 0x90 && ch == 6 && (b[1] == N_LOAD || b[1] == N_LOAD + 1 || b[1] == N_SHIFT_LOAD_L || b[1] == N_SHIFT_LOAD_R)) {
-        int to = b[1] == N_LOAD || b[1] == N_SHIFT_LOAD_L ? 0 : 1;
-        if (on && g_side[1 - to].shift && !g_side[to].shift && opt::move.integer() && flx4move::available()) {
+        int to = left + (b[1] == N_LOAD || b[1] == N_SHIFT_LOAD_L ? 0 : 1);
+        if (on && g_side[to ^ 1].shift && !g_side[to].shift && opt::move.integer() && flx4move::available()) {
             g_moveHeld[to] = true;
-            plat::onMain([to] { moveTrack(1 - to, to); });
+            plat::onMain([to] { moveTrack(to ^ 1, to); });
             return true;
         }
         if (off && g_moveHeld[to].exchange(false)) return true;
     }
     if (kind == 0x90 && ch == 6 && (b[1] == N_SHIFT_LOAD_L || b[1] == N_SHIFT_LOAD_R)) {  // SHIFT + LOAD: unload
-        int side = b[1] == N_SHIFT_LOAD_L ? 0 : 1, d = g_side[side].deck;
+        int side = left + (b[1] == N_SHIFT_LOAD_L ? 0 : 1), d = g_side[side].deck;
         std::string mode = opt::shiftLoad.text();
         auto input = service<bool (*)(int)>("linein.deckInput");
         if (mode == "unload" || (mode.empty() && input && input(d))) {
@@ -1497,22 +1576,23 @@ extern "C" bool rbm_hook_midi_in(void* dev, MidiMessage& m) {
         }
     }
     if (kind == 0x90 && ch == 6 && (b[1] == N_LOAD || b[1] == N_LOAD + 1)) {
-        int side = b[1] - N_LOAD;
+        int side = left + b[1] - N_LOAD;
         if (g_side[side].deck >= 2) b[1] += 2;  // LOAD 3/4
     }
     if (kind == 0xB0 && ch == 6 && (b[1] & 0x1F) >= CC_CFX && (b[1] & 0x1F) <= CC_CFX + 1) {  // CFX knobs
-        int side = (b[1] & 0x1F) - CC_CFX;
+        int side = left + (b[1] & 0x1F) - CC_CFX;
         Side& s = g_side[side];
         uint8_t phys = b[1];
         if (s.deck >= 2 && g_mixerFollows) b[1] += 2;
         if (!(phys & 0x20)) {
             s.dropLsb[phys] = !pickup(s, mixerDeck(side), C_CFX, b[0] << 8 | b[1], phys, b[2]);
             if (s.dropLsb[phys]) return true;
-            g_lastValue[b[0] << 8 | b[1]] = b[2];
+            setLastValue(b);
         } else if (s.dropLsb[phys & 0x1F]) return true;
     }
     if (ch <= 1) {  // a deck's controls: to its deck's channel
-        Side& s = g_side[ch];
+        const int side = left + ch;
+        Side& s = g_side[side];
         uint8_t cc = b[1];
         bool mixer = (kind == 0xB0 && isMixerCC(cc)) || (kind == 0x90 && (cc == 0x54 || cc == 0x68));  // + headphone CUE (/ TAP)
         int d = mixer && !g_mixerFollows ? ch : (int)s.deck;
@@ -1522,13 +1602,13 @@ extern "C" bool rbm_hook_midi_in(void* dev, MidiMessage& m) {
             else if (on) held = (int8_t)(1 + d);
         }
         b[0] = (b[0] & 0xF0) | d;
-        if (kind == 0xB0 && isolatorOn(ch) && isolatorCC(cc)) b[1] = isolatorCC(cc);
+        if (kind == 0xB0 && isolatorOn(side) && isolatorCC(cc)) b[1] = isolatorCC(cc);
         if (kind == 0xB0 && isAbsoluteCC(cc) && cc < 0x40) {
             uint8_t msb = cc & 0x1F;
             if (!(cc & 0x20)) {
                 s.dropLsb[msb] = !pickup(s, d, controlOf(msb), b[0] << 8 | b[1], msb, b[2]);
                 if (s.dropLsb[msb]) return true;
-                g_lastValue[b[0] << 8 | b[1]] = b[2];
+                setLastValue(b);
                 if (isTempoCC(msb)) g_tempoSent[d] = b[2], g_tempoSentAt[d] = nowSeconds(), g_tempoLastSent[d][msb == 0x05] = b[2];
             } else if (s.dropLsb[msb]) return true;
         }
@@ -1540,7 +1620,8 @@ extern "C" bool rbm_hook_midi_in(void* dev, MidiMessage& m) {
 // rekordbox's messages to the controller as they go out, whichever of its queues they come from (rekordbox's MIDI
 // output threads): to where the deck they're for is on the controller, if it is.
 static void sendRouted(SendFn orig, void* out, const MidiMessage& m) {
-    if (!g_on || out != g_output || m.size != 3) return orig(out, m);
+    const int unit = !out ? -1 : out == g_outputs[0] ? 0 : out == g_outputs[1] ? 1 : -1;
+    if (!g_on || unit < 0 || m.size != 3) return orig(out, m);
     MidiMessage copy = m;
     uint8_t* b = copy.inl;
     bool meter = (b[0] & 0xF0) == 0xB0 && b[1] == 0x02;  // level meters: many a second, counted
@@ -1553,7 +1634,14 @@ static void sendRouted(SendFn orig, void* out, const MidiMessage& m) {
     // a deck 1/2 pad mode rekordbox switched to (its answer to the button, or a mode picked on screen)
     if ((b[0] == 0x90 || b[0] == 0x91) && isPadModeButton(b[1]) && b[2]) g_padModeButton[b[0] & 1] = b[1];
     uint8_t st = b[0], n = b[1];
-    if (!route(st, n)) {
+    if (duo() && (st & 0xF0) == 0x90 && ((st & 0x0F) == 4 || (st & 0x0F) == 5) && (n < N_FX_CHANNEL || n >= N_FX_CHANNEL + 4)) {
+        // the beat FX lights: its own FX unit's, on both channels (which one lights may depend on its CH SELECT)
+        if ((st & 0x0F) - 4 != unit) return;
+        logMessage("out", b, 3);
+        for (uint8_t to : {0x94, 0x95}) b[0] = to, orig(out, copy);
+        return;
+    }
+    if (!route(unit, st, n)) {
         if (!meter) logMessage("out", b, 3, " (hidden)");
         else if (g_log && nowSeconds() < g_meterLogUntil) logf("flx4: meter rb %02X %02X hidden", b[0], b[2]);
         return;
@@ -1593,11 +1681,13 @@ static void devTools() {
             size_t end = inject.find(',', at0);
             std::string one = inject.substr(at0, end == std::string::npos ? std::string::npos : end - at0);
             unsigned a, b, c;
-            if (sscanf(one.c_str(), "%x %x %x", &a, &b, &c) == 3) {
+            void* dev = g_dev;  // ("2:93 1E 7F": from the second FLX4)
+            if (one.rfind("2:", 0) == 0) one.erase(0, 2), dev = g_devs[1];
+            if (dev && sscanf(one.c_str(), "%x %x %x", &a, &b, &c) == 3) {
                 MidiMessage m = message(a, b, c);
                 logMessage("in (injected)", m.inl, 3);
                 // as from the controller, through the mod: on the MIDI thread's path, else the main thread's (as inject)
-                if (!rbm_hook_midi_in(g_dev, m)) at<void (*)(void*, MidiMessage&)>(A_midiInData)(g_dev, m);
+                if (!rbm_hook_midi_in(dev, m)) at<void (*)(void*, MidiMessage&)>(A_midiInData)(dev, m);
             }
             if (end == std::string::npos) break;
             at0 = end + 1;
@@ -1726,22 +1816,22 @@ static uint8_t meterValue(float db) {
     return whole >= -7 ? 120 : whole >= -13 ? 101 : whole >= -22 ? 87 : whole >= -37 ? 65 : 43;  // rekordbox's table (-52..-7 dB)
 }
 static void sendMeters() {  // main thread, every 30 ms (as rekordbox's meters)
-    static int last[2] = {-1, -1}, since[2];
-    for (int side = 0; side < 2; side++) {
+    static int last[4] = {-1, -1, -1, -1}, since[4];
+    for (int side = 0; side < 4; side++) {
         int d = g_side[side].deck;
-        if (g_on && g_output && g_meterResend[side].exchange(0)) {  // just switched: the new deck's level now
+        if (g_on && g_outputs[side >> 1] && g_meterResend[side].exchange(0)) {  // just switched: the new deck's level now
             last[side] = meterValue(channelDb(d)), since[side] = 0;
-            sendOut(0xB0 | side, 0x02, (uint8_t)last[side]);
+            sendOut(side, 0xB0 | (side & 1), 0x02, (uint8_t)last[side]);
             continue;
         }
-        if (!g_on || !g_output || d < 2) {
+        if (!g_on || !g_outputs[side >> 1] || d < 2) {
             last[side] = -1;
             continue;
         }
         int v = meterValue(channelDb(d));
         if (v == last[side] && ++since[side] < 16) continue;  // on change, and twice a second anyway
         last[side] = v, since[side] = 0;
-        sendOut(0xB0 | side, 0x02, (uint8_t)v);
+        sendOut(side, 0xB0 | (side & 1), 0x02, (uint8_t)v);
     }
 }
 static void updateTempoGauge(int side);
@@ -1751,11 +1841,10 @@ static void startMeters() {
     started = true;
     plat::everyOnMain(0.03, [] {
         sendMeters();
-        for (int side = 0; side < 2; side++) updateTempoGauge(side);
+        for (int side = 0; side < 4; side++) updateTempoGauge(side);
     });
 }
 
-// Finds the controller among rekordbox's devices.
 // Each deck's tempo as a tempo fader MSB, for pickup (tick). A tempo fader that has picked its deck up lets go again
 // when the deck's tempo moved by other means since the fader last set it (BEAT SYNC, a track loaded, the screen).
 static void updateTempo() {
@@ -1779,7 +1868,7 @@ static void updateTempo() {
         g_tempoAt[d] = msb;
         g_tempoPct[d] = pct, g_tempoRange[d] = range;
     }
-    for (int side = 0; side < 2; side++) {
+    for (int side = 0; side < sides(); side++) {
         Side& s = g_side[side];
         int d = s.deck, sent = g_tempoSent[d], cur = g_tempoAt[d];
         // (a tempo past the fader's end reads as that end: let go there too, or a fader resting at its end kept the deck)
@@ -1800,8 +1889,8 @@ static void updateTempoGauge(int side) {
     Side& s = g_side[side];
     double now = nowSeconds(), movedAt = s.tempoMovedAt, caughtAt = s.tempoCaughtAt;
     int cc = s.tempoCC, pos = s.phys[cc];
-    bool held = g_dev && !s.engaged[cc] && pos >= 0 && now - movedAt < kTempoHold;
-    bool caught = g_dev && now - caughtAt < kTempoCaught && caughtAt > movedAt;
+    bool held = devOf(side) && !s.engaged[cc] && pos >= 0 && now - movedAt < kTempoHold;
+    bool caught = devOf(side) && now - caughtAt < kTempoCaught && caughtAt > movedAt;
     if ((!held && !caught) || g_tempoFollows[s.deck]) return flx4ui::setTempoGauge(side, {});
     int deck = s.deck;
     void* e = engine();
@@ -1834,15 +1923,41 @@ static void updateTempoGauge(int side) {
     flx4ui::setTempoGauge(side, g);
 }
 
-static void tick() {
-    g_log = opt::log.integer() != 0;
-    g_mixerFollows = opt::mixer.text() != "fixed";
-    g_stemsOn = at<bool (*)(void*)>(A_stemsEnabled)(nullptr);
+// Finds the controllers among rekordbox's devices: the one named as the setting says, and with flx4duo a second one of the
+// same model (rekordbox's name for it ends in "-2").
+static void forgetSide(Side& s) {  // where its knobs and faders are is not known any more
+    s.shift = false;  // (g_isolator stays: rekordbox's own state)
+    for (int i = 0; i < 128; i++) s.phys[i] = -1, s.engaged[i] = false, s.dropLsb[i] = false;
+    memset(s.held, 0, sizeof s.held);
+    s.tempoMovedAt = s.tempoCaughtAt = 0;  // (the gauge goes)
+}
+// The decks each controller had (by its identifier), from when it was last one of those in use. When one of two is unplugged
+// rekordbox lets go of both, and the one left comes back a moment later as a new device under the first one's name.
+static std::map<std::string, std::array<int, 2>> g_decksOf;
+static std::string g_devId[2];
+static std::string idOf(void* output) {
+    const char* id = output && O_outputId.ok ? *(const char**)((char*)output + O_outputId) : nullptr;
+    return id ? id : "";
+}
+static void adoptLever(int u, void* dev) {  // what the controller said of its lever before it was known here
+    std::lock_guard<std::mutex> l(g_earlyLock);
+    auto it = g_earlyLever.find(dev);
+    if (it == g_earlyLever.end()) return;
+    for (int i = 0; i < 4; i++) if (it->second[i] >= 0) g_fxLever[u][i / 2][i % 2] = it->second[i] > 0;
+    g_earlyLever.erase(it);
+}
+static void* outputOf(void* dev) {
+    void* helper = dev ? *(void**)((char*)dev + O_outHelper) : nullptr;
+    return helper ? *(void**)((char*)helper + O_output) : nullptr;
+}
+static void findControllers() {
     std::string want = opt::device.text();
-    void* found = nullptr;
+    const bool two = provided("flx4duo.pairs") != nullptr;
+    std::vector<void*> present;
+    std::map<void*, std::string> nameOf;
     char* dm = (char*)at<void* (*)(uintptr_t)>(A_deviceManagerGet)(A_deviceManager + g_slide);
     static bool once;
-    if (!once) once = true, logf("flx4: looking for %s (device manager %s)", want.c_str(), dm ? "found" : "missing");
+    if (!once) once = true, logf("flx4: looking for %s%s (device manager %s)", want.c_str(), two ? ", up to two" : "", dm ? "found" : "missing");
     g_deviceManager = dm;
     if (dm) {
         at<void (*)(void*)>(A_enter)(dm + O_unitsLock);
@@ -1851,43 +1966,102 @@ static void tick() {
         static_assert(sizeof(std::map<std::string, void*>) == 16 && sizeof(std::string) == 32, "MSVC map / string layout");
 #endif
         std::string names;
-        for (auto& [name, unit] : *(std::map<std::string, void*>*)(dm + O_units)) {
-            if (name == want) found = unit;
+        auto& units = *(std::map<std::string, void*>*)(dm + O_units);
+        for (auto& [name, unit] : units) {  // (sorted: the plain name comes before "-2")
+            if (unit && (name == want || (two && flx4duo::sameModel(name, want)))) present.push_back(unit), nameOf[unit] = name;
             names += (names.empty() ? "'" : ", '") + name + "'";
         }
+        size_t count = units.size();
         at<void (*)(void*)>(A_exit)(dm + O_unitsLock);
         static std::string lastNames = "?";
-        if (!found && names != lastNames) logf("flx4: no %s among rekordbox's %zu devices: %s", want.c_str(), ((std::map<std::string, void*>*)(dm + O_units))->size(), names.empty() ? "none" : names.c_str());
+        if (present.empty() && names != lastNames) logf("flx4: no %s among rekordbox's %zu devices: %s", want.c_str(), count, names.empty() ? "none" : names.c_str());
         lastNames = names;
     }
-    if (found != g_dev) {
-        void* helper = found ? *(void**)((char*)found + O_outHelper) : nullptr;
-        g_output = helper ? *(void**)((char*)helper + O_output) : nullptr;
-        g_dev = found;
-        // Each side's deck and STEMS pads (g_deckStems, g_padModeButton) are kept while the FLX4 is gone (a loose
-        // cable mid-set): a reconnected side goes back to its deck. Where its knobs and faders are is not known any more.
-        for (Side& s : g_side) {
-            s.shift = false;  // (g_isolator stays: rekordbox's own state)
-            for (int i = 0; i < 128; i++) s.phys[i] = -1, s.engaged[i] = false, s.dropLsb[i] = false;
-            memset(s.held, 0, sizeof s.held);
-            s.tempoMovedAt = s.tempoCaughtAt = 0;  // (the gauge goes)
-        }
-        static bool connectedBefore;
-        if (!connectedBefore) g_side[0].deck = 0, g_side[1].deck = 1;
-        logf("flx4: %s %s%s", want.c_str(), found ? "connected" : "gone", found && connectedBefore ? fmt(" again (left side on deck %d%s, right on deck %d%s)",
-             g_side[0].deck + 1, g_side[0].stems ? " STEMS" : "", g_side[1].deck + 1, g_side[1].stems ? " STEMS" : "").c_str() : "");
-        if (found && connectedBefore)
-            // The controller starts on decks 1/2 with its pads in HOT CUE, and rekordbox's FLX4 support sends decks 1/2's
-            // state when it connects (and the CH SELECT lever reaches rekordbox unrouted before this): once that is
-            // done, each side is selected again on its deck, as SHIFT + PLAY would (LEDs, pads, mixer channel, beat FX).
-            plat::onMainAfter(1.0, [found] {
-                if (g_dev != found || !g_on) return;
-                for (int side = 0; side < 2; side++) selectDeck(found, side, g_side[side].deck, false);
-                flx4ui::toast(0, "FLX4 RECONNECTED", fmt("Left side: deck %d%s · right side: deck %d%s", g_side[0].deck + 1, g_side[0].stems ? " (STEMS)" : "",
-                                                         g_side[1].deck + 1, g_side[1].stems ? " (STEMS)" : ""));
-            });
-        if (found) connectedBefore = true;
+    void* now[2] = {g_devs[0], g_devs[1]};
+    flx4duo::Units next = flx4duo::assign(now, present);
+    if (next.dev[0] == now[0] && next.dev[1] == now[1]) return;
+    const bool wasDuo = duo(), isDuo = next.dev[1] != nullptr;
+
+    for (int u = 0; u < 2 && two; u++)
+        if (now[u] && !g_devId[u].empty()) g_decksOf[g_devId[u]] = {g_side[2 * u].deck, g_side[2 * u + 1].deck};
+    // Out of use first: until the new ones are set below, their messages go to rekordbox as they are.
+    for (int u = 0; u < 2; u++)
+        if (next.dev[u] != now[u]) { g_devs[u] = nullptr; g_outputs[u] = nullptr; }
+    if (next.moved) {  // the first was unplugged: the second goes on alone, with its decks
+        for (int c = 0; c < 2; c++) g_side[c].deck = g_side[2 + c].deck.load(), g_side[c].stems = g_side[2 + c].stems.load(), g_side[c].padMode = g_side[2 + c].padMode.load();
+        for (int fx = 0; fx < 2; fx++)
+            for (int c = 0; c < 2; c++) g_fxLever[0][fx][c] = g_fxLever[1][fx][c].load();
+        g_crossfader.moved();
     }
+    static bool connectedBefore;
+    if (!connectedBefore) g_side[0].deck = 0, g_side[1].deck = 1;
+    // Each side's deck and STEMS pads (g_deckStems, g_padModeButton) are kept while the FLX4 is gone (a loose
+    // cable mid-set): a reconnected side goes back to its deck.
+    for (int u = 0; u < 2; u++) {
+        if (next.dev[u] == now[u]) continue;
+        forgetSide(g_side[2 * u]), forgetSide(g_side[2 * u + 1]);
+        if (!(u == 0 && next.moved)) g_crossfader.forget(u);
+        g_devName[u] = next.dev[u] ? nameOf[next.dev[u]] : "";
+        g_devId[u] = idOf(outputOf(next.dev[u]));
+        adoptLever(u, next.dev[u]);
+    }
+    auto known = [&](int u) { auto it = g_decksOf.find(g_devId[u]); return g_devId[u].empty() || it == g_decksOf.end() ? nullptr : &it->second; };
+    if (isDuo) {  // fixed pairs: each the one it had, else the first keeps the pair it is on
+        bool swapped = g_side[0].deck >= 2 && g_side[1].deck >= 2;
+        if (next.dev[0] != now[0]) {
+            if (auto* had = known(0); had && ((*had)[0] >= 2) == ((*had)[1] >= 2)) swapped = (*had)[0] >= 2;
+            else if (auto* other = known(1); other && ((*other)[0] >= 2) == ((*other)[1] >= 2)) swapped = (*other)[0] < 2;
+        }
+        for (int side = 0; side < 4; side++) {
+            Side& s = g_side[side];
+            int to = flx4duo::pairDeck(side, swapped), from = s.deck;
+            if (from != to || mixerDeck(side) != to) {  // (the first one goes on playing meanwhile: selectDeck comes in a second)
+                s.switching = true;
+                if (s.shift && from != to && devOf(side)) inject(devOf(side), 0x90 | from, N_SHIFT, 0x00), inject(devOf(side), 0x90 | to, N_SHIFT, 0x7F);
+                s.deck = to;
+                for (int cc = 0; cc < 128; cc++) s.dropLsb[cc] = false, s.engaged[cc] = false;
+            }
+            s.stems = g_deckStems[to].load();
+        }
+        g_mixerFollows = true;
+        for (Side& s : g_side) s.switching = false;
+    } else if (two && next.dev[0] && next.dev[0] != now[0] && !next.moved) {  // one, back (or left over): the decks it had
+        if (auto* had = known(0))
+            for (int c = 0; c < 2; c++) g_side[c].deck = (*had)[c], g_side[c].stems = g_deckStems[(*had)[c]].load();
+    }
+    for (int u = 0; u < 2; u++) {
+        if (next.dev[u] == g_devs[u]) continue;
+        g_outputs[u] = outputOf(next.dev[u]);
+        g_devs[u] = next.dev[u];
+        adoptLever(u, next.dev[u]);  // (once more: said since)
+    }
+    const bool found = g_dev != nullptr;
+    if (isDuo) logf("flx4: two connected: %s on decks %d/%d, %s on decks %d/%d", g_devName[0].c_str(), g_side[0].deck + 1, g_side[1].deck + 1, g_devName[1].c_str(), g_side[2].deck + 1, g_side[3].deck + 1);
+    else logf("flx4: %s %s%s", found ? g_devName[0].c_str() : want.c_str(), wasDuo && found ? "is the only one now" : found ? "connected" : "gone", found && connectedBefore ? fmt(" again (left side on deck %d%s, right on deck %d%s)",
+         g_side[0].deck + 1, g_side[0].stems ? " STEMS" : "", g_side[1].deck + 1, g_side[1].stems ? " STEMS" : "").c_str() : "");
+    if (found && (connectedBefore || isDuo))
+        // The controller starts on decks 1/2 with its pads in HOT CUE, and rekordbox's FLX4 support sends decks 1/2's
+        // state when it connects (and the CH SELECT lever reaches rekordbox unrouted before this): once that is
+        // done, each side is selected again on its deck, as SHIFT + PLAY would (LEDs, pads, mixer channel, beat FX).
+        plat::onMainAfter(1.0, [a = g_devs[0], b = g_devs[1], wasDuo] {
+            if (g_devs[0] != a || g_devs[1] != b || !g_on) return;
+            for (int side = 0; side < sides(); side++) selectDeck(devOf(side), side, g_side[side].deck, false);
+            if (duo()) {
+                setFourDeckLayout(true);
+                flx4ui::toast(0, "TWO FLX4s", fmt("First: decks %d and %d · second: decks %d and %d\nSHIFT + PLAY swaps them", g_side[0].deck + 1, g_side[1].deck + 1, g_side[2].deck + 1, g_side[3].deck + 1));
+            } else {
+                flx4ui::toast(0, wasDuo ? "ONE FLX4" : "FLX4 RECONNECTED", fmt("Left side: deck %d%s · right side: deck %d%s", g_side[0].deck + 1, g_side[0].stems ? " (STEMS)" : "",
+                                                         g_side[1].deck + 1, g_side[1].stems ? " (STEMS)" : ""));
+            }
+        });
+    if (found) connectedBefore = true;
+}
+
+static void tick() {
+    g_log = opt::log.integer() != 0;
+    g_mixerFollows = duo() || opt::mixer.text() != "fixed";
+    g_stemsOn = at<bool (*)(void*)>(A_stemsEnabled)(nullptr);
+    findControllers();
     updateMixer();
     updateLoops();
     if (g_dev) updateTempo();

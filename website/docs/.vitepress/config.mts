@@ -23,7 +23,7 @@ const modGroups: { text: string; mods: [string, string?][] }[] = [
   { text: 'Spotify', mods: [['spotifyapi'], ['spotifyfix'], ['spotifystart', 'win'], ['autocue'], ['genres'], ['spotifyaudio'], ['artcache'], ['spotifylog'], ['spotifydl']] },
   { text: 'Analysis', mods: [['analyzer'], ['bettergrid'], ['betterkey'], ['quickdeck'], ['parallel'], ['tfpool'], ['streamio'], ['timing']] },
   { text: 'Browsing and playing', mods: [['stemcache'], ['betterstems'], ['fastwave'], ['audiomem', 'mac'], ['betterfx'], ['keepmaster'], ['syncrate'], ['tidymenu'], ['multisort'], ['keycolumn'], ['xfadelock'], ['usbphrases'], ['usbplayed'], ['outputsync'], ['fontcache', 'mac'], ['quickframe', 'mac'], ['relayout']] },
-  { text: 'Controllers', mods: [['flx4'], ['linein']] },
+  { text: 'Controllers', mods: [['flx4'], ['flx4duo'], ['linein']] },
   { text: 'Quieter in the background', mods: [['framerate'], ['badge'], ['prefs'], ['screeninfo', 'mac'], ['midipoll', 'mac'], ['idlewake']] },
 ]
 const tag = (p?: string) => (p === 'mac' ? ' <span class="pd-tag">mac</span>' : p === 'win' ? ' <span class="pd-tag">win</span>' : '')

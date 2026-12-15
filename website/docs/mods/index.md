@@ -64,6 +64,7 @@ Windows only.
 | Mod | What it does |
 |---|---|
 | [flx4](./flx4) | Makes a DDJ-FLX4 a four-deck controller with stems. |
+| [flx4duo](./flx4duo) | Two DDJ-FLX4s: one controls decks 1 and 2, the other decks 3 and 4. |
 | [linein](./linein) | Play a turntable or any audio input through a deck, on any controller. |
 
 ## Quieter in the background

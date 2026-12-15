@@ -293,6 +293,8 @@ template <typename F> inline F service(const char* name) { return (F)provided(na
 // Offered by badge:
 //   "badge.openPrefs"       bool (const char* cat, const char* page)  opens the Preferences window at a category and
 //                           page of rekordbox's preferences (prefs' ids; "": as it is); false while badge is off
+// Offered by flx4duo:
+//   "flx4duo.pairs"         there while that mod is on: flx4 then drives a second FLX4 too
 // Offered by prefs:
 //   "prefs.perform"         what MainComponent's command target has in perform's vtable slot while prefs has swapped
 //                           it (flx4 checks the slot before it gives MainComponent a command)

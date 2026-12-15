@@ -2,6 +2,12 @@
 
 What changed per release. Details of each mod are on the [documentation site](https://platendoos.idiidk.nl/mods/).
 
+## 0.9.2 (not released yet)
+
+- **Two DDJ-FLX4s for four decks** (new mod flx4duo). One controls decks 1 and 2, the other decks 3
+  and 4, each with its own beat FX; SHIFT + PLAY swaps them. `flx4duo=0` switches it off. Not tried with two real
+  controllers yet.
+
 ## 0.9.1 (2026-12-14)
 
 - **Loop a turntable or other input from the DDJ-FLX4** (linein, flx4). On a deck playing an input, LOOP IN / OUT,

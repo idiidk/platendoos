@@ -131,6 +131,7 @@ One line each; every mod has its own page on the [documentation site](https://pl
 | Mod | What it does |
 |---|---|
 | **flx4** | Makes a Pioneer DDJ-FLX4 a four-deck controller with stems. |
+| **flx4duo** | Two DDJ-FLX4s: one controls decks 1 and 2, the other decks 3 and 4. |
 | **linein** | Plays a turntable, CD player or any audio input through a deck, with the mixer and FX working on it. |
 
 ### In the background
