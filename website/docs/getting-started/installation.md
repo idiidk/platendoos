@@ -55,6 +55,7 @@ You can also skip installing: start `platendoos.exe` straight from the unzipped 
 | DDJ-FLX4 mapping | Adds decks 3 and 4 and stem controls to rekordbox's FLX4 mapping. Needs the [flx4](/mods/flx4) mod. |
 | Desktop shortcut | Windows only. |
 | Portable copy: with my library and settings | See [A portable copy](#a-portable-copy-usb-stick). |
+| Portable copy: with my rekordbox login | The copy starts logged in. See [A portable copy](#a-portable-copy-usb-stick). |
 <!--@private install-options-->
 
 Your mod choices are saved in the [config file](/guides/settings), so you can change them later in the
@@ -88,22 +89,44 @@ everything they write, all inside the folder. Nothing is installed on the other 
 never sees the copy.
 
 1. Close rekordbox, open the patcher and click **Portable copy…**. Choose the stick or any folder.
-2. On the other computer, start **platendoos.exe** or **platendoos.app** in that folder.
-3. Log in to rekordbox: logins are never copied.
+2. On the other computer, start **platendoos.app** (Mac) or **platendoos.exe** (Windows) in that folder.
 
-With **Portable copy: with my library and settings** ticked (the default), the copy starts with your library,
-analysis, settings, mappings and the mods' settings. Untick it for a fresh rekordbox.
+It goes on the stick you already use for rekordbox's players: exFAT and FAT32 work, on a Mac too, next to your
+exported music. For a stick that runs on both systems, make the copy with the Mac patcher on a Mac and with the
+Windows patcher on a PC, into the same folder.
+
+| Option | Ticked (the default) | Unticked |
+|---|---|---|
+| With my library and settings | Starts with your library, analysis, settings, mappings and the mods' settings. | A fresh rekordbox. |
+| With my rekordbox login | Starts logged in to your rekordbox account, on any computer. | No login in the copy: rekordbox asks you to log in. |
+
+::: warning The login is on the stick
+With the login option, whoever has the stick can use your rekordbox account in it. Make the copy again with the
+option unticked (that takes the login off the stick and keeps the copy's library), or delete
+its `data` folder, before you give the stick away.
+:::
+
+**Audio stays with the computer.** The audio device, its routing and buffer size, and the window's place are kept
+for each computer the copy runs on. On a computer that has rekordbox installed, the copy starts with that
+rekordbox's audio setup; elsewhere with rekordbox's defaults. What you change in the copy is remembered for that
+computer.
 
 ::: details Good to know about portable copies
-- **Not copied:** logins, the mods' caches (made again when needed) and your music files. Tracks keep their paths,
-  so on another computer a track plays only if it's at the same place (or on the stick under the same drive
-  letter or volume name).
-- **From there on it's separate:** changes in the copy stay in the copy. Making the copy again keeps its library;
-  delete its `data` folder to take yours anew.
-- **macOS:** the stick must be APFS or Mac OS Extended. For an exFAT stick, make an APFS disk image on it (Disk
-  Utility: *File > New Image > Blank Image*) and put the copy in there. On a Mac that never ran rekordbox, the first
-  start asks for an administrator password (rekordbox's own first-start step).
-- **Status:** tested on a Mac's own disk and under Wine; not yet from a stick on a second Mac or on a real PC.
+- **Not copied:** the streaming services' logins (Spotify, Tidal, …), the mods' caches (made again when needed)
+  and your music files. Tracks keep their paths, so on another computer a track plays only if it's at the same
+  place (or on the stick under the same drive letter or volume name). Music exported to the stick for rekordbox's
+  players shows up under Devices as always.
+- **From there on it's separate:** changes in the copy stay in the copy. Making the copy again keeps its library
+  and login (unticked, the login option takes the login out); delete its `data` folder to take yours anew.
+- **Mac and Windows on one stick** each keep their own library and settings (track paths differ between the two),
+  and share the login: the one that isn't logged in takes it from the other.
+- **FAT32** holds no file of 4 GB or more; a library that big needs exFAT.
+- **macOS:** on a Mac that never ran rekordbox, the first start asks for an administrator password (rekordbox's
+  own first-start step).
+- **Status:** tested on a Mac with exFAT and FAT32 disk images standing in for a stick (made, started logged
+  in, a track played from the same "stick" under Devices) and with rekordbox for Windows under Wine (the
+  Windows copy took the Mac copy's login and started without the login window). Not yet tried on a second
+  computer or a real stick.
 :::
 
 ## From the command line
@@ -116,6 +139,7 @@ The patcher works without its window too:
 ```
 
 On Windows: `"platendoos patcher.exe" --check > check.txt` (it's a window program, so redirect the output).
-`--portable-fresh <folder>` makes a fresh portable copy. `--check` exits with 0 when it can install.
+`--portable-fresh <folder>` makes a fresh portable copy; with `PLATENDOOS_LOGIN=0` in the environment neither takes
+the login along. `--check` exits with 0 when it can install.
 
 Next: [first steps](./first-steps).

@@ -94,6 +94,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         if (!fs::exists(exe, ec)) fail(L"This portable platendoos has no rekordbox in it (rekordbox\\rekordbox.exe). Make the portable copy again with the patcher.");
         if (!fs::exists(here / L"rbportable.dll", ec)) fail(L"rbportable.dll is missing next to platendoos.exe. Make the portable copy again with the patcher.");
         dlls.insert(dlls.begin(), here / L"rbportable.dll");  // first: rbmods.dll's own folders move with it
+        // This PC's own settings folder, for the settings of the rekordbox installed here (computerSettings below).
+        // Read before rbportable.dll is loaded: loading it changes this process's APPDATA to the copy's.
+        wchar_t roaming[MAX_PATH * 2] = L"";
+        DWORD roamingLen = GetEnvironmentVariableW(L"APPDATA", roaming, MAX_PATH * 2);
+        fs::path ownSettings = roamingLen && roamingLen < MAX_PATH * 2 ? fs::path(roaming) / L"Pioneer" : fs::path();
         // Tried here first, in this process: rbportable.dll routes Windows' folder functions by changing their first
         // instructions, and a Windows whose functions start in a way it can't change would leave rekordbox in the
         // PC's own folders, with the PC's own library. Then nothing is started. (Windows' code is the same in every
@@ -116,9 +121,14 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         SetEnvironmentVariableW(L"TMP", (data / L"Temp").c_str());
         // (rekordbox's settings name where the copy was at its first start: changed if it has moved since)
         rbm::portable::followMove(data, rbm::portable::kWindows);
+        // (a stick with a Mac copy too, logged in there and not here: one login for the stick)
+        rbm::portable::shareLogin(data, rbm::portable::kWindows, rbm::portable::kMac);
         // (rekordbox's first start would ask for an administrator to set up the PC's licence store, which a copy
         // doesn't use: it has its own in data\ProgramData, made by rekordbox itself; docs/windows.md "A portable copy")
         rbm::portable::firstStartDone(data, rbm::portable::kWindows);
+        // (the audio device and the window's place are this PC's: its own set, or the one of the rekordbox installed
+        // here, whose settings are in the PC's own AppData: ownSettings, read at the top)
+        rbm::portable::computerSettings(rbm::portable::ownSettings(ownSettings), data, rbm::portable::kWindows, rbm::portable::thisComputer());
     }
     if (exe.empty()) exe = findRekordbox();
     if (exe.empty()) fail(L"rekordbox wasn't found in C:\\Program Files\\rekordbox. Start platendoos.exe with --rekordbox <path to rekordbox.exe>.");

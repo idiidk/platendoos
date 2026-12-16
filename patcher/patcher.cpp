@@ -162,13 +162,14 @@ const pt::Layout& kLayout = pt::kMac;
 #endif
 fs::path p8(const std::string& utf8) { return fs::path(std::u8string(utf8.begin(), utf8.end())); }
 
-// What stays here of rekordbox's settings folder (rekordbox6): its logins (the account's activation and tokens, the
-// streaming services' <service>Setting.txt and folders), and what is only temporary there.
+// What stays here of rekordbox's settings folder (rekordbox6) when it is copied: the streaming services' logins
+// (<service>Setting.txt and their folders), what is only temporary there, and rekordbox's own login, which goes
+// along by itself when asked for (login below; core/portable_paths.h).
 bool leftHere(const std::string& name) {
-    static const char* const kNames[] = {"activations.xml", "rb_guser", "rb_rtkn", "rbtkn", "RekordboxCloudServiceGrantData.tmp",
-                                         ".beatport", ".beatsource", ".cache", "Upmgr rekordbox temp", "EMS debug"};
+    static const char* const kNames[] = {"RekordboxCloudServiceGrantData.tmp", ".beatport", ".beatsource", ".cache", "Upmgr rekordbox temp", "EMS debug"};
     for (const char* n : kNames)
         if (name == n) return true;
+    if (pt::loginFile(name)) return true;
     const std::string tail = "Setting.txt";
     return name.size() > tail.size() && name.compare(name.size() - tail.size(), tail.size(), tail) == 0;
 }
@@ -177,6 +178,7 @@ struct Piece {
     fs::path from;
     std::string to;  // in the data folder
     bool settings;   // rekordbox's settings folder: without leftHere's
+    bool shared = false;  // a folder a copy for the other system uses too: added to, nothing of it replaced
 };
 struct Plan {
     fs::path data, library;     // the copy's data folder; this computer's library folder (master.db in it)
@@ -198,8 +200,8 @@ Plan plan(const std::string& made) {
     p.none = !fs::exists(p.library / "master.db", ec);
     p.pieces.push_back({settings, std::string(kLayout.settings) + "/rekordbox6", true});
     p.pieces.push_back({p8(p.src.mods), kLayout.mods, false});
-    p.pieces.push_back({p8(p.src.music) / "rekordbox" / "Sampler", "Music/rekordbox/Sampler", false});
-    for (auto& [from, to] : p.src.files) p.pieces.push_back({p8(from), to, false});
+    p.pieces.push_back({p8(p.src.music) / "rekordbox" / "Sampler", "Music/rekordbox/Sampler", false, true});
+    for (auto& [from, to] : p.src.files) p.pieces.push_back({p8(from), to, false, false});
     p.pieces.push_back({p.library, libraryTo, false});
     return p;
 }
@@ -223,12 +225,12 @@ std::string eachFile(const Piece& p, const std::function<std::string(const fs::p
     }
     return ec ? "Reading " + pt::u8(p.from) + " failed: " + ec.message() : "";
 }
-uint64_t sizeOf(const Piece& p) {
+uint64_t sizeOf(const Piece& p, uint64_t block = 0) {  // (block: in blocks that size, one more for each file)
     uint64_t n = 0;
     eachFile(p, [&](const fs::path& f, const fs::path&) {
         std::error_code ec;
         uint64_t s = fs::file_size(f, ec);
-        if (!ec) n += s;
+        if (!ec) n += block ? (s + block - 1) / block * block + block : s;
         return std::string();
     });
     return n;
@@ -264,7 +266,82 @@ std::vector<std::string> ownFolders(const fs::path& config, const std::string& d
     return gone;
 }
 
+// A piece made in the staging folder put where it goes. A shared one is added to what is there: only the files
+// the copy doesn't have yet.
+std::error_code putInPlace(const Piece& piece, const fs::path& made, const fs::path& dest) {
+    std::error_code ec, none;
+    if (!piece.shared || !fs::is_directory(dest, none)) {
+        fs::remove_all(dest, ec);
+        fs::create_directories(dest.parent_path(), ec);
+        fs::rename(made, dest, ec);
+        return ec;
+    }
+    return pt::addMissing(made, dest);
+}
+
+// This computer's rekordbox login into a rekordbox settings folder of the copy (to: its rekordbox6, in place or
+// being made). The line for the log; *taken: whether there was one to take; *err when it couldn't be written.
+std::string login(const Plan& p, const fs::path& to, bool* taken, std::string* err) {
+    fs::path here = p8(p.src.settings) / "rekordbox6";
+    *taken = pt::hasLogin(here);
+    if (!*taken) return "rekordbox isn't logged in on this computer";
+    if (!pt::copyLogin(here, to)) *err = "The rekordbox login couldn't be copied to " + pt::u8(to);
+    return "this computer's rekordbox login: the copy starts logged in, and anyone who has the copy can use the account in it";
+}
+
 }  // namespace
+
+bool portableLeftovers(const std::string& folder, const std::string& payload) {
+    static const char* const kOurs[] = {"data", "platendoos.app", "platendoos.exe", "platendoos.ico", "rekordbox", "rbmods", "rbmods.dll", "rbportable.dll",
+                                         "rbmods.pdb", "LICENSE", "NOTICE.md"};
+    std::error_code ec;
+    for (auto& e : fs::directory_iterator(p8(folder), ec)) {
+        std::string name = pt::u8(e.path().filename());
+        bool ours = !name.empty() && name[0] == '.';  // (the system's own files, and a copy that was being made)
+        for (const char* n : kOurs) ours = ours || name == n;
+        if (!ours && !payload.empty()) ours = fs::exists(p8(payload) / e.path().filename(), ec);
+        if (!ours) return false;
+    }
+    return !ec;
+}
+
+std::string portableNote() {
+    return "This folder is a portable platendoos, made by the platendoos patcher.\n\n"
+           "On a Mac, open platendoos.app; on a Windows PC, start platendoos.exe (each is here when the patcher for that system "
+           "made a copy into this folder). It is rekordbox with the mods, and everything rekordbox and the mods write stays in "
+           "the data folder here: the library, the settings, the login, the mods' config and caches. A rekordbox installed on "
+           "the computer keeps its own and never sees this one's. The folder can be renamed or moved, to a drive in any format "
+           "both systems read (exFAT or FAT32, as a stick for rekordbox's players has).\n\n"
+           "The audio device and the window's place are kept for each computer the copy is started on; on a computer with a "
+           "rekordbox of its own they start as that rekordbox has them.\n\n"
+           "If the copy was made with a rekordbox login, the data folder holds it: whoever has this folder can use that "
+           "account in it. Before giving the drive away, make the portable copy again with the login option off, or "
+           "remove the data folder.\n\n"
+           "This file is what makes it portable: without it, platendoos uses the computer's own rekordbox library and "
+           "settings. To update the copy, make the portable copy again into this folder: the data stays.\n";
+}
+
+bool portableLoggedIn(const std::string& made) {
+    for (const pt::Layout* l : {&pt::kMac, &pt::kWindows})
+        if (pt::hasLogin(p8(made) / "data" / p8(l->settings) / "rekordbox6")) return true;
+    return false;
+}
+
+std::string takeLogin(const std::string& made, const Step& step, double at) {
+    Plan p = plan(made);
+    if (portableLoggedIn(made)) {  // (in this system's half, or in the other's: shared at the copy's start)
+        step("The copy has a rekordbox login of its own: kept as it is", at);
+        return "";
+    }
+    bool taken = false;
+    std::string err, line = login(p, p.data / p8(kLayout.settings) / "rekordbox6", &taken, &err);
+    if (err.empty()) step(taken ? "Taking along " + line : line + ": the copy asks for the login at its first start", at);
+    return err;
+}
+
+void leaveLogin(const std::string& made, const Step& step, double at) {
+    if (pt::dropLogin(p8(made) / "data")) step("The rekordbox login that was in the copy is taken out: rekordbox asks for it at the copy's next start", at);
+}
 
 std::string takeProblem(const std::string& made) {
     Plan p = plan(made);
@@ -275,24 +352,26 @@ std::string takeProblem(const std::string& made) {
     return "";
 }
 
-uint64_t takeSize(const std::string& made) {
+uint64_t takeSize(const std::string& made, uint64_t block) {
     Plan p = plan(made);
     uint64_t n = 0;
     if (!p.own && !p.none)
-        for (auto& piece : p.pieces) n += sizeOf(piece);
+        for (auto& piece : p.pieces) n += sizeOf(piece, block);
     return n;
 }
 
-std::string takeData(const std::string& made, const Step& step, double from, double to) {
+std::string takeData(const std::string& made, bool withLogin, const Step& step, double from, double to) {
     Plan p = plan(made);
     std::error_code ec;
     if (p.own) {
         step("The copy has a rekordbox library of its own: kept as it is (this computer's library and settings are not copied over it)", to);
-        return "";
+        if (!withLogin) leaveLogin(made, step, to);
+        return withLogin ? takeLogin(made, step, to) : "";
     }
     if (p.none) {
         step("No rekordbox library on this computer to take along: the copy starts fresh", to);
-        return "";
+        if (!withLogin) leaveLogin(made, step, to);
+        return withLogin ? takeLogin(made, step, to) : "";
     }
     uint64_t total = 0, done = 0;
     for (auto& piece : p.pieces) total += sizeOf(piece);
@@ -344,18 +423,30 @@ std::string takeData(const std::string& made, const Step& step, double from, dou
     for (auto& [here, there] : p.src.folders) swaps.push_back({pt::u8(p8(here)), data + "/" + there});
     pt::swapPaths(pt::textFiles(stage, kLayout), swaps);
     std::vector<std::string> gone = ownFolders(stage / p8(kLayout.mods) / "config.txt", data);
+    // The login: this computer's when asked for (one the copy has stays when this computer has none), else none
+    // at all (rekordbox's settings file has some of it too).
+    std::string loginErr, loginLine;
+    bool taken = false;
+    fs::path settingsMade = stage / p8(kLayout.settings) / "rekordbox6", settingsWas = p.data / p8(kLayout.settings) / "rekordbox6";
+    if (withLogin) loginLine = login(p, settingsMade, &taken, &loginErr);
+    if (!loginErr.empty()) return fail(loginErr);
+    if (!taken) pt::dropLoginValues(settingsMade);
+    if (withLogin && !taken && pt::hasLogin(settingsWas)) pt::copyLogin(settingsWas, settingsMade);
     for (auto& piece : p.pieces) {
         fs::path made1 = stage / p8(piece.to), dest = p.data / p8(piece.to);
         if (!fs::exists(made1, ec)) continue;
-        fs::remove_all(dest, ec);
-        fs::create_directories(dest.parent_path(), ec);
-        fs::rename(made1, dest, ec);
-        if (ec) return fail(pt::u8(dest) + " couldn't be put in place: " + ec.message());
+        if (std::error_code e = putInPlace(piece, made1, dest)) return fail(pt::u8(dest) + " couldn't be put in place: " + e.message());
     }
     fs::remove_all(stage, ec);
+    if (!withLogin) pt::dropLogin(p.data);  // (also the one of a copy for the other system here: it would be shared)
+    // (the audio device and the window's place in those settings are this computer's: core/portable_paths.h)
+    pt::settingsAreOf(p.data, kLayout, pt::thisComputer());
     step("  the library, rekordbox's settings, the sampler's sounds and the mods' settings: they are the copy's own from here on", to);
     for (auto& l : gone) step("  " + l + " is a folder outside the copy: the copy uses its own", to);
-    step("  not the logins (rekordbox asks for them in the copy), the mods' caches, or the music: tracks keep the paths they have on this computer", to);
+    if (withLogin) step("  " + (taken ? loginLine : loginLine + (portableLoggedIn(made) ? ": the copy keeps the login it has" : ": the copy asks for the login at its first start")), to);
+    step(std::string("  not ") + (withLogin ? "the streaming services' logins" : "the logins (rekordbox asks for them in the copy)") +
+         ", the mods' caches, or the music: tracks keep the paths they have on this computer", to);
+    step("  the audio device and the window's place are kept per computer: on another one they start as the rekordbox installed there has them", to);
     return "";
 }
 
@@ -391,7 +482,7 @@ void send() {
     j += std::string(",\"installed\":") + b(t.installed) + ",\"phase\":" + jsonStr(g_phase) + ",\"error\":" + jsonStr(g_error);
     j += ",\"job\":" + jsonStr(g_job) + ",\"made\":" + jsonStr(g_made) + ",\"canPortable\":" + b(t.portable) +
          ",\"portableProblem\":" + jsonStr(t.portableProblem);
-    j += std::string(",\"flx4\":") + b(g_opt.flx4) + ",\"desktop\":" + b(g_opt.desktop) + ",\"takeData\":" + b(g_opt.takeData);
+    j += std::string(",\"flx4\":") + b(g_opt.flx4) + ",\"desktop\":" + b(g_opt.desktop) + ",\"takeData\":" + b(g_opt.takeData) + ",\"takeLogin\":" + b(g_opt.takeLogin);
     j += ",\"off\":[";
     for (auto it = g_opt.off.begin(); it != g_opt.off.end(); ++it) j += (it == g_opt.off.begin() ? "" : ",") + jsonStr(*it);
     j += "]";
@@ -465,6 +556,7 @@ void onMessage(const std::string& m) {
         if (name == "flx4") g_opt.flx4 = on;
         if (name == "desktop") g_opt.desktop = on;
         if (name == "takeData") g_opt.takeData = on;
+        if (name == "takeLogin") g_opt.takeLogin = on;
     } else if (cmd == "mod" && !busy) {
         std::string name = web::jsonGet(m, "name");
         if (web::jsonGet(m, "on") == "true") g_opt.off.erase(name);
@@ -526,6 +618,7 @@ int cli(const std::string& cmd, const std::string& arg) {
     Options o;
     o.off = modsOff();
     if (const char* f = getenv("PLATENDOOS_FLX4")) o.flx4 = strcmp(f, "0") != 0;
+    if (const char* f = getenv("PLATENDOOS_LOGIN")) o.takeLogin = strcmp(f, "0") != 0;
     if (cmd == "--install") {
         if (!t.supported) return 1;
         err = install(t, o, step);

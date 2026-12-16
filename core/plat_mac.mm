@@ -498,14 +498,16 @@ void portableStart() {
         if (!isLink && lstat(link.c_str(), &st) != 0) symlink(target.c_str(), link.c_str());
     }
     portable::followMove(data, portable::kMac);
-    // (rekordbox's first start on a Mac asks for an administrator: not again when this user's own rekordbox did it)
     {
         struct passwd* pw = getpwuid(getuid());
-        uuid_t host;
-        uuid_string_t hostText = "";
-        struct timespec wait = {1, 0};
-        if (gethostuuid(host, &wait) == 0) uuid_unparse(host, hostText);
-        portable::firstStart(pw && pw->pw_dir ? std::string(pw->pw_dir) + "/" + portable::kMac.settings : "", data, portable::kMac, hostText);
+        std::string computer = portable::thisComputer();
+        std::filesystem::path own = portable::ownSettings(pw && pw->pw_dir ? std::string(pw->pw_dir) + "/" + portable::kMac.settings : "");
+        // (a stick with a Windows copy too, logged in there and not here: one login for the stick)
+        portable::shareLogin(data, portable::kMac, portable::kWindows);
+        // (rekordbox's first start on a Mac asks for an administrator: not again when this user's own rekordbox did it)
+        portable::firstStart(own, data, portable::kMac, computer);
+        // (the audio device and the window's place are this Mac's: its own set, or the one of the rekordbox installed here)
+        portable::computerSettings(own, data, portable::kMac, computer);
     }
     setenv("HOME", data.c_str(), 1);
     setenv("CFFIXED_USER_HOME", data.c_str(), 1);

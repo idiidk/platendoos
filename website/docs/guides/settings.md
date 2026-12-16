@@ -152,7 +152,7 @@ Keys: Detects keys with a neural network trained for it, which is right more oft
 |---|---|---|
 | `betterkey` | `1` | `0` switches the mod off, `1` on. Applies after a restart of rekordbox. |
 | `betterkey_min_conf` | `0` | Only when the network is at least this sure. 0 to 1. 0: always. |
-| `betterkey_mode` | `compare` | Key to use (compare: rekordbox's (compare only); replace: The network's) |
+| `betterkey_mode` | `replace` | Key to use. With the network's, rekordbox's own key detection doesn't run. (replace: The network's; compare: rekordbox's (compare only)) |
 | `betterkey_passcheck` | `0` | Check the audio taken from the analysis pass. Compares it with a fresh read of the file and logs the difference. (1 on, 0 off) |
 | `betterkey_title` | `CNN Key` | Title of the key column |
 | `betterkey_wait` | `120` | Wait for the network at most [s] |

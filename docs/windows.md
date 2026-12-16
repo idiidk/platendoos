@@ -202,9 +202,9 @@ extended FLX4 mapping written into its `MidiMappings`), `portable.txt` and `data
 - With the patcher's *Portable copy: with my library and settings* (on unless unticked; `--portable-fresh` for
   without) the copy starts with this computer's (`takeData`, `patcher/patcher.cpp`, shared with macOS): copied into
   `data\` are `Pioneer\rekordbox` (from where `masterDbDirectory` says it is: the database and the analysis
-  files), `Pioneer\rekordbox6` (the settings) without its logins (`activations.xml`, `rbtkn`, `rb_rtkn`,
-  `rb_guser`, the streaming services' `*Setting.txt` and folders) and temporary folders, `Music\rekordbox\Sampler`
-  and `%APPDATA%\rekordbox-mods`. The same path change then makes this computer's folders the copy's
+  files), `Pioneer\rekordbox6` (the settings) without the streaming services' logins (`*Setting.txt` and their
+  folders) and temporary folders, `Music\rekordbox\Sampler` and `%APPDATA%\rekordbox-mods`; rekordbox's own
+  login goes by the point after this one. The same path change then makes this computer's folders the copy's
   (`AppData\Roaming`, `AppData\Local`, `Music\rekordbox`, and the library's folder wherever it was), and a mod's
   `<mod>_dir` setting that still names a folder outside the copy is removed (its default is inside). It is made
   in `data\.taking` and moved in when complete, the library last: a copy that fails halfway leaves `data\` as it
@@ -216,8 +216,64 @@ extended FLX4 mapping written into its `MidiMappings`), `portable.txt` and `data
   in both of rekordbox's own spellings changed (`C:/users/...` and `C:\users\...`, any case), another drive's
   left; refused while rekordbox is open; a copy with a library kept it when made again; moved and renamed (a
   space and an accent in the path) it followed at its next start. Not on a PC.
+- The login (*Portable copy: with my rekordbox login*, on unless unticked; `PLATENDOOS_LOGIN=0` for the command
+  line; with the library or with a fresh copy). rekordbox's account login is five files of `Pioneer\rekordbox6`
+  (`activations.xml`: the account, wrapped; `rb_guser`, `rb_rtkn`, `rbtkn`: its tokens; `djprofile.nxs`: the file
+  whose presence and checksum decide whether rekordbox opens its login window, `KuvoService::isValid`) and some
+  values of `rekordbox3.settings` (`RekordboxToken…`, and the cloud storage services' for Cloud Library Sync).
+  None of it is tied to the computer: the files are wrapped with keys that are in rekordbox's code
+  (`Kenri::wrap_himitsu_info`, `RekordboxCloudService::encrypt`), so a copy that has them starts logged in
+  anywhere, and for the same reason whoever has the copy has the login (the patcher and `portable.txt` say so).
+  `portable::copyLogin` (`core/portable_paths.h`) copies the files without `activations.xml`'s `<init_done>`
+  element, which is each computer's own (see rekordbox's first start below). Without the option none of the files
+  go along, the values are taken out of the copy's settings file (`dropLoginValues`), and a login the copy had
+  is taken out, for both systems (`dropLogin`: how a login comes off a stick). With the option a copy that has a
+  login keeps it when the copy is made again, and the part of the login in the settings file goes into a settings
+  file the copy has. A copy never takes a login from the computer it is started on. Both sides
+  stay logged in: after a copy had refreshed the tokens, the Mac's own rekordbox signed in as before
+  (rekordboxAgent's log, 2026-12-16).
+- One stick for both systems: the Mac patcher and the Windows patcher make their copies into the same `platendoos`
+  folder (`platendoos.app` next to `platendoos.exe`, one `portable.txt`, one `data`), each with its own settings
+  and library in `data` (`Library/...` and `AppData\...`: track paths differ between the two). The login is
+  shared: at its start a copy without one takes the other system's (`portable::shareLogin`). A copy that had a
+  login at its last start (`login.txt` in its mods' folder) and has none now was logged out in rekordbox: the
+  other system's is taken out instead of coming back. What rekordbox's own log-out removes was not tried (it has
+  a server call, `ClearToken`, that may log the account's other computers out too), so the patcher's way is the
+  one the texts name. The sampler's folder (`data/Music/rekordbox/Sampler`) is the one folder both use: the
+  second copy made with a library adds its sounds there and replaces none. Under Wine (2026-12-16, rekordbox
+  7.2.20): the Windows patcher made its copy next to the Mac's on an exFAT image with the Mac copy untouched, the
+  Windows copy took the Mac's login at its start (the four token files byte for byte, `activations.xml` plus its
+  own first-start element) and started without the login window (the same build without a login shows it); with
+  the Windows copy's `djprofile.nxs` removed the next start took the Mac copy's login out and showed the login
+  window. Under Wine rekordbox then stops at a "Communication with rekordboxAgent failed" dialog (the agent
+  doesn't stay up there), so nothing behind it was reached. Not on a PC.
+- Settings that are the computer's (`portable::computerSettings`, before each start): the values of
+  `rekordbox3.settings` that name the audio device and its routing (`audioDeviceManager`, and the one per mode and
+  connected controller, `audioDeviceManager_<mode>_<hash>`), `AudioBufferSize`, `MixAsioDisable` and the window's
+  place. The settings file holds the set of the computer the copy ran on last (`computers\last.txt` in the mods'
+  folder; a computer is its MachineGuid, on a Mac its hardware UUID, hashed). On another computer that set is put
+  aside (`computers\<id>.txt`) and this computer's is put in: the one kept for it, or on a first visit the one of
+  the rekordbox installed there (read from the PC's own `%APPDATA%\Pioneer` before the launcher changes the
+  variable), or none, and then rekordbox takes the default device as at a first start. When the installed
+  rekordbox's audio set has changed since the copy last saw it (its `Date` stamps and the window's place aside),
+  it is taken again. A settings file without its end (cut off while written) is left alone, and when the set that
+  is put aside can't be written nothing is changed. A copy made
+  with this computer's settings notes them as this computer's (`settingsAreOf`). `PLATENDOOS_COMPUTER=<text>`
+  pretends another computer for tests (without a rekordbox, unless `PLATENDOOS_COMPUTER_REKORDBOX` names a
+  Pioneer settings folder). Offline test: `tools/dev/portable_test.cpp`. Under Wine (2026-12-16): a first start
+  took the prefix's own window values, a pretend second PC got none and the first one's came back afterwards, a
+  pretend PC with a rekordbox gave its audio values and nothing else.
+- A stick formatted for rekordbox's players (exFAT, FAT32): nothing special on Windows. On a Mac the app runs from
+  both (macOS keeps the links and attributes those formats lack in `._` side files), but `codesign` refuses to
+  sign there, so the Mac patcher makes the app on the Mac's own disk and copies it over, contents only
+  (`copyApp`, `patcher/install_mac.mm`); FAT32's 4 GB file limit is checked first. Run from exFAT and FAT32 disk
+  images on a Mac (2026-12-16): made, started logged in, library and SQLite's write-ahead log on the stick,
+  nothing written in the Mac's own folders; with rekordbox's exported music on the same FAT32 image, the image
+  listed under Devices (registered by hand: rekordbox doesn't list disk images) and a track from it loaded and
+  played. The space check counts in the drive's blocks there, with one more for each file and folder (macOS's
+  `._` side files). Not on a real stick.
 - rekordbox's first start: without an `<init_done>` element in `rekordbox6\activations.xml` (the file its login
-  is in too, so a copy starts without it) rekordbox runs `rbinit.exe`, which sets up the Sentinel licence store
+  is in too; a login that goes along comes without the element) rekordbox runs `rbinit.exe`, which sets up the Sentinel licence store
   in `ProgramData\SafeNet Sentinel`, and then writes that element. `rbinit.exe` asks for an administrator (its
   manifest says `requireAdministrator`), so on a PC that would be a UAC question at a copy's first start, and an
   rbinit that runs elevated, outside the copy, on the PC's own `ProgramData`. A copy doesn't need it: its

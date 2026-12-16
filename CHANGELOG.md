@@ -2,6 +2,27 @@
 
 What changed per release. Details of each mod are on the [documentation site](https://platendoos.idiidk.nl/mods/).
 
+## 0.9.2 (not released yet)
+
+- **A portable platendoos that starts logged in** (patcher). *Portable copy: with my rekordbox login* puts your
+  rekordbox login in the copy, so it no longer asks for it on every new computer. Whoever has the stick can then
+  use your account in it. Untick the option to leave it out; making the copy again unticked takes it off a stick.
+- **The portable copy goes on your rekordbox stick** (patcher). A Mac can now make and run it on exFAT and FAT32,
+  the formats rekordbox's players read, next to your exported music. The Mac patcher and the Windows patcher can
+  both make their copy into the same folder: one stick for both, sharing the login.
+- **A portable copy uses each computer's own audio setup** (patcher). The audio device, its routing and buffer and
+  the window's place are kept per computer. On a computer with rekordbox installed the copy starts with that
+  rekordbox's audio setup, elsewhere with rekordbox's defaults; your other settings travel as before.
+- **Fixed:** a portable copy made with your settings carried two login tokens along although logins weren't
+  copied. Without the login option nothing of the login is in the copy now.
+- **Better keys, and the network's key by default** (betterkey). Keys now come from OpenKeyScan 3, which gets 71.4 %
+  of the GiantSteps key dataset right (the earlier network 67.5 %, rekordbox 56.8 %), and `betterkey_mode` is now
+  `replace`: newly analysed tracks get the network's key. rekordbox's own key detection no longer runs alongside,
+  and the network runs during rekordbox's beat analysis, so the analysis no longer waits at the key step.
+  `betterkey_mode=compare` keeps rekordbox's keys. The key model is now MIT-licensed.
+- **Windows:** the new key model is built and checked against OpenKeyScan's own analyzer, but hasn't run on a real
+  PC yet.
+
 ## 0.9.1 (2026-12-14)
 
 - **Loop a turntable or other input from the DDJ-FLX4** (linein, flx4). On a deck playing an input, LOOP IN / OUT,

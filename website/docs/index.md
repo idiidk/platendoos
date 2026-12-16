@@ -31,7 +31,7 @@ features:
 <!--@/public-->
   - icon: 📈
     title: Better beat grids and keys
-    details: rekordbox's grid combined with the Beat This! beat tracker. A neural key detector gets 67.5 % of a standard key test right, rekordbox 56.8 %.
+    details: rekordbox's grid combined with the Beat This! beat tracker. A neural key detector gets 71.4 % of a standard key test right, rekordbox 56.8 %.
     link: /mods/bettergrid
     linkText: bettergrid
   - icon: ⚡

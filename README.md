@@ -28,7 +28,7 @@ Your own rekordbox is never changed: platendoos runs next to it, and both share 
 ## Highlights
 
 - **Better beat grids and keys.** Every track also goes through the *Beat This!* beat tracker, and a neural key
-  detector gets 67.5 % of the GiantSteps dataset right (rekordbox: 56.8 %).
+  detector gets 71.4 % of the GiantSteps dataset right (rekordbox: 56.8 %).
 - **Stems that stay.** Separated stems are kept, so a track you've played before has them at once. HTDemucs v4
   separates cleaner stems on the GPU. Spotify tracks get stems on the deck too.
 - **Auto cues.** Intro, build, drop, breakdown and outro cues placed from each track's arrangement, then
@@ -56,8 +56,9 @@ Your own rekordbox is never changed: platendoos runs next to it, and both share 
 
 <p align="center"><img src="website/docs/public/img/patcher-ready.webp" alt="The platendoos patcher, ready to install" width="420"></p>
 
-Run the patcher again after a rekordbox update, or to uninstall. It can also make a **portable copy** to take
-along on a USB stick. Step by step: [Installation](https://platendoos.idiidk.nl/getting-started/installation.html).
+Run the patcher again after a rekordbox update, or to uninstall. It can also make a **portable copy** for the
+USB stick your music is on (exFAT or FAT32, Mac and Windows), logged in and ready to play. Step by step:
+[Installation](https://platendoos.idiidk.nl/getting-started/installation.html).
 
 **Needs:** rekordbox 7.2.19, 7.2.20 or 7.3.0 (later versions mostly work: a mod that can't find its way is
 switched off). macOS 13+ on Apple Silicon (Intel Macs in beta), or Windows x64.
@@ -174,5 +175,5 @@ tools/build/fetch_inputs.sh     # the models and Windows tables (kept in a relea
 ## Licence
 
 [CC BY-NC-SA 4.0](LICENSE): share and change it, with credit, for non-commercial use, under the same licence. The
-models and third-party code keep their own licences ([NOTICE.md](NOTICE.md)); the key and genre models are
-non-commercial too.
+models and third-party code keep their own licences ([NOTICE.md](NOTICE.md)); the genre model is non-commercial
+too.

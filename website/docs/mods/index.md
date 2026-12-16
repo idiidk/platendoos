@@ -28,7 +28,7 @@ Windows only.
 |---|---|
 | [analyzer](./analyzer) | Analyses any playlist, Spotify ones too, several tracks at once. |
 | [bettergrid](./bettergrid) | Better beat grids, with the right tempo for the genre. |
-| [betterkey](./betterkey) | A neural key detector: 67.5 % right against rekordbox's 56.8 %. |
+| [betterkey](./betterkey) | A neural key detector: 71.4 % right against rekordbox's 56.8 %. |
 | [quickdeck](./quickdeck) | A new track's waveforms and grid show on the deck while it's analysed. |
 | [parallel](./parallel) | Analyses on three cores instead of one. |
 | [tfpool](./tfpool) | Keeps the beat-detection network loaded between tracks. |

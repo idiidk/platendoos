@@ -23,6 +23,7 @@
 #include "retable.h"
 #include "patcher_gen.h"
 #include "../core/plat.h"
+#include "../core/portable_paths.h"
 #include "../core/rbmod.h"
 #include <stdarg.h>
 #include <filesystem>
@@ -674,17 +675,6 @@ std::string uninstall(const Target& t, const Step& step) {
 namespace {
 
 // What portable.txt says (its presence is what makes the folder portable: platendoos.exe looks for it).
-const char* kPortableNote =
-    "This folder is a portable platendoos, made by the platendoos patcher.\r\n"
-    "\r\n"
-    "Start platendoos.exe. It starts the rekordbox in the rekordbox folder here with the mods, and everything\r\n"
-    "rekordbox and the mods write stays in the data folder here: the library, the settings, the login, the mods'\r\n"
-    "config and caches. A rekordbox installed on the computer keeps its own and never sees this one's. The folder\r\n"
-    "can be renamed or moved, and the drive letter may differ on every computer.\r\n"
-    "\r\n"
-    "This file is what makes it portable: without it, platendoos.exe starts the computer's own rekordbox with that\r\n"
-    "rekordbox's settings. To update the copy, make the portable copy again into this folder: the data stays.\r\n";
-
 // Files of rekordbox's folder a portable copy leaves out: its controller drivers' installers, the runtime's
 // installer and the uninstaller (which would remove the PC's rekordbox), and the FLX4 mapping that an install
 // with the extended mapping kept (written fresh below).
@@ -779,7 +769,7 @@ std::string makePortable(const Target& t, const Options& o, const std::string& f
     };
     if (same(to, dest()) || same(to, from) || same(to, rb))
         return u8(to) + " is where platendoos or rekordbox is installed: choose another folder for the portable copy.";
-    if (fs::exists(to, ec) && !fs::exists(to / L"portable.txt", ec) && !fs::is_empty(to, ec))
+    if (fs::exists(to, ec) && !fs::exists(to / L"portable.txt", ec) && !portableLeftovers(u8(to), u8(from)))
         return u8(to) + " is in the way (a folder that isn't a portable platendoos): choose another folder, or remove it.";
     *made = u8(to);
     if (o.takeData)
@@ -849,12 +839,15 @@ std::string makePortable(const Target& t, const Options& o, const std::string& f
 
     invertedIcon(fs::path(wide(t.app)), to / L"platendoos.ico");  // (rekordbox's window and taskbar icon, as an install's)
     fs::create_directories(to / L"data", ec);
-    if (o.takeData) {
-        err = takeData(*made, step, taken ? 0.66 : 0.92, 0.97);
-        if (!err.empty()) return err;
-    }
-    if (!writeFile(to / L"portable.txt", kPortableNote)) return "portable.txt couldn't be written to " + *made;
-    step("Done: start platendoos.exe in " + *made + ". At its first start rekordbox asks you to log in.", 1);
+    if (o.takeData) err = takeData(*made, o.takeLogin, step, taken ? 0.66 : 0.92, 0.97);
+    else if (o.takeLogin) err = takeLogin(*made, step, 0.95);
+    else leaveLogin(*made, step, 0.95), err = "";
+    if (!err.empty()) return err;
+    std::string note = portableNote();  // (with the line ends Notepad shows)
+    for (size_t i = 0; (i = note.find('\n', i)) != std::string::npos; i += 2) note.insert(i, "\r");
+    if (!writeFile(to / L"portable.txt", note)) return "portable.txt couldn't be written to " + *made;
+    bool loggedIn = portableLoggedIn(*made);
+    step("Done: start platendoos.exe in " + *made + (loggedIn ? "." : ". At its first start rekordbox asks you to log in."), 1);
     return "";
 }
 

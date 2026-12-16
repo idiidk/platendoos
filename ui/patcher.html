@@ -82,7 +82,8 @@
     <div class="card" id="optCard"><h2>Options</h2><div id="options">
       <label class="check" id="optFlx4"><input type="checkbox" data-opt="flx4"> DDJ-FLX4 mapping (decks 3/4 and stems; needs the flx4 mod)</label>
       <label class="check" id="optDesktop"><input type="checkbox" data-opt="desktop"> Desktop shortcut</label>
-      <label class="check" id="optTake" title="Ticked: the portable copy gets a copy of this computer's rekordbox library and settings and the mods' settings, and is on its own from there (rekordbox must be closed while it is made). Logins and music files aren't copied. Unticked: it starts as a fresh rekordbox."><input type="checkbox" data-opt="takeData"> Portable copy: with my library and settings</label>
+      <label class="check" id="optTake" title="Ticked: the portable copy gets a copy of this computer's rekordbox library and settings and the mods' settings, and is on its own from there (rekordbox must be closed while it is made). Music files aren't copied. The audio device and the window's place are kept per computer: elsewhere they start as the rekordbox installed there has them. Unticked: it starts as a fresh rekordbox."><input type="checkbox" data-opt="takeData"> Portable copy: with my library and settings</label>
+      <label class="check" id="optLogin" title="Ticked: the portable copy starts logged in to your rekordbox account, on any computer. The copy then holds that login: anyone who has the drive can use the account in it, so before giving the drive away, make the copy again with this unticked. The streaming services' logins aren't copied. Unticked: the copy holds no login (one it had is taken out) and rekordbox asks you to log in at its next start."><input type="checkbox" data-opt="takeLogin"> Portable copy: with my rekordbox login</label>
     </div></div>
     <div class="card" id="work"><h2>Progress</h2><div class="progress"><div id="bar" style="width:0"></div></div><div id="log"></div></div>
   </div>
@@ -150,6 +151,7 @@
 
     $('optDesktop').classList.toggle('hidden', mac);
     $('optTake').classList.toggle('hidden', !s.canPortable);
+    $('optLogin').classList.toggle('hidden', !s.canPortable);
     document.querySelectorAll('[data-opt]').forEach(function (cb) { cb.checked = !!s[cb.dataset.opt]; cb.disabled = working; });
 
 
@@ -170,7 +172,7 @@
     else if (s.phase === 'done' && portable) { b.className = 'done'; b.innerHTML = 'The portable copy is ready: ' + rbm.esc(s.made) + '<div class="sub">' +
       'Start ' + (mac ? 'platendoos.app' : 'platendoos.exe') + ' in that folder, on this or any other ' + (mac ? 'Mac' : 'PC') + '. It keeps its own rekordbox ' +
       'library, settings and login, and the mods\' settings, in its data folder: rekordbox on the computer isn\'t touched. ' +
-      'The log above says whether it starts with this computer\'s library and settings. At its first start rekordbox asks you to log in.</div>'; }
+      'The log above says whether it starts with this computer\'s library, settings and rekordbox login.</div>'; }
     else if (s.phase === 'done') { b.className = 'done'; b.innerHTML = 'platendoos is installed.' + '<div class="sub">' +
       (mac ? 'Start it as "platendoos" from ~/Applications (or with the button). Your rekordbox library and settings are shared with rekordbox.'
            : 'Start it as "platendoos" from the Start menu (or with the button). Your rekordbox library and settings are shared with rekordbox.') + '</div>'; }

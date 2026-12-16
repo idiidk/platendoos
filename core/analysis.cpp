@@ -398,6 +398,8 @@ extern "C" uint64_t rbm_beat_specialInfo(void* controller, int job, void* const*
     analysisMark(thread, "beat job");
     if (known) audioFromPass(uri);
     if (auto f = service<void (*)(const void*)>("bettergrid.prefetch")) f(thread);
+    if (known)
+        if (auto f = service<void (*)(const void*, const std::string&)>("betterkey.beatJob")) f(thread, uri);
     return RBM_ORIG(beat_specialInfo, uint64_t (*)(void*, int, void* const*))(controller, job, info);
 }
 #if defined(__aarch64__)
