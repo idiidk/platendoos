@@ -9,11 +9,12 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
-#include <initializer_list>
-#include <utility>
 #include <cmath>
+#include <initializer_list>
 #include <mutex>
+#include <numeric>
 #include <string.h>
+#include <utility>
 
 using namespace rbm;
 
@@ -28,22 +29,47 @@ constexpr int kFrame = 512, kHop = 256, kBins = kFrame / 2 + 1, kMels = 96, kPat
 double hzToMel(double f) { return f < 1000 ? f * 3 / 200 : 15 + 27 * std::log(f / 1000) / std::log(6.4); }
 double melToHz(double m) { return m < 15 ? m * 200 / 3 : 1000 * std::exp((m - 15) * std::log(6.4) / 27); }
 
-const std::vector<float>& melBank() {  // [mel][bin]
-    static std::vector<float> fb = [] {
-        std::vector<float> v((size_t)kMels * kBins, 0.f);
+struct MelBand {
+    int lo = 0, hi = 0;
+    std::vector<float> w;
+};
+
+const std::vector<MelBand>& melBands() {
+    static std::vector<MelBand> bands = [] {
+        std::vector<MelBand> v(kMels);
         double top = hzToMel(8000);
         std::vector<double> edge(kMels + 2);
         for (int i = 0; i < kMels + 2; i++) edge[i] = melToHz(top * i / (kMels + 1));
         for (int b = 0; b < kMels; b++) {
             double l = edge[b], c = edge[b + 1], h = edge[b + 2];
+            int lo = kBins, hi = 0;
+            float row[kBins];
             for (int k = 0; k < kBins; k++) {
                 double f = k * 16000.0 / kFrame, w = std::max(0.0, std::min((f - l) / (c - l), (h - f) / (h - c)));
-                v[(size_t)b * kBins + k] = (float)(w * 2 / (h - l));
+                row[k] = (float)(w * 2 / (h - l));
+                if (row[k] > 0.f) {
+                    if (k < lo) lo = k;
+                    hi = k + 1;
+                }
+            }
+            if (lo < hi) {
+                v[b].lo = lo;
+                v[b].hi = hi;
+                v[b].w.assign(row + lo, row + hi);
             }
         }
         return v;
     }();
-    return fb;
+    return bands;
+}
+
+const std::vector<float>& hannWindow() {
+    static std::vector<float> win = [] {
+        std::vector<float> w(kFrame);
+        for (int i = 0; i < kFrame; i++) w[i] = 0.5f - 0.5f * cosf(2 * (float)M_PI * i / kFrame);
+        return w;
+    }();
+    return win;
 }
 
 // A Discogs label ("Electronic---Liquid Funk") -> a broad genre as DJs file them ("Drum & Bass"). Electronic styles
@@ -94,7 +120,6 @@ std::string broad(const char* full) {
 
 std::once_flag g_once;
 bool g_loaded;
-std::mutex g_run;
 }  // namespace
 
 bool modelAvailable() {
@@ -103,9 +128,10 @@ bool modelAvailable() {
 }
 
 bool detect(const std::vector<float>& mono, int rate, Style* out, int maxPatches) {
-    if (!modelAvailable() || rate <= 0) return false;
-    std::vector<float> x = beatthis::resample(mono.data(), mono.size(), rate, 16000);
-    int frames = x.size() >= kFrame ? (int)((x.size() - kFrame) / kHop + 1) : 0;
+    if (!modelAvailable() || rate <= 0 || mono.empty()) return false;
+    long g = std::gcd((long)rate, 16000L);
+    size_t n16 = (size_t)((double)mono.size() * (16000L / g) / ((long)rate / g));
+    int frames = n16 >= kFrame ? (int)((n16 - kFrame) / kHop + 1) : 0;
     if (frames <= kPatch + 32) return false;
     // The patches: one every kPatchHop frames, or a bounded number spread over the middle of the track.
     std::vector<int> starts;
@@ -113,44 +139,70 @@ bool detect(const std::vector<float>& mono, int rate, Style* out, int maxPatches
     if (maxPatches > 0 && (int)starts.size() > maxPatches) {
         size_t lo = starts.size() / 10, span = starts.size() - 2 * lo;
         std::vector<int> pick;
+        pick.reserve(maxPatches);
         for (int k = 0; k < maxPatches; k++) pick.push_back(starts[lo + (size_t)(span * (k + 0.5) / maxPatches)]);
-        starts = pick;
+        starts = std::move(pick);
     }
-    std::vector<char> need((size_t)(frames + 255) / 256, 0);  // the 256-frame blocks the patches cover
-    for (int s : starts)
-        for (int b = s / 256; b <= (s + kPatch - 1) / 256 && b < (int)need.size(); b++) need[b] = 1;
-    // The mel frames.
+    // Merge covered frame intervals [s, s + kPatch) so we only resample and FFT audio that selected patches actually use.
+    struct Span { int f0, f1; size_t melOff; };
+    std::vector<Span> spans;
+    for (int s : starts) {
+        if (!spans.empty() && s <= spans.back().f1)
+            spans.back().f1 = std::max(spans.back().f1, s + kPatch);
+        else
+            spans.push_back({s, s + kPatch, 0});
+    }
+    size_t totalFrames = 0;
+    for (Span& sp : spans) { sp.melOff = totalFrames; totalFrames += (size_t)(sp.f1 - sp.f0); }
+    // Map each patch start frame into dense `mel` storage.
+    std::vector<size_t> patchMelOff(starts.size());
+    for (size_t i = 0, si = 0; i < starts.size(); i++) {
+        while (si + 1 < spans.size() && starts[i] >= spans[si].f1) si++;
+        patchMelOff[i] = spans[si].melOff + (size_t)(starts[i] - spans[si].f0);
+    }
+    // Resample only the needed 16 kHz spans and compute sparse mel frames.
     static dsp::RealFFT fft(9);  // 512
-    std::vector<float> window(kFrame);
-    for (int i = 0; i < kFrame; i++) window[i] = 0.5f - 0.5f * cosf(2 * (float)M_PI * i / kFrame);
-    const std::vector<float>& bank = melBank();
-    std::vector<float> mel((size_t)frames * kMels);
-    plat::parallelFor(need.size(), [&](size_t blk) {
-        if (!need[blk]) return;
-        std::vector<float> buf(kFrame), re(kFrame / 2), im(kFrame / 2), power(kBins);
-        for (int f = (int)blk * 256; f < std::min(frames, (int)blk * 256 + 256); f++) {
-            const float* s = x.data() + (size_t)f * kHop;
-            for (int i = 0; i < kFrame; i++) buf[i] = s[i] * window[i];
-            fft.forward(buf.data(), re.data(), im.data());  // scaled by 2
-            power[0] = re[0] * re[0] / 4, power[kBins - 1] = im[0] * im[0] / 4;
-            for (int k = 1; k < kBins - 1; k++) power[k] = (re[k] * re[k] + im[k] * im[k]) / 4;
-            for (int b = 0; b < kMels; b++) {
-                const float* w = bank.data() + (size_t)b * kBins;
-                double e = 0;
-                for (int k = 0; k < kBins; k++) e += w[k] * power[k];
-                mel[(size_t)f * kMels + b] = (float)std::log10(1 + 10000 * e);
+    const std::vector<float>& window = hannWindow();
+    const std::vector<MelBand>& bands = melBands();
+    std::vector<float> mel(totalFrames * kMels);
+    for (const Span& sp : spans) {
+        size_t s0 = (size_t)sp.f0 * kHop;
+        size_t sLen = (size_t)(sp.f1 - sp.f0 - 1) * kHop + kFrame;
+        std::vector<float> x = beatthis::resampleRange(mono.data(), mono.size(), rate, 16000, s0, sLen);
+        int spFrames = sp.f1 - sp.f0;
+        if (x.size() < sLen) x.resize(sLen, 0.f);
+        const size_t kBlock = 128;
+        size_t nBlk = ((size_t)spFrames + kBlock - 1) / kBlock;
+        plat::parallelFor(nBlk, [&](size_t blk) {
+            float buf[kFrame], re[kFrame / 2], im[kFrame / 2], power[kBins];
+            int fStart = (int)(blk * kBlock), fEnd = std::min(spFrames, (int)((blk + 1) * kBlock));
+            for (int f = fStart; f < fEnd; f++) {
+                const float* s = x.data() + (size_t)f * kHop;
+                for (int i = 0; i < kFrame; i++) buf[i] = s[i] * window[i];
+                fft.forward(buf, re, im);  // scaled by 2
+                power[0] = re[0] * re[0] * 0.25f;
+                power[kBins - 1] = im[0] * im[0] * 0.25f;
+                for (int k = 1; k < kBins - 1; k++) power[k] = (re[k] * re[k] + im[k] * im[k]) * 0.25f;
+                float* dst = mel.data() + (sp.melOff + (size_t)f) * kMels;
+                for (int b = 0; b < kMels; b++) {
+                    const MelBand& mb = bands[b];
+                    float e = 0.f;
+                    const float* w = mb.w.data();
+                    for (int k = mb.lo; k < mb.hi; k++) e += w[k - mb.lo] * power[k];
+                    dst[b] = log10f(1.f + 10000.f * e);
+                }
             }
-        }
-    });
-    // Patches through the model, a batch at a time; the scores averaged.
+        });
+    }
+    // Patches through the model, a batch at a time; the scores averaged. Both Core ML and ORT handle concurrency.
     std::vector<double> sum(400, 0);
     std::vector<float> batch, act;
     for (size_t i = 0; i < starts.size(); i += kBatch) {
         int n = (int)std::min<size_t>(kBatch, starts.size() - i);
         batch.resize((size_t)n * kPatch * kMels);
-        for (int j = 0; j < n; j++) std::copy_n(mel.data() + (size_t)starts[i + j] * kMels, (size_t)kPatch * kMels, batch.data() + (size_t)j * kPatch * kMels);
+        for (int j = 0; j < n; j++)
+            std::copy_n(mel.data() + patchMelOff[i + j] * kMels, (size_t)kPatch * kMels, batch.data() + (size_t)j * kPatch * kMels);
         std::string err;
-        std::lock_guard<std::mutex> l(g_run);
         if (!genres_backend::predict(batch.data(), n, act, &err) || act.size() != (size_t)n * 400) {
             logf("genres: style model failed: %s", err.c_str());
             return false;

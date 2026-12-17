@@ -22,7 +22,7 @@
   .phead button.rbopen:hover { color: var(--fg); border-color: #5a5a5e; }
   .area { display: flex; align-items: center; gap: 9px; height: 28px; padding: 0 10px; border-radius: 6px; color: var(--fg); flex: none; }
   .area svg { width: 16px; height: 16px; flex: none; stroke: var(--fg2); fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-  .area .t { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .area .t { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
   .area .n { color: var(--orange); font-size: 9px; }
   .area:hover:not(.sel) { background: rgba(255,255,255,.06); }
   .area.sel { background: var(--accent); color: #fff; }
@@ -59,8 +59,9 @@
   .row .label { color: var(--fg); }
   .row .help { color: var(--fg2); font-size: 11px; margin-top: 2px; max-width: 480px; }
   .row .ctl { flex: none; display: flex; align-items: center; gap: 8px; max-width: 62%; }
-  .row .reset { color: var(--fg3); font-size: 11px; text-decoration: underline; white-space: nowrap; }
-  .row .reset:hover { color: var(--fg); }
+  .row .reset, .chead .reset { color: var(--fg3); font-size: 11px; text-decoration: underline; white-space: nowrap; cursor: default; }
+  .row .reset:hover, .chead .reset:hover { color: var(--fg); }
+  .chead .mctl { flex: none; display: flex; align-items: center; gap: 8px; }
   .chg { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); margin: 0 0 1px 7px; }
   .rs { font-size: 11px; color: var(--fg3); margin-left: 8px; white-space: nowrap; }
   .rs.wait { color: var(--orange); }
@@ -109,8 +110,8 @@
   .area.pg { height: 24px; padding-left: 35px; color: var(--fg2); font-size: 11.5px; }
   .area.pg.sel { color: #fff; }
   #sub { display: none; }
-  a[data-rbopen], a[data-goto] { color: var(--fg3); font-size: 11px; text-decoration: underline; text-underline-offset: 2px; }
-  a[data-rbopen]:hover, a[data-goto]:hover { color: var(--fg); }
+  a[data-rbopen], a[data-goto], a[data-area-goto] { color: var(--fg3); font-size: 11px; text-decoration: underline; text-underline-offset: 2px; cursor: default; }
+  a[data-rbopen]:hover, a[data-goto]:hover, a[data-area-goto]:hover { color: var(--fg); }
   .phead { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 4px 16px; margin: 0 0 14px; }
   .phead .t { flex: 1; min-width: 0; }
   .phead .kicker { color: var(--fg3); font-size: 11px; margin-top: 16px; }
@@ -121,7 +122,7 @@
   .rb .chead .blurb { font-size: 11px; }
   .rb .chead .title { gap: 0; }
   .rb .rows { border-top: 0; }
-  .rb .chead + .rows, .crumbs + .rows { border-top: 1px solid #333336; }
+  .rb .chead + .rows, .crumbs + .rows, .crumbs + .chead { border-top: 1px solid #333336; }
   .rb .rows > .row.brk { margin-top: 7px; border-top: 1px solid #333336; }
   .rb .row { padding-top: 7px; padding-bottom: 7px; }
   .rb .row > .what { overflow-wrap: break-word; }
@@ -244,7 +245,8 @@
     controller: '<rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M5.5 5.5v5M10.5 5.5v5M4.3 8.6h2.4M9.3 6.8h2.4"/>',
     speed: '<path d="M9 1.5 3.5 9H8l-1 5.5L12.5 7H8z"/>',
     more: '<circle cx="3.5" cy="8" r="1"/><circle cx="8" cy="8" r="1"/><circle cx="12.5" cy="8" r="1"/>',
-    about: '<circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.8M8 12.4v1.8M1.8 8h1.8M12.4 8h1.8M3.6 3.6l1.3 1.3M11.1 11.1l1.3 1.3M3.6 12.4l1.3-1.3M11.1 4.9l1.3-1.3"/>'
+    about: '<circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.8M8 12.4v1.8M1.8 8h1.8M12.4 8h1.8M3.6 3.6l1.3 1.3M11.1 11.1l1.3 1.3M3.6 12.4l1.3-1.3M11.1 4.9l1.3-1.3"/>',
+    changed: '<circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="1.8"/>'
   };
   var RB_ICONS = {  // rekordbox's categories, by its own ids
     Plan: '<rect x="1.8" y="3.5" width="12.4" height="9" rx="1.5"/><path d="M1.8 6.5h12.4M4.3 10h2.5"/>',
@@ -269,14 +271,41 @@
     }).filter(function (a) { return a.pages.length; });
     var rest = state.pages.filter(function (p) { return !known[p.area] && p.area !== 'about'; });
     if (rest.length) list.push({ id: 'more', title: 'More', blurb: 'Mods that name no area.', pages: rest });
-    list.push({ id: 'about', title: 'General', blurb: '', pages: [] });
+    list.push({ id: 'about', title: 'General', blurb: '', pages: state.pages.filter(function (p) { return p.area === 'about'; }) });
     return list;
+  }
+  function queryTokens() { return filter ? filter.split(/\s+/).filter(Boolean) : []; }
+  function allMatch(text) {
+    var toks = queryTokens();
+    if (!toks.length) return true;
+    var low = text.toLowerCase();
+    return toks.every(function (w) { return low.indexOf(w) >= 0; });
+  }
+  function optionText(o) {
+    var parts = [o.label, o.help, o.key, o.line, o.column, o.unit];
+    (o.choices || []).forEach(function (c) { parts.push(c[0], c[1]); });
+    return parts.filter(Boolean).join(' ');
+  }
+  function modText(p) {
+    var parts = [p.title, p.about, p.mod, p.status];
+    (p.actions || []).forEach(function (a) { parts.push(a.label, a.help); });
+    (p.live || []).forEach(function (l) { parts.push(l.label, l.help); });
+    return parts.filter(Boolean).join(' ');
   }
   function matches(p, o) {
     if (!filter) return true;
-    var t = (p.title + ' ' + p.about + ' ' + p.mod).toLowerCase();
-    if (!o) return t.indexOf(filter) >= 0 || p.settings.some(function (x) { return matches(p, x); });
-    return (o.label + ' ' + o.help + ' ' + o.key + ' ' + (o.line || '')).toLowerCase().indexOf(filter) >= 0 || t.indexOf(filter) >= 0;
+    var base = (p.title || '') + ' ' + (p.about || '') + ' ' + (p.mod || '');
+    if (!o) return allMatch(modText(p)) || p.settings.some(function (x) { return matches(p, x); });
+    return allMatch(base + ' ' + optionText(o));
+  }
+  function changedCount() {
+    var n = 0;
+    state.about.forEach(function (o) { if (o.changed) n++; });
+    state.pages.forEach(function (p) {
+      if (p.changed) n++;
+      p.settings.forEach(function (o) { if (o.changed) n++; });
+    });
+    return n;
   }
 
   // ---- rekordbox's own preferences (state.rb) --------------------------------------------------------------------
@@ -633,10 +662,11 @@
     if (!i.step && i.max - i.min <= 1) return Math.round((v - i.min) / (i.max - i.min) * 100) + '%';
     return String(i.step && i.step >= 1 ? Math.round(v) : Math.round(v * 100) / 100);
   }
+  function swAttr(on, dis) { return ' role="switch" aria-checked="' + (on ? 'true' : 'false') + '"' + (dis ? ' aria-disabled="true"' : ' tabindex="0"'); }
   function rbControl(c) {
     var i = c.it, dis = i && i.off ? ' disabled' : '';
     if (c.k === 'text') return '<span class="inl">' + esc(one(i.t)) + '</span>';
-    if (c.k === 'toggle') return '<div class="sw' + (i.on ? ' on' : '') + (i.off ? ' dis' : '') + '"' + itemAttr('toggle', i) + '></div>';
+    if (c.k === 'toggle') return '<div class="sw' + (i.on ? ' on' : '') + (i.off ? ' dis' : '') + '"' + swAttr(i.on, i.off) + itemAttr('toggle', i) + '></div>';
     if (c.k === 'group') {
       // (a narrow window has no room for three long words side by side: a drop-down there)
       var chars = c.opts.reduce(function (n, o) { return n + one(o.t).length; }, 0);
@@ -675,7 +705,7 @@
   }
   function marks(f, key, tips, plan) {  // the "?" of a help text (hover, or click to unfold it) and the paid-plan tag
     var h = '', id = pageKey(f) + '/' + key;
-    if (tips.length) h += '<span class="q' + (open[id] ? ' open' : '') + '" data-tip="' + esc(id) + '" title="' + esc(tips.join('\n\n')) + '">?</span>';
+    if (tips.length) h += '<span class="q' + (open[id] ? ' open' : '') + '" tabindex="0" role="button" aria-expanded="' + (open[id] ? 'true' : 'false') + '" data-tip="' + esc(id) + '" title="' + esc(tips.join('\n\n')) + '">?</span>';
     if (plan) h += '<span class="plan" title="Needs a paid rekordbox plan">plan</span>';
     return h;
   }
@@ -693,7 +723,7 @@
       var pick = row.radio ? itemAttr('radio', row.radio) + (row.radio.off ? ' data-off="1"' : '') : '';
       what = '<div class="what"><div class="label"><span' + pick + '>' + esc(row.label) + '</span>' + marks(f, row.key, row.tips, row.plan) + '</div>' + helps(row.help) + tipText(f, row.key, row.tips) + '</div>';
     } else cls += ' bare';
-    var mark = row.radio ? '<span class="rad' + (row.radio.on ? ' on' : '') + (row.radio.off ? ' dis' : '') + '"' + itemAttr('radio', row.radio) + (row.radio.off ? ' data-off="1"' : '') + '></span>' : '';
+    var mark = row.radio ? '<span class="rad' + (row.radio.on ? ' on' : '') + (row.radio.off ? ' dis' : '') + '" role="radio" aria-checked="' + (row.radio.on ? 'true' : 'false') + '"' + (row.radio.off ? ' aria-disabled="true"' : ' tabindex="0"') + itemAttr('radio', row.radio) + (row.radio.off ? ' data-off="1"' : '') + '></span>' : '';
     return '<div class="' + cls + '">' + mark + what + (row.ctls.length ? '<div class="ctl">' + rbControls(row.ctls) + '</div>' : '') +
       (row.under.length ? '<div class="under">' + rbControls(row.under) + '</div>' : '') + '</div>';
   }
@@ -718,7 +748,7 @@
     });
     return out;
   }
-  function openLink(f, text) { return '<a data-rbopen' + hostAttr(f) + '>' + esc(text) + '</a>'; }
+  function openLink(f, text) { return '<a tabindex="0" role="link" data-rbopen' + hostAttr(f) + '>' + esc(text) + '</a>'; }
   function outRow(f, title, help) {
     return '<div class="row out"><div class="what"><div class="label">' + esc(title) + '</div>' + (help ? '<div class="help">' + esc(help) + '</div>' : '') +
       '<div class="help">Set in rekordbox\'s own Preferences</div></div><div class="ctl"><button data-rbopen>Open in rekordbox</button></div></div>';
@@ -767,7 +797,12 @@
   }
 
   // ---- search in them: the rows that mention the words, under their section and page ------------------------------
-  function has(list) { return list.join(' \u0001 ').replace(/\s+/g, ' ').toLowerCase().indexOf(filter) >= 0; }
+  function has(list, ctx) {
+    var toks = queryTokens();
+    if (!toks.length) return true;
+    var s = ((ctx ? ctx + ' ' : '') + list.join(' ')).replace(/\s+/g, ' ').toLowerCase();
+    return toks.every(function (w) { return s.indexOf(w) >= 0; });
+  }
   function ctlTexts(ctls) {
     var out = [];
     ctls.forEach(function (c) {
@@ -778,48 +813,50 @@
     });
     return out;
   }
-  function rowHit(row) { return has([row.label].concat(row.help, row.tips, ctlTexts(row.ctls), ctlTexts(row.under))); }
-  function hitEntries(entries) {
+  function rowHit(row, ctx) { return has([row.label].concat(row.help, row.tips, ctlTexts(row.ctls), ctlTexts(row.under)), ctx); }
+  function hitEntries(entries, ctx) {
     var out = [], sub = null, subHit = false, subIn = false, groupHit = {};
-    entries.forEach(function (e) { if (e.t === 'row' && e.radio && rowHit(e)) groupHit[parentPath(e.radio.p) + e.radio.r] = true; });
+    entries.forEach(function (e) { if (e.t === 'row' && e.radio && rowHit(e, ctx)) groupHit[parentPath(e.radio.p) + e.radio.r] = true; });
     var take = function (e) { if (sub && !subIn) out.push(sub), subIn = true; out.push(e); };
     entries.forEach(function (e) {
       if (e.t === 'sub') {
         sub = e; subIn = false;
-        subHit = has([e.text].concat(e.help, e.tips));
+        subHit = has([e.text].concat(e.help, e.tips), ctx);
       } else if (e.t === 'row') {
-        if (subHit || (e.radio ? groupHit[parentPath(e.radio.p) + e.radio.r] : rowHit(e))) take(e);
+        if (subHit || (e.radio ? groupHit[parentPath(e.radio.p) + e.radio.r] : rowHit(e, ctx))) take(e);
       } else if (e.t === 'note') {
-        if (subHit || has([e.text])) take(e);
+        if (subHit || has([e.text], ctx)) take(e);
       } else {
-        var all = subHit || has([].concat.apply([], e.heads[0].concat(e.heads[1])).map(function (l) { return l.t; }));
-        var cells = e.cells.map(function (c) { return all ? c : c.filter(rowHit); });
+        var all = subHit || has([].concat.apply([], e.heads[0].concat(e.heads[1])).map(function (l) { return l.t; }), ctx);
+        var cells = e.cells.map(function (c) { return all ? c : c.filter(function (r) { return rowHit(r, ctx); }); });
         if (cells[0].length || cells[1].length) take({ t: 'cols', heads: all ? e.heads : [[], []], cells: cells });
       }
     });
     return out;
   }
-  function rbSearchHtml() {
-    var h = '';
+  function rbSearch() {
+    var h = '', count = 0, multi = queryTokens().length > 1;
     rbCats().forEach(function (c) {
       c.pages.forEach(function (p) {
-        var f = { cat: c, page: p }, group = '';
-        var crumb = '<a data-goto="' + esc(c.id) + '" data-page="' + esc(p.id) + '" title="Go to this page">' + esc(crumbText(f)) + '</a>';
+        var f = { cat: c, page: p }, group = '', pageCtx = multi ? catTitle(c) + ' ' + (p.title || '') : '';
+        var crumb = '<a tabindex="0" role="link" data-goto="' + esc(c.id) + '" data-page="' + esc(p.id) + '" title="Go to this page">' + esc(crumbText(f)) + '</a>';
         var flush = function () { if (group) h += '<div class="card rb"' + hostAttr(f) + '><div class="crumbs">' + crumb + '</div><div class="rows">' + group + '</div></div>'; group = ''; };
         pageModel(f).forEach(function (s) {
-          var titleHit = has([s.title].concat(s.tips, s.blurb));
+          var secCtx = (pageCtx ? pageCtx + ' ' : '') + s.title;
+          var titleHit = has([s.title].concat(s.tips, s.blurb), pageCtx);
           if (s.heading) return;
-          if (s.out) { if (s.title && titleHit) group += outRow(f, s.title, ''); return; }
-          if (s.single) { if (titleHit || rowHit(s.single)) group += rbRow(f, s.single); return; }
-          var entries = titleHit || (s.head && rowHit(s.head)) ? s.entries : hitEntries(s.entries);
+          if (s.out) { if (s.title && titleHit) group += outRow(f, s.title, ''), count++; return; }
+          if (s.single) { if (titleHit || rowHit(s.single, secCtx)) group += rbRow(f, s.single), count++; return; }
+          var entries = titleHit || (s.head && rowHit(s.head, secCtx)) ? s.entries : hitEntries(s.entries, secCtx);
           if (!entries.length && !titleHit) return;
+          count++;
           flush();
           h += rbCard(f, s, entries, false, crumb);
         });
         flush();
       });
     });
-    return h;
+    return { html: h, count: count };
   }
 
   // ---- operating them ----------------------------------------------------------------------------------------------
@@ -900,7 +937,7 @@
         return '<option value="' + esc(c) + '"' + (c === o.value ? ' selected' : '') + '>' + esc(c === '' ? 'None' : c + (items.indexOf(c) < 0 ? ' (not connected)' : '')) + '</option>';
       }).join('') + '</select>';
     }
-    if (o.kind === 'switch') return '<div class="sw' + (o.value !== '0' && o.value !== '' ? ' on' : '') + '"' + k + tip + '></div>';
+    if (o.kind === 'switch') { var on = o.value !== '0' && o.value !== ''; return '<div class="sw' + (on ? ' on' : '') + '"' + swAttr(on, false) + k + tip + '></div>'; }
     if (o.kind === 'choice') {
       var vals = o.choices.slice();
       if (!vals.some(function (c) { return c[0] === o.value; })) vals.push([o.value, o.value]);  // (a value typed into the file that isn't one of them)
@@ -940,7 +977,7 @@
       '<div class="what"><div class="label">' + esc(o.label) + (o.changed ? '<span class="chg" title="Changed from its default (' + esc(o.def === '' ? 'empty' : o.def) + ')"></span>' : '') +
       (o.restart ? '<span class="rs' + (o.pending ? ' wait' : '') + '">' + (o.pending ? 'restart rekordbox to apply' : 'after a restart') + '</span>' : '') + '</div>' +
       (o.help ? '<div class="help">' + esc(o.help) + '</div>' : '') + (why ? '<div class="help why">' + esc(why) + '</div>' : '') + '</div>' +
-      '<div class="ctl">' + (o.changed ? '<span class="reset" data-reset="' + esc(o.key) + '">reset</span>' : '') + control(o) + '</div></div>';
+      '<div class="ctl">' + (o.changed ? '<span class="reset" tabindex="0" role="button" data-reset="' + esc(o.key) + '">reset</span>' : '') + control(o) + '</div></div>';
   }
   // Settings that share lines (line / column): a table, a line per "line", a column per "column".
   function table(opts) {
@@ -963,36 +1000,40 @@
   }
 
   // ---- a mod: a card, or one line when it has nothing to set ---------------------------------------------------
-  function modSwitch(p) { return '<div class="sw' + (p.on ? ' on' : '') + (p.available ? '' : ' dis') + '" data-mod="' + esc(p.mod) + '" title="Switch it on or off (after a restart of rekordbox)"></div>'; }
+  function modSwitch(p) { return '<div class="sw' + (p.on ? ' on' : '') + (p.available ? '' : ' dis') + '"' + swAttr(p.on, !p.available) + ' data-mod="' + esc(p.mod) + '" title="Switch it on or off (after a restart of rekordbox)"></div>'; }
+  function modReset(p) { return p.changed && p.available ? '<span class="reset" tabindex="0" role="button" data-mod-reset="' + esc(p.mod) + '" title="Return this mod switch to its default">reset</span>' : ''; }
   function stateNote(p) { return p.state === 'on' ? '' : '<span class="note' + (p.state === 'pending' || p.state === 'unavailable' ? ' wait' : '') + '">' + esc(p.text) + '</span>'; }
-  function card(p, only) {  // (only: the settings to show, a card on one of rekordbox's pages)
+  function areaCrumb(a) { return '<div class="crumbs"><a tabindex="0" role="link" data-area-goto="' + esc(a.id) + '" title="Go to ' + esc(a.title) + '">platendoos · ' + esc(a.title) + '</a></div>'; }
+  function card(p, only, crumb, flat) {  // (only: the settings to show; crumb: optional header breadcrumb; flat: no folding)
     var shown = only || p.settings.filter(function (o) { return matches(p, o) && (filter || !rbHome(o)); });
     var grid = shown.filter(function (o) { return o.line; }), plain = shown.filter(function (o) { return !o.line; });
-    var main = plain.filter(function (o) { return !o.advanced && !o.debug; });
-    var adv = plain.filter(function (o) { return o.advanced && !o.debug; }), dbg = plain.filter(function (o) { return o.debug; });
+    var main = flat ? plain : plain.filter(function (o) { return !o.advanced && !o.debug; });
+    var adv = flat ? [] : plain.filter(function (o) { return o.advanced && !o.debug; });
+    var dbg = flat ? [] : plain.filter(function (o) { return o.debug; });
     var fold = function (id, title, list) {
       if (!list.length) return '';
       var isOpen = open[p.mod + id] !== undefined ? open[p.mod + id] : !!filter || list.some(function (o) { return o.changed; });
-      return '<div class="more"><div class="fold' + (isOpen ? ' open' : '') + '" data-fold="' + esc(p.mod + id) + '">' + title + ' (' + list.length + ')</div>' +
+      return '<div class="more"><div class="fold' + (isOpen ? ' open' : '') + '" tabindex="0" role="button" aria-expanded="' + (isOpen ? 'true' : 'false') + '" data-fold="' + esc(p.mod + id) + '">' + title + ' (' + list.length + ')</div>' +
         (isOpen ? '<div class="rows">' + list.map(row).join('') + '</div>' : '') + '</div>';
     };
     var lives = (only ? [] : p.live || []).map(function (l) {  // switches whose state lives in the mod (settings::liveSwitch)
       return '<div class="row tog' + (l.why ? ' idle' : '') + '"><div class="what"><div class="label">' + esc(l.label) + '</div>' +
         (l.help ? '<div class="help">' + esc(l.help) + '</div>' : '') + (l.why ? '<div class="help why">' + esc(l.why) + '</div>' : '') + '</div>' +
-        '<div class="ctl"><div class="sw' + (l.on ? ' on' : '') + (l.why ? ' dis' : '') + '" data-live="' + esc(l.id) + '"></div></div></div>';
+        '<div class="ctl"><div class="sw' + (l.on ? ' on' : '') + (l.why ? ' dis' : '') + '"' + swAttr(l.on, !!l.why) + ' data-live="' + esc(l.id) + '"></div></div></div>';
     }).join('');
     var acts = (only ? [] : p.actions).map(function (a) {
       return '<div class="acts"><button data-act="' + esc(a.id) + '">' + esc(a.label) + '</button><span class="help">' + esc(a.help || '') + '</span></div>';
     }).join('');
-    return '<div class="card' + (p.on ? '' : ' off') + '"><div class="chead"><div class="txt"><div class="title">' + esc(p.title) +
-      stateNote(p) + '<span class="tag">' + esc(p.mod) + '</span></div><div class="blurb">' + esc(p.about) + '</div></div>' + modSwitch(p) + '</div>' +
+    var ctl = flat && p.changed ? '<div class="mctl">' + modReset(p) + modSwitch(p) + '</div>' : modSwitch(p);
+    return '<div class="card' + (p.on ? '' : ' off') + '">' + (crumb || '') + '<div class="chead"><div class="txt"><div class="title">' + esc(p.title) +
+      stateNote(p) + '<span class="tag">' + esc(p.mod) + '</span></div><div class="blurb">' + esc(p.about) + '</div></div>' + ctl + '</div>' +
       (grid.length || main.length || lives ? '<div class="rows">' + (grid.length ? table(grid) : '') + main.map(row).join('') + lives + '</div>' : '') +
       (p.status && !only ? '<div class="status">' + esc(p.status) + '</div>' : '') + acts +
       fold(':adv', 'More options', adv) + fold(':dbg', 'Fault-finding', dbg) + '</div>';
   }
-  function slim(p) {
+  function slim(p, showReset) {
     return '<div class="row tog"><div class="what"><div class="label">' + esc(p.title) + ' ' + stateNote(p) + ' <span class="tag">' + esc(p.mod) + '</span></div>' +
-      '<div class="help">' + esc(p.about) + '</div></div><div class="ctl">' + modSwitch(p) + '</div></div>';
+      '<div class="help">' + esc(p.about) + '</div></div><div class="ctl">' + (showReset ? modReset(p) : '') + modSwitch(p) + '</div></div>';
   }
   // A mod that belongs with one of rekordbox's pages (Mod::rekordboxPage, "Audio/Configuration"): its card is shown
   // there, under rekordbox's own settings, and its area has a line that leads to it. Without that page here (prefs
@@ -1004,36 +1045,73 @@
   }
   function homeLine(p, f) {
     return '<div class="row"><div class="what"><div class="label">' + esc(p.title) + ' ' + stateNote(p) + ' <span class="tag">' + esc(p.mod) + '</span></div>' +
-      '<div class="help">' + esc(p.about) + '</div></div><div class="ctl"><a data-goto="' + esc(f.cat.id) + '" data-page="' + esc(f.page.id) + '">' +
+      '<div class="help">' + esc(p.about) + '</div></div><div class="ctl"><a tabindex="0" role="link" data-goto="' + esc(f.cat.id) + '" data-page="' + esc(f.page.id) + '">' +
       esc('In ' + crumbText(f).replace(/^rekordbox · /, 'rekordbox › ').replace(/ · /g, ' › ')) + '</a></div></div>';
   }
+  function hasOpts(p) { return !!(p.settings.length || p.actions.length || (p.live && p.live.length) || p.status); }
   function areaHtml(a) {
     var away = filter ? [] : a.pages.filter(function (p) { return rbHome(p); });
     var pages = a.pages.filter(function (p) { return matches(p) && away.indexOf(p) < 0; });
-    var withOpts = pages.filter(function (p) { return p.settings.length || p.actions.length; });
+    var withOpts = pages.filter(hasOpts);
     var without = pages.filter(function (p) { return withOpts.indexOf(p) < 0; });
-    return withOpts.map(function (p) { return card(p); }).join('') +  // (not map(card): card's second argument)
-      (without.length ? (withOpts.length && !filter ? '<h2>Nothing to set: just on or off</h2>' : '') + '<div class="card slim"><div class="rows">' + without.map(slim).join('') + '</div></div>' : '') +
+    var crumb = filter ? areaCrumb(a) : '';
+    return withOpts.map(function (p) { return card(p, null, crumb); }).join('') +
+      (without.length ? (withOpts.length && !filter ? '<h2>Nothing to set: just on or off</h2>' : '') + '<div class="card slim">' + crumb + '<div class="rows">' + without.map(function (p) { return slim(p); }).join('') + '</div></div>' : '') +
       (away.length ? '<h2>With rekordbox\'s own settings</h2><div class="card slim"><div class="rows">' + away.map(function (p) { return homeLine(p, rbHome(p)); }).join('') + '</div></div>' : '');
+  }
+  function searchArea(a) {
+    var pages = a.pages.filter(function (p) { return matches(p); });
+    var withOpts = pages.filter(hasOpts);
+    var without = pages.filter(function (p) { return withOpts.indexOf(p) < 0; });
+    var crumb = areaCrumb(a), count = withOpts.length + without.length;
+    var h = withOpts.map(function (p) { return card(p, null, crumb); }).join('') +
+      (without.length ? '<div class="card slim">' + crumb + '<div class="rows">' + without.map(function (p) { return slim(p); }).join('') + '</div></div>' : '');
+    if (a.id === 'about') {
+      var about = state.about.filter(function (o) { return matches({ title: 'General', about: '', mod: '', settings: [] }, o); });
+      if (about.length) {
+        count += about.length;
+        h += '<div class="card">' + crumb + '<div class="rows">' + about.map(row).join('') + '</div></div>';
+      }
+    }
+    return { html: h, count: count };
+  }
+  function changedHtml(list) {
+    var n = changedCount(), h = '';
+    list.forEach(function (a) {
+      var crumb = areaCrumb(a), slimList = [];
+      a.pages.forEach(function (p) {
+        var chgOpts = p.settings.filter(function (o) { return o.changed; });
+        if (chgOpts.length) h += card(p, chgOpts, crumb, true);
+        else if (p.changed) slimList.push(p);
+      });
+      if (slimList.length) h += '<div class="card slim">' + crumb + '<div class="rows">' + slimList.map(function (p) { return slim(p, true); }).join('') + '</div></div>';
+      if (a.id === 'about') {
+        var chgAbout = state.about.filter(function (o) { return o.changed; });
+        if (chgAbout.length) h += '<div class="card">' + crumb + '<div class="rows">' + chgAbout.map(row).join('') + '</div></div>';
+      }
+    });
+    return '<h1>Changed</h1><p class="lead">' + (n ? n + (n === 1 ? ' setting or mod differs' : ' settings and mods differ') + ' from default.' : 'All platendoos settings are at their defaults.') + '</p>' +
+      (h || '<div class="empty">Nothing changed from default.</div>');
   }
   function aboutHtml() {
     var own = state.pages.filter(function (p) { return p.area === 'about'; });
     return '<h1>General</h1><p class="lead">What belongs to no one feature. Everything in this window is saved as you change it: ' +
       'settings apply within a few seconds; a feature\'s own switch, and settings that say so, after a restart of rekordbox.</p>' +
-      (state.about.length || own.length ? '<div class="card"><div class="rows">' + state.about.map(row).join('') + own.map(slim).join('') + '</div></div>' : '') +
+      (state.about.length || own.length ? '<div class="card"><div class="rows">' + state.about.map(row).join('') + own.map(function (p) { return slim(p); }).join('') + '</div></div>' : '') +
       '<div class="card"><div class="about"><span class="k">Versions</span><span class="v">' + esc(state.versions) + '</span>' +
       '<span class="k">Mods</span><span class="v">' + esc(state.summary) + '</span></div>' +
-      '<div class="btns"><button data-cmd="log">Open log</button><button data-cmd="config">Open config file</button><button data-cmd="restart">Restart rekordbox</button></div></div>';
+      '<div class="btns"><button data-cmd="log">Open log</button><button data-cmd="config">Open config file</button><button data-cmd="restart"' + (restarting ? ' disabled' : '') + '>' + esc(restartBtnText()) + '</button></div></div>';
   }
   function pageHtml() {
     var list = areas();
     if (filter) {
-      var hits = list.map(function (a) { return a.id === 'about' ? '' : areaHtml(a); }).join('');
-      var about = state.about.filter(function (o) { return matches({ title: 'About', about: '', mod: '', settings: [] }, o); });
-      var own = hits + (about.length ? '<div class="card"><div class="rows">' + about.map(row).join('') + '</div></div>' : ''), theirs = rbSearchHtml();
-      return '<h1>Search</h1><p class="lead">Everything that mentions “' + esc(filter) + '”.</p>' +
-        (own + theirs ? own + (theirs ? '<h2>rekordbox\'s preferences</h2>' + theirs : '') : '<div class="empty">Nothing found.</div>');
+      var own = '', ownCount = 0;
+      list.forEach(function (a) { var r = searchArea(a); own += r.html; ownCount += r.count; });
+      var rb = rbSearch(), total = ownCount + rb.count;
+      return '<h1>Search</h1><p class="lead">' + (total ? total + (total === 1 ? ' match' : ' matches') + ' for “' + esc(filter) + '”.' : 'Everything that mentions “' + esc(filter) + '”.') + '</p>' +
+        (own + rb.html ? own + (rb.html ? '<h2>rekordbox\'s preferences</h2>' + rb.html : '') : '<div class="empty">Nothing found.</div>');
     }
+    if (area === 'changed') return changedHtml(list);
     if (area === 'rb') {
       var f = rbFind(rbCat, rbPage) || rbFind(rbCat, null);
       if (f) { rbPage = f.page.id; return rbPageHtml(f); }
@@ -1047,7 +1125,8 @@
     return '<h1>' + esc(cur.title) + '</h1><p class="lead">' + esc(cur.blurb) + '</p>' + areaHtml(cur);
   }
   function navHtml(cls, attrs, icon, title, tail) {
-    return '<div class="area' + cls + '"' + attrs + '>' + (icon ? '<svg viewBox="0 0 16 16">' + icon + '</svg>' : '') + '<span class="t">' + esc(title) + '</span>' + (tail || '') + '</div>';
+    var sel = cls.indexOf(' sel') >= 0;
+    return '<div class="area' + cls + '" tabindex="0" role="button"' + (sel ? ' aria-current="page"' : '') + attrs + '>' + (icon ? '<svg viewBox="0 0 16 16">' + icon + '</svg>' : '') + '<span class="t">' + esc(title) + '</span>' + (tail || '') + '</div>';
   }
   function rbNav(c, p, cls) {
     var sel = !filter && area === 'rb' && rbCat === c.id && rbPage === p.id;
@@ -1060,6 +1139,7 @@
     try {  // (where this window was last: a convenience of this computer's)
       var was = JSON.parse(localStorage.getItem('prefs.at') || 'null');
       if (was && was.area === 'rb' && rbFind(was.cat, was.page)) { area = 'rb'; rbCat = was.cat; rbPage = was.page; return; }
+      if (was && was.area === 'changed' && changedCount() > 0) { area = 'changed'; return; }
       if (was && was.area && was.area !== 'rb' && areas().some(function (a) { return a.id === was.area; })) { area = was.area; return; }
     } catch (e) {}
     var shows = function (c) { return c.pages.some(function (p) { return p.rows.some(function (r) { return r.items.some(function (i) { return /toggle|combo|slider/.test(i.k); }); }); }); };
@@ -1072,12 +1152,13 @@
     if (!area) firstPage();
     var own = list.map(function (a) {  // (an orange dot: something here waits for a restart)
       var wait = false, sets = a.id === 'about' ? state.about : [];
-      if (a.id === 'about') state.pages.forEach(function (p) { if (p.area === 'about') a.pages = a.pages.concat(p); });
       a.pages.forEach(function (p) { if (p.state === 'pending') wait = true; sets = sets.concat(p.settings); });
       sets.forEach(function (o) { if (o.pending) wait = true; });
       return navHtml(!filter && a.id === area ? ' sel' : '', ' data-area="' + esc(a.id) + '"', a.icon || ICONS[a.id] || ICONS.more, a.title,
         wait ? '<span class="n" title="Something here waits for a restart">●</span>' : '');
     });
+    var chg = changedCount();
+    if (chg > 0) own.push(navHtml(!filter && area === 'changed' ? ' sel' : '', ' data-area="changed"', ICONS.changed, 'Changed (' + chg + ')'));
     var theirs = cats.map(function (c) {
       var here = !filter && area === 'rb' && rbCat === c.id, many = c.pages.length > 1;
       return navHtml(here ? (many ? ' openc' : ' sel') : '', ' data-nav="' + esc(c.id) + '"', RB_ICONS[c.id] || ICONS.more, catTitle(c)) +
@@ -1129,7 +1210,7 @@
     state = s;
     $('restartText').textContent = s.restart || '';
     $('restart').classList.toggle('hidden', !s.restart);
-    if (!s.restart || !s.playing) armed = false;
+    if (!s.playing) armed = false;
     restartLabel();
     rbm.syncRows($('attn'), s.attention || [], function (a) {
       return '<div class="it ' + (a.level === 'problem' ? 'problem' : 'warn') + '"><span class="t">' + esc(a.text) + '</span>' +
@@ -1156,12 +1237,18 @@
   }
   function setValue(key, value) { rbm.send({ cmd: 'set', key: key, value: String(value).trim() }); }
   var armed = false, restarting = false;
+  function restartBtnText() {
+    return restarting ? 'Restarting…' : armed ? 'A deck is playing: restart anyway' : 'Restart rekordbox';
+  }
   function restartLabel() {
-    $('restartNow').textContent = restarting ? 'Restarting…' : armed ? 'A deck is playing: restart anyway' : 'Restart rekordbox';
+    var t = restartBtnText();
+    $('restartNow').textContent = t;
     $('restartNow').disabled = restarting;
+    var btn = $('page').querySelector('button[data-cmd="restart"]');
+    if (btn) { btn.textContent = t; btn.disabled = restarting; }
   }
   function restart() {  // while a deck plays it asks once more first: the music stops
-    if (state && state.playing && !armed) { armed = true; restartLabel(); $('restart').classList.remove('hidden'); $('restartText').textContent = $('restartText').textContent || 'A deck is playing.'; return; }
+    if (state && state.playing && !armed) { armed = true; restartLabel(); return; }
     restarting = true; restartLabel();
     rbm.send({ cmd: 'restart' });
     setTimeout(function () { restarting = false; armed = false; restartLabel(); }, 15000);  // (rekordbox asked something, or didn't quit)
@@ -1181,8 +1268,15 @@
   $('page').addEventListener('click', function (e) {
     var t = e.target, b;
     if (rbClick(e)) return;
+    if (t.dataset.areaGoto) { area = t.dataset.areaGoto; filter = ''; $('search').value = ''; autoArea = false; render(true); $('main').scrollTop = 0; return; }
     if (t.dataset.fold) { open[t.dataset.fold] = !t.classList.contains('open'); render(true); return; }
     if (t.dataset.reset) { if (document.activeElement) document.activeElement.blur(); rbm.send({ cmd: 'unset', key: t.dataset.reset }); return; }
+    if (t.dataset.modReset) {
+      var modP = null;
+      state.pages.forEach(function (p) { if (p.mod === t.dataset.modReset) modP = p; });
+      if (modP && modP.available) rbm.send({ cmd: 'mod', key: modP.mod, value: !modP.on });
+      return;
+    }
     if (t.dataset.mod) { if (!t.classList.contains('dis')) rbm.send({ cmd: 'mod', key: t.dataset.mod, value: !t.classList.contains('on') }); return; }
     if (t.dataset.act) { rbm.send({ cmd: 'action', id: t.dataset.act }); return; }
     if (t.dataset.live) { if (!t.classList.contains('dis')) t.classList.toggle('on'), rbm.send({ cmd: 'live', id: t.dataset.live, on: t.classList.contains('on') }); return; }
@@ -1251,8 +1345,23 @@
     if (e.key === 'Escape' && /INPUT|SELECT/.test(e.target.tagName)) { e.stopPropagation(); e.target.blur(); render(true); }
   });
   $('page').addEventListener('focusout', function () { selectAt = 0; setTimeout(render, 0); });
+  $('search').title = rbm.key('Search settings (⌘F)');
   $('search').addEventListener('input', function () { filter = this.value.trim().toLowerCase(); render(true); $('main').scrollTop = 0; });
   document.addEventListener('keydown', function (e) {
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && (e.key === 'f' || e.key === 'F')) {
+      e.preventDefault();
+      $('search').focus();
+      $('search').select();
+      return;
+    }
+    if (e.key === 'Enter' || e.key === ' ') {
+      var el = e.target;
+      if (el && !/^(INPUT|SELECT|BUTTON|TEXTAREA)$/.test(el.tagName) && el.matches('.sw, .rad, .area, .fold, .q, .reset, a[data-rbopen], a[data-goto], a[data-area-goto]')) {
+        e.preventDefault();
+        el.click();
+        return;
+      }
+    }
     if (e.key !== 'Escape') return;
     if ($('search').value) { $('search').value = ''; filter = ''; render(true); } else rbm.send({ cmd: 'close' });
   });

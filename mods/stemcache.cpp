@@ -61,6 +61,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
@@ -225,12 +226,14 @@ static std::string readFile(const std::string& path) {
 }
 
 // The file a chunk's stems are (or were, before 16-bit keys) in: <dir>/<engine>-<model>-<3|4>/<sha256 of the input>.
+static std::string chunkPathWithHex(const Engine& e, const std::string& model, int stems, const std::string& name) {
+    return dir() + "/" + e.prefix + "-" + model + "-" + std::to_string(stems) + "/" + name;
+}
 static std::string chunkPath(const Engine& e, const std::string& model, int stems, const float* inL, const float* inR) {
     std::vector<float> in((size_t)2 * e.inSamples);  // both channels, hashed as one
     memcpy(in.data(), inL, e.inSamples * sizeof(float));
     memcpy(in.data() + e.inSamples, inR, e.inSamples * sizeof(float));
-    std::string hex = plat::sha256Hex(in.data(), in.size() * sizeof(float));
-    return dir() + "/" + e.prefix + "-" + model + "-" + std::to_string(stems) + "/" + hex;
+    return chunkPathWithHex(e, model, stems, plat::sha256Hex(in.data(), in.size() * sizeof(float)));
 }
 
 // The same, keyed by the input as 16-bit samples ("q" + sha256), which new chunks are stored under. A Spotify
@@ -239,25 +242,39 @@ static std::string chunkPath(const Engine& e, const std::string& model, int stem
 // never matched on Windows. Input already on the 1/32768 grid is taken as such samples (q = y * 32768); any other is
 // rounded the same way (q = x * 32767, x clamped to -1..1 first: overs, common in decoded lossy audio, become -32767,
 // not -32768). Either way both come to the same samples.
-static std::string chunkPath16(const Engine& e, const std::string& model, int stems, const float* inL, const float* inR) {
-    int len = e.inSamples;
+static std::string chunkHash16(int len, const float* inL, const float* inR) {
+    thread_local std::vector<int16_t> q;
+    const size_t total = (size_t)2 * len;
+    q.resize(total);
     bool grid = true;
-    for (const float* ch : {inL, inR})
-        for (int i = 0; i < len && grid; i++) {
-            float v = ch[i] * 32768.f;
-            grid = v == std::nearbyint(v) && std::fabs(v) <= 32768.f;
-        }
-    std::vector<int16_t> q((size_t)2 * len);
-    for (int c = 0; c < 2; c++) {
+    for (int c = 0; c < 2 && grid; c++) {
         const float* ch = c ? inR : inL;
+        int16_t* dst = q.data() + (size_t)c * len;
         for (int i = 0; i < len; i++) {
-            float v = grid ? ch[i] * 32768.f : std::nearbyint(std::max(-1.f, std::min(1.f, ch[i])) * 32767.f);
-            q[(size_t)c * len + i] = (int16_t)std::max(-32768.f, std::min(32767.f, v));
+            float v = ch[i] * 32768.f;
+            if (v != std::nearbyint(v) || !(std::fabs(v) <= 32768.f)) {
+                grid = false;
+                break;
+            }
+            dst[i] = (int16_t)std::max(-32768.f, std::min(32767.f, v));
         }
     }
-    std::string hex = plat::sha256Hex(q.data(), q.size() * sizeof(int16_t));
-    return dir() + "/" + e.prefix + "-" + model + "-" + std::to_string(stems) + "/q" + hex;
+    if (!grid) {
+        for (int c = 0; c < 2; c++) {
+            const float* ch = c ? inR : inL;
+            int16_t* dst = q.data() + (size_t)c * len;
+            for (int i = 0; i < len; i++) {
+                float v = std::nearbyint(std::max(-1.f, std::min(1.f, ch[i])) * 32767.f);
+                dst[i] = (int16_t)std::max(-32768.f, std::min(32767.f, v));
+            }
+        }
+    }
+    return "q" + plat::sha256Hex(q.data(), total * sizeof(int16_t));
 }
+static std::string chunkPath16(const Engine& e, const std::string& model, int stems, const float* inL, const float* inR) {
+    return chunkPathWithHex(e, model, stems, chunkHash16(e.inSamples, inL, inR));
+}
+static std::atomic<bool> g_hasLegacy{true};  // cleared once prune() sees zero legacy (non-"q") chunk files on disk
 
 // ---- the cache folder on a slow drive, and what waits for it ---------------------------------
 
@@ -279,7 +296,8 @@ static std::string relOf(const std::string& path) {
 // up to date by whoever adds or removes one. Until the folder has been listed a chunk is looked for on the drive.
 static std::mutex g_namesLock;
 static std::unordered_map<std::string, long long> g_names;
-static bool g_namesKnown;                                          // the folder has been listed (g_namesLock)
+static std::atomic<bool> g_namesKnown{false};                      // the folder has been listed (written under g_namesLock)
+static std::atomic<double> g_lastPruneWalk{0};                     // when prune() last walked g_dir (now())
 static std::vector<std::pair<std::string, long long>> g_namesNew;  // added since the listing that is under way began
 static std::vector<std::string> g_toTouch;                         // chunks whose "last used" is to be written (mover)
 static void noteName(const std::string& rel) {
@@ -556,6 +574,9 @@ static bool moveChunk(const std::string& rel) {
     return true;
 }
 
+static bool chunkFolder(const std::string& name);
+static bool chunkFile(const std::string& name);
+
 // One thread moves the staged chunks, one after the other, and writes the "last used" times of chunks that were served.
 static void moverMain() {
     plat::lowPriorityThread();
@@ -571,18 +592,22 @@ static void moverMain() {
         std::vector<std::pair<std::string, long long>> staged;
         long long bytes = 0;
         std::error_code ec;
-        if (g_stagedFiles > 0 || first || g_staging)
+        if (g_stagedFiles > 0 || first)
             for (fs::directory_iterator sub(plat::fsPath(g_stage), ec), end; !ec && sub != end; sub.increment(ec)) {
                 std::error_code ec2;
                 if (!sub->is_directory(ec2)) continue;
                 std::string folder = plat::utf8(sub->path().filename());
+                if (!chunkFolder(folder)) continue;
                 for (fs::directory_iterator f(sub->path(), ec2), end2; !ec2 && f != end2; f.increment(ec2)) {
                     std::string name = plat::utf8(f->path().filename());
                     std::error_code ec3;
+                    // Skip AppleDouble (._*), .DS_Store, and any hidden/non-chunk files.
+                    if (name.empty() || name[0] == '.') continue;
                     if (name.find(".tmp") != std::string::npos) {
                         if (first) fs::remove(f->path(), ec3);
                         continue;
                     }
+                    if (!chunkFile(name) || !f->is_regular_file(ec3)) continue;
                     long long size = (long long)f->file_size(ec3);
                     if (ec3) continue;
                     staged.push_back({folder + "/" + name, size});
@@ -694,6 +719,7 @@ static bool wasSeparated(const std::string& uri);
 static std::atomic<int> g_onDemand{0};
 static std::atomic<bool> g_logChunks{false};  // stemcache_log
 static std::mutex g_wantLock;            // g_wanted, g_runUri
+static std::condition_variable g_wantCv;
 static std::set<std::string> g_wanted;   // tracks whose stems were asked for, while they are on a deck
 static std::string g_runUri;             // the track the stems window's run is separating
 static std::atomic<int> g_held;          // separations waiting to be asked for
@@ -728,6 +754,7 @@ static void wantStems(const std::string& uri, const char* why) {
         std::lock_guard<std::mutex> l(g_wantLock);
         if (!g_wanted.insert(uri).second) return;
     }
+    g_wantCv.notify_all();
     if (g_onDemand) logf("stemcache: stems of %s asked for (%s)%s", uri.c_str(), why, g_held > 0 ? ": separating" : "");
 }
 // Waits while nobody has asked for the track's stems (separator thread). (Functions of their own, not inlined: the
@@ -738,8 +765,12 @@ RBM_NOINLINE static void waitForStems(const std::string& uri) {
     if (!thread) return;  // (not a thread rekordbox can tell to stop: no waiting on it)
     g_held++;
     logf("stemcache: the rest of %s is separated when a stem control is used (stemcache_ondemand)", uri.c_str());
-    while (!at<bool (*)(void*)>(A_threadShouldExit)(thread) && g_onDemand && g_on && !isWanted(uri))
-        std::this_thread::sleep_for(std::chrono::milliseconds(15));
+    std::unique_lock<std::mutex> l(g_wantLock);
+    while (!at<bool (*)(void*)>(A_threadShouldExit)(thread) && g_onDemand && g_on &&
+           uri != g_runUri && g_wanted.count(uri) == 0) {
+        g_wantCv.wait_for(l, std::chrono::milliseconds(100));
+    }
+    l.unlock();
     g_held--;
 }
 // After a chunk was separated.
@@ -928,14 +959,15 @@ struct LazyEngine {
 static LazyEngine g_lazy[2];
 static std::atomic<bool> g_ownEngine{false};  // test command "ownengine 1": chunks go to rekordbox's engine, HTDemucs or not
 static std::recursive_mutex g_lazyLock;  // g_lazy, g_standIns
-static std::set<void*> g_standIns;
+static std::unordered_map<void*, std::shared_ptr<StandIn>> g_standIns;
 static bool betterExpected() {
     auto f = service<bool (*)()>("betterstems.expected");
     return f && f();
 }
-static StandIn* standIn(void* handle) {
+static std::shared_ptr<StandIn> standIn(void* handle) {
     std::lock_guard<std::recursive_mutex> l(g_lazyLock);
-    return g_standIns.count(handle) ? (StandIn*)handle : nullptr;
+    auto it = g_standIns.find(handle);
+    return it != g_standIns.end() ? it->second : nullptr;
 }
 // The engine's own Initialize, if it was held back (any thread; once).
 static void engineNeeded(int E) {
@@ -949,10 +981,11 @@ static void engineNeeded(int E) {
 }
 // The engine's own handle for a separation (its PreOperation's), null if it gives none.
 static void* engineHandle(int E, void* handle) {
-    StandIn* s = standIn(handle);
+    auto s = standIn(handle);
     if (!s) return handle;
     engineNeeded(E);
     std::lock_guard<std::recursive_mutex> l(g_lazyLock);
+    if (!g_standIns.count(handle)) return nullptr;  // postWrapper retired it meanwhile
     if (!s->real && !g_engines[E].pre(&s->real, s->samples, s->parallel)) s->real = nullptr;
     return s->real;
 }
@@ -973,27 +1006,48 @@ static uintptr_t finalizeWrapper() {
 }
 template <int E>
 static bool isInitializedWrapper() {
+    bool (*initFn)() = nullptr;
     {
         std::lock_guard<std::recursive_mutex> l(g_lazyLock);
         if (g_lazy[E].held && !g_lazy[E].real) return true;
+        initFn = g_lazy[E].isInitialized;
     }
-    return g_lazy[E].isInitialized && g_lazy[E].isInitialized();
+    return initFn && initFn();
 }
 template <int E>
 static uintptr_t postWrapper(void* handle) {
-    StandIn* s = standIn(handle);
-    if (!s) return g_lazy[E].post ? g_lazy[E].post(handle) : 0;
-    uintptr_t result = s->real && g_lazy[E].post ? g_lazy[E].post(s->real) : 1;
-    std::lock_guard<std::recursive_mutex> l(g_lazyLock);
-    g_standIns.erase(handle);
-    delete s;
-    return result;
+    std::shared_ptr<StandIn> s;
+    void* real = nullptr;
+    uintptr_t (*postFn)(void*) = nullptr;
+    {
+        std::lock_guard<std::recursive_mutex> l(g_lazyLock);
+        postFn = g_lazy[E].post;
+        auto it = g_standIns.find(handle);
+        if (it != g_standIns.end()) {
+            s = std::move(it->second);
+            real = s->real;
+            g_standIns.erase(it);
+        }
+    }
+    if (!s) return postFn ? postFn(handle) : 0;
+    return real && postFn ? postFn(real) : 1;
 }
 template <int E>
 static uintptr_t cancelWrapper(void* handle) {
-    StandIn* s = standIn(handle);
-    if (!s) return g_lazy[E].cancel ? g_lazy[E].cancel(handle) : 0;
-    return s->real && g_lazy[E].cancel ? g_lazy[E].cancel(s->real) : 1;
+    std::shared_ptr<StandIn> s;
+    void* real = nullptr;
+    uintptr_t (*cancelFn)(void*) = nullptr;
+    {
+        std::lock_guard<std::recursive_mutex> l(g_lazyLock);
+        cancelFn = g_lazy[E].cancel;
+        auto it = g_standIns.find(handle);
+        if (it != g_standIns.end()) {
+            s = it->second;
+            real = s->real;
+        }
+    }
+    if (!s) return cancelFn ? cancelFn(handle) : 0;
+    return real && cancelFn ? cancelFn(real) : 1;
 }
 // (Windows: 0x145e029e0 in 7.2.19, the same rows; tools/win/verify/stems.out.json)
 static const Addr A_libraries{"__ZN6rbxfrm9audiopart16AudioPartLibrary9s_libraryE"};
@@ -1496,25 +1550,27 @@ RBM_NOINLINE static void quickAtPlayhead() {
             if (++skipped > 3) return;
             continue;
         }
-        // One run of the model, and its four sources in the engine's order (as separateBetter).
+        // One run of the model, writing straight into q->planes in the engine's slot order (inst, vocals, drums, bass).
         if (exiting()) return;
-        std::vector<float> sources((size_t)8 * len);
-        float* src[8];
-        for (int i = 0; i < 8; i++) src[i] = sources.data() + (size_t)i * len;
+        q->planes.resize((size_t)8 * len);
+        float* base = q->planes.data();
+        // betterSeparate outputs: [0..1] drums, [2..3] bass, [4..5] other, [6..7] vocals.
+        float* src[8] = {
+            base + (size_t)4 * len, base + (size_t)5 * len,  // drums -> planes 4, 5
+            base + (size_t)6 * len, base + (size_t)7 * len,  // bass  -> planes 6, 7
+            base + (size_t)0 * len, base + (size_t)1 * len,  // other -> planes 0, 1 (inst)
+            base + (size_t)2 * len, base + (size_t)3 * len,  // vocals-> planes 2, 3
+        };
         op.busy = true;
         bool ok = betterSeparate(inL, inR, len, src);
         op.busy = false;
         if (!ok) return failed("HTDemucs didn't separate it");
         if (exiting()) return;
-        q->planes.assign((size_t)8 * len, 0.f);
-        for (int c = 0; c < 2; c++) {
-            const float *drums = src[c], *bass = src[2 + c], *other = src[4 + c], *vocals = src[6 + c];
-            float* out = q->planes.data();
-            for (int i = 0; i < len; i++) {
-                out[(size_t)c * len + i] = other[i] + (op.stems == 3 ? bass[i] : 0);
-                out[(size_t)(2 + c) * len + i] = vocals[i];
-                out[(size_t)(4 + c) * len + i] = drums[i];
-                out[(size_t)(6 + c) * len + i] = bass[i];
+        if (op.stems == 3) {
+            for (int c = 0; c < 2; c++) {
+                float* inst = base + (size_t)c * len;
+                const float* bass = base + (size_t)(6 + c) * len;
+                for (int i = 0; i < len; i++) inst[i] += bass[i];
             }
         }
         // The seams with the windows beside it: over a fade's length this window becomes the other one, whose
@@ -1714,9 +1770,20 @@ static bool opWrapper(void* handle, int chunk, float* inL, float* inR, float* o0
         inMemory = g_keep == kKeepNone || !(isRunTrack(uri) || wasSeparated(uri));
     }
     bool cached = g_on && dirReady();  // (a folder that isn't there or doesn't answer: separated as without the cache)
-    std::string path = cached || inMemory ? chunkPath16(e, model, stems, inL, inR) : "";
-    if ((inMemory && memLoad(relOf(path), e.outSamples, out, n)) ||
-        (cached && (load(path, e.outSamples, out, n) || load(chunkPath(e, model, stems, inL, inR), e.outSamples, out, n)))) {
+    std::string hex16 = cached || inMemory ? chunkHash16(e.inSamples, inL, inR) : "";
+    std::string path = hex16.empty() ? "" : chunkPathWithHex(e, model, stems, hex16);
+    bool tryLegacy = cached && g_hasLegacy.load(std::memory_order_relaxed);
+    auto tryHit = [&](const std::string& mdl, const std::string& p) {
+        return (inMemory && memLoad(relOf(p), e.outSamples, out, n)) ||
+               (cached && (load(p, e.outSamples, out, n) || (tryLegacy && load(chunkPath(e, mdl, stems, inL, inR), e.outSamples, out, n))));
+    };
+    bool hit = !hex16.empty() && tryHit(model, path);
+    if (!hit && wide && !hex16.empty()) {
+        std::string narrowModel = betterVersion();
+        std::string narrowPath = chunkPathWithHex(e, narrowModel, stems, hex16);
+        hit = tryHit(narrowModel, narrowPath);
+    }
+    if (hit) {
         g_hits++;
         noteChunk(handle, true, false);
         if (g_logChunks) logf("stemcache: chunk %d from the cache", chunk);
@@ -1732,8 +1799,8 @@ static bool opWrapper(void* handle, int chunk, float* inL, float* inR, float* o0
         viaBetter = widened ? separateBetter(e, wideL.data(), wideR.data(), (int)wideL.size(), ctx, out, n)
                             : separateBetter(e, inL, inR, e.inSamples, (e.inSamples - e.outSamples) / 2, out, n);
     }
-    // (separated with rekordbox's context after all: under the key of such stems)
-    if (viaBetter && wide && !widened && (cached || inMemory)) path = chunkPath16(e, betterVersion(), stems, inL, inR);
+    // (separated with rekordbox's context after all: under the key of such stems, reusing hex16)
+    if (viaBetter && wide && !widened && !hex16.empty()) path = chunkPathWithHex(e, betterVersion(), stems, hex16);
     if (!viaBetter && !engineOp(E, K, handle, chunk, inL, inR, o0L, o0R, o1L, o1R, o2L, o2R, o3L, o3R)) return false;
     if (g_logChunks)
         logf("stemcache: [%.3f] chunk %d separated in %.2f s (%s)", wallClock(), chunk, now() - began,
@@ -1812,8 +1879,9 @@ static bool preWrapper(void** handle, unsigned samples, bool parallel) {
         std::lock_guard<std::recursive_mutex> l(g_lazyLock);
         bool held = g_lazy[E].held && !g_lazy[E].real;
         if (held && handle && better) {
-            *handle = new StandIn{E, samples, parallel};
-            g_standIns.insert(*handle);
+            auto sp = std::make_shared<StandIn>(StandIn{E, samples, parallel});
+            *handle = sp.get();
+            g_standIns[*handle] = std::move(sp);
             ok = true;
         } else {
             if (held) engineNeeded(E);
@@ -1893,6 +1961,9 @@ static void prune() {
     struct Done { ~Done() { pruning = false; } } done;
     if (!dirReady()) return;  // (not there, or it doesn't answer: the watcher says which)
     double maxGb = opt::maxGb.number();
+    double maxBytes = maxGb > 0 ? maxGb * 1e9 : 0;
+    bool overLimit = maxBytes > 0 && (double)g_bytes.load() > maxBytes;
+    if (g_namesKnown.load(std::memory_order_relaxed) && !overLimit && now() - g_lastPruneWalk.load() < 1800.0) return;
     std::string root = dir();
     namespace fs = std::filesystem;
     struct F { std::string path; fs::file_time_type used; long long size; };
@@ -1908,7 +1979,7 @@ static void prune() {
     }
     auto clockNow = fs::file_time_type::clock::now();
     long long timeNow = (long long)time(nullptr);
-    bool whole = true;
+    bool whole = true, anyLegacy = false;
     for (fs::directory_iterator sub(plat::fsPath(root), ec), end; !ec && sub != end; sub.increment(ec)) {
         std::string folder = plat::utf8(sub->path().filename());
         if (!chunkFolder(folder) || !sub->is_directory(ec)) continue;
@@ -1922,8 +1993,10 @@ static void prune() {
             if (ec3) continue;
             files.push_back({plat::utf8(f->path()), used, size});
             total += size;
-            if (name.find(".tmp") == std::string::npos)
+            if (name.find(".tmp") == std::string::npos) {
+                if (!name.empty() && name[0] != 'q') anyLegacy = true;
                 names[folder + "/" + name] = timeNow - (long long)std::chrono::duration_cast<std::chrono::seconds>(clockNow - used).count();
+            }
         }
         whole = whole && !ec2;
     }
@@ -1932,8 +2005,10 @@ static void prune() {
         std::lock_guard<std::mutex> l(g_namesLock);
         for (const auto& added : g_namesNew) names[added.first] = added.second;
         g_names.swap(names);
-        g_namesKnown = true;
+        g_hasLegacy.store(anyLegacy, std::memory_order_relaxed);
+        g_namesKnown.store(true, std::memory_order_relaxed);
     }
+    g_lastPruneWalk = now();
     g_bytes = total;
     if (maxGb <= 0 || total <= maxGb * 1e9) return;
     std::sort(files.begin(), files.end(), [](const F& a, const F& b) { return a.used < b.used; });
@@ -2277,6 +2352,7 @@ static void stepPrep() {
             std::lock_guard<std::mutex> l(g_wantLock);
             g_runUri = it.uri;  // (before its separation starts: its chunks are the run's from the first one)
         }
+        g_wantCv.notify_all();
         if (onADeck(it.uri)) {
             it.state = stemcache::State::Separating;
             g_prep.cur = i;
@@ -2445,6 +2521,8 @@ static void watchMain() {
     std::string made;  // the folder last made
     std::string listed, judged;  // the folder g_names is of; the one g_external was judged for
     bool first = true, counted = false;
+    bool portable = !plat::portableDir().empty();
+    bool stageExternal = plat::externalVolume(g_stage);
     for (;;) {
         parkIfQuitting();
         std::string d = dir();
@@ -2461,26 +2539,41 @@ static void watchMain() {
             listed = d, judged.clear(), counted = false;
             std::lock_guard<std::mutex> l(g_namesLock);
             g_names.clear();
-            g_namesKnown = false;
+            g_namesKnown.store(false, std::memory_order_relaxed);
+            g_lastPruneWalk = 0;
+            g_hasLegacy.store(true, std::memory_order_relaxed);
         }
-        if (!gone && d != judged) judged = d, g_external = plat::externalVolume(d);
+        if (!gone && d != judged) {
+            judged = d;
+            g_external = plat::externalVolume(d);
+            stageExternal = plat::externalVolume(g_stage);
+        }
+        // On external/portable drives, lower default free-space guardrail to 1 GB so 16-32 GB DJ sticks work
+        // unless the user explicitly set stemcache_min_free_gb.
+        double dirMinFreeGb = opt::minFreeGb.number();
+        if (!opt::minFreeGb.isSet() && (g_external.load() || portable)) dirMinFreeGb = std::min(dirMinFreeGb, 1.0);
+        double stageMinFreeGb = opt::minFreeGb.number();
+        if (!opt::minFreeGb.isSet() && (stageExternal || portable)) stageMinFreeGb = std::min(stageMinFreeGb, 1.0);
         {
             std::string mode = opt::staging.text();
-            bool staging = mode == "0" ? false : mode == "1" ? true : judged == d ? g_external.load() : g_staging.load();
+            // Do not stage to g_stage in auto mode if g_stage is itself on an external volume (portable USB mode).
+            bool staging = mode == "0" ? false : mode == "1" ? true : judged == d ? (g_external.load() && !stageExternal) : g_staging.load();
             if (staging) {
                 std::error_code ec;
                 std::filesystem::create_directories(plat::fsPath(g_stage), ec);
                 uint64_t stageFree = plat::diskFree(g_stage);
-                g_stageFull = stageFree && (double)stageFree < opt::minFreeGb.number() * 1e9;
+                g_stageFull = stageFree && (double)stageFree < stageMinFreeGb * 1e9;
             }
             if (g_staging.exchange(staging) != staging)
                 logf(staging ? "stemcache: new stems go to %s first and move to the cache folder in the background (%s)"
                              : "stemcache: new stems go straight into the cache folder%.0s (%s)",
-                     g_stage.c_str(), mode == "auto" ? (staging ? "the cache folder is on an external drive" : "the cache folder is on an internal disk")
+                     g_stage.c_str(), mode == "auto" ? (staging ? "the cache folder is on an external drive"
+                                                                : stageExternal ? "the staging folder is on an external drive too"
+                                                                                : "the cache folder is on an internal disk")
                                                      : ("stemcache_staging=" + mode).c_str());
         }
         syncSeparated(d, !gone && fi.isDir);
-        bool full = gone || (freeBytes && (double)freeBytes < opt::minFreeGb.number() * 1e9);
+        bool full = gone || (freeBytes && (double)freeBytes < dirMinFreeGb * 1e9);
         if (first ? full : (full != g_diskFull || gone != g_dirGone))
             logf("stemcache: %s", gone ? "the cache folder is not there (drive not connected?): not storing stems"
                                       : full ? "the disk is nearly full: not storing new stems" : "storing stems again");
@@ -2524,7 +2617,8 @@ static int g_loggedHits, g_loggedMisses;
 static void tick() {
     double t = now();
     g_spotify = opt::spotify.integer() != 0;
-    g_onDemand = opt::ondemand.integer();
+    int prevOnDemand = g_onDemand.exchange(opt::ondemand.integer());
+    if (prevOnDemand && !g_onDemand) g_wantCv.notify_all();
     g_quick = opt::quick.integer() != 0;
     followStemControls();
     g_logChunks = opt::log.integer() != 0;
@@ -2609,10 +2703,13 @@ static void tick() {
     if (dirHung() && !g_hungSaid.exchange(true))
         logf("stemcache: the cache folder %s doesn't answer (drive hung?): treated as not there", dir().c_str());
     if (t > g_pruneAt) {
+        double maxGb = opt::maxGb.number();
+        bool overLimit = maxGb > 0 && (double)g_bytes.load() > maxGb * 1e9;
+        bool needWalk = !g_namesKnown.load(std::memory_order_relaxed) || overLimit || (t - g_lastPruneWalk.load() >= 1800.0);
         // (an external drive: its whole listing is read less often, and not while a deck or an analysis reads from it)
-        bool wait = g_external && !slowdrive::quiet();
+        bool wait = needWalk && g_external && !slowdrive::quiet();
         g_pruneAt = t + (wait ? 5 : g_external ? 600 : 60);
-        if (dirReady() && !wait) plat::background([] { prune(); });  // (one at a time: prune's own guard)
+        if (needWalk && dirReady() && !wait) plat::background([] { prune(); });  // (one at a time: prune's own guard)
     }
 }
 
@@ -2621,10 +2718,12 @@ static void tick() {
 static bool provideCached(const float* inL, const float* inR, int inSamples, float* const out[8]) {
     const Engine& e = g_engines[0];
     if (!g_on || !inL || !inR || inSamples != e.inSamples || !betterActive()) return false;
-    std::string model = betterVersion(), path = chunkPath16(e, model, 4, inL, inR), wide = chunkPath16(e, model + kWideTag, 4, inL, inR);
+    std::string model = betterVersion(), hex16 = chunkHash16(e.inSamples, inL, inR);
+    std::string path = chunkPathWithHex(e, model, 4, hex16), wide = chunkPathWithHex(e, model + kWideTag, 4, hex16);
     if (memLoad(relOf(wide), e.outSamples, out, 8) || (dirReady() && load(wide, e.outSamples, out, 8))) return true;  // (a deck's, kWideTag)
+    bool tryLegacy = dirReady() && g_hasLegacy.load(std::memory_order_relaxed);
     return memLoad(relOf(path), e.outSamples, out, 8) ||
-           (dirReady() && (load(path, e.outSamples, out, 8) || load(chunkPath(e, model, 4, inL, inR), e.outSamples, out, 8)));
+           (dirReady() && (load(path, e.outSamples, out, 8) || (tryLegacy && load(chunkPath(e, model, 4, inL, inR), e.outSamples, out, 8))));
 }
 RBM_PROVIDE("stemcache", "stemcache.cached", provideCached, &g_on);
 // ...and stores a chunk another mod separated with betterstems' model in the same layout (autocue), so a deck gets it

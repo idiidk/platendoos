@@ -27,10 +27,14 @@ void RealFFT::forward(const float* in, float* re, float* im) const {
     vDSP_fft_zrip(impl->setup, &z, 1, impl->log2n, kFFTDirection_Forward);
 }
 void RealFFT::inverse(const float* re, const float* im, float* out) const {
-    std::vector<float> r(re, re + impl->n / 2), i(im, im + impl->n / 2);
+    size_t half = (size_t)impl->n / 2;
+    thread_local std::vector<float> r, i;
+    if (r.size() < half) r.resize(half), i.resize(half);
+    memcpy(r.data(), re, half * sizeof(float));
+    memcpy(i.data(), im, half * sizeof(float));
     DSPSplitComplex z = {r.data(), i.data()};
     vDSP_fft_zrip(impl->setup, &z, 1, impl->log2n, kFFTDirection_Inverse);
-    vDSP_ztoc(&z, 1, (DSPComplex*)out, 2, impl->n / 2);
+    vDSP_ztoc(&z, 1, (DSPComplex*)out, 2, half);
 }
 
 void biquad(const float* a, const float b[5], float* c, size_t n) { vDSP_deq22(a, 1, b, c, 1, n); }

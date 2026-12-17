@@ -74,10 +74,13 @@ static std::unordered_map<std::string, int, SvHash, std::equal_to<>> g_rank;
 // A rank that changes during a sort makes the comparator inconsistent (rekordbox's sort can then run past the list).
 // rekordbox sorts on the main thread, so new ranks go into the map there, between sorts; the notes (text, other mods)
 // are set at once.
-static void putRanks(std::vector<std::pair<std::string, int>> v) {
-    auto put = [v = std::move(v)] {
+static void putRanks(std::vector<std::pair<std::string, int>> v, bool onlyIfMissing = false) {
+    auto put = [v = std::move(v), onlyIfMissing] {
         std::lock_guard<std::mutex> l(g_rankLock);
-        for (auto& [uri, rank] : v) g_rank[uri] = rank;
+        for (auto& [uri, rank] : v) {
+            if (onlyIfMissing) g_rank.emplace(uri, rank);
+            else g_rank[uri] = rank;
+        }
     };
     if (plat::isMainThread()) put();
     else plat::onMain(std::move(put));
@@ -100,13 +103,14 @@ static int keyIndex(const char* name) {
     return -1;
 }
 
-// Earlier results, from the CSV (later lines win).
+// Earlier results, from the CSV (later lines win; parsed off the main thread so startup doesn't stall).
 static void loadResults() {
     FILE* f = plat::openFile(csvPath(), "r");
     if (!f) return;
+    struct Row { int k = -1; float prob = 0; std::string rb; };
+    std::unordered_map<std::string, Row> rows;
     char line[4096];
     int n = 0;
-    std::vector<std::pair<std::string, int>> ranks;  // (one trip to the main thread)
     while (fgets(line, sizeof line, f)) {
         char rb[16], cnn[16];
         float prob;
@@ -115,10 +119,17 @@ static void loadResults() {
         std::string uri(q + 1);
         uri = uri.substr(0, uri.find('"'));
         int k = keyIndex(cnn);
-        if (k >= 0 && !uri.empty()) note(uri, k, prob, rb, &ranks), n++;
+        if (k >= 0 && !uri.empty()) rows[uri] = Row{k, prob, rb}, n++;
     }
     fclose(f);
-    putRanks(std::move(ranks));
+    std::vector<std::pair<std::string, int>> ranks;  // (one trip to the main thread)
+    ranks.reserve(rows.size());
+    for (const auto& [uri, r] : rows) {
+        if (!trackNote(uri, "cnn_key").empty()) continue;  // a live analysis already wrote fresher results
+        note(uri, r.k, r.prob, r.rb, &ranks);
+    }
+    putRanks(std::move(ranks), true);
+    if (n > 0) plat::onMain([] { refreshColumn(kColumnId); });
     logf("betterkey: %d earlier results", n);
 }
 
@@ -152,24 +163,17 @@ static int columnCompare(const char* a, const char* b) {
 
 static std::string columnTitle() { return opt::title.text(); }
 
-static const char* g_modelName = "";  // the model file loaded, for the log and the CSV
+static const char* const g_modelName = "openkeyscan3";  // for the CSV
 
-// OpenKeyScan's model; madmom's (keycnn.bin, no longer shipped) where only that one is there.
+// OpenKeyScan's model (openkeyscan.bin).
 static keycnn::Model& model() {
     static keycnn::Model m;
     static std::once_flag once;
     std::call_once(once, [] {
-        for (const char* file : {"openkeyscan.bin", "keycnn.bin"}) {
-            std::string res = plat::resourcesDir() + "/" + file, err;
-            if (!std::filesystem::exists(plat::fsPath(res))) continue;
-            if (m.load(res, &err)) {
-                g_modelName = !strcmp(file, "keycnn.bin") ? "madmom" : "openkeyscan3";
-                logf("betterkey: model loaded (%s)", file);
-                return;
-            }
-            logf("betterkey: %s not loaded: %s", file, err.c_str());
-        }
-        logf("betterkey: no model (openkeyscan.bin): rekordbox's keys are kept");
+        std::string res = plat::resourcesDir() + "/openkeyscan.bin", err;
+        if (!std::filesystem::exists(plat::fsPath(res))) logf("betterkey: no model (openkeyscan.bin): rekordbox's keys are kept");
+        else if (m.load(res, &err)) logf("betterkey: model loaded (openkeyscan.bin)");
+        else logf("betterkey: openkeyscan.bin not loaded: %s: rekordbox's keys are kept", err.c_str());
     });
     return m;
 }
@@ -281,6 +285,7 @@ static void keyJob(const void* thread, const std::string& uri, void* info) {
 }
 RBM_PROVIDE("betterkey", "betterkey.prefetch", keyPrefetch, &g_on);
 RBM_PROVIDE("betterkey", "betterkey.beatJob", keyAtBeatJob, &g_on);
+RBM_PROVIDE("betterkey", "betterkey.earlyAudio", keyAtBeatJob, &g_on);
 RBM_PROVIDE("betterkey", "betterkey.keyJob", keyJob, &g_on);
 
 static const char* relation(int a, int b) {
@@ -305,16 +310,20 @@ extern "C" int rbm_hook_key_getKey(void* job, void* beats, float bpm, void* pcm,
     auto own = [&] { return RBM_ORIG(key_getKey, int (*)(void*, void*, float, void*, unsigned, bool, unsigned, unsigned))(job, beats, bpm, pcm, n, flag, a, b); };
     const void* info = *(void* const*)((const char*)job + O_jobSpecialInfo);
     std::shared_future<Result> f;
+    bool found = false;
     {
         std::lock_guard<std::mutex> l(g_lock);
         auto it = g_results.find(info);
-        if (it == g_results.end()) {
-            int rb = own();
-            logf("betterkey: key job finished without a CNN result (rekordbox=%d)", rb);
-            return rb;
+        if (it != g_results.end()) {
+            f = it->second;
+            g_results.erase(it);
+            found = true;
         }
-        f = it->second;
-        g_results.erase(it);
+    }
+    if (!found) {
+        int rb = own();
+        logf("betterkey: key job finished without a CNN result (rekordbox=%d)", rb);
+        return rb;
     }
     bool replace = g_replace;
     int rb = replace ? -1 : own();  // (compare: rekordbox's detection while the CNN runs, as before)
@@ -353,6 +362,16 @@ extern "C" int rbm_hook_key_getKey(void* job, void* beats, float bpm, void* pcm,
     return use ? res.key : rb;
 }
 
+// windows-optional: an_keyResample
+// CBeatAnalyzeThread::analyze resamples the entire track solely for rekordbox's own key detector. Skip it when
+// OpenKeyScan is loaded in unconditional replace mode with passAudio available (~80-150 ms saved per track).
+extern "C" int rbm_hook_an_keyResample(void* wrapper, float* in, int inLen, float* out, int outLen, float ratio, int ch, int a, float* b) {
+    if (g_on && g_replace.load(std::memory_order_relaxed) && g_minConf.load(std::memory_order_relaxed) <= 0.0f &&
+        model().loaded() && provided("streamio.passAudio"))
+        return 0;
+    return RBM_ORIG(an_keyResample, int (*)(void*, float*, int, float*, int, float, int, int, float*))(wrapper, in, inLen, out, outLen, ratio, ch, a, b);
+}
+
 static void tick() {
     g_replace = opt::mode.text() == "replace";
     g_minConf = (float)opt::minConf.number();
@@ -360,7 +379,7 @@ static void tick() {
 
 static void init() {
     tick();
-    loadResults();
+    plat::background(loadResults);
     model();
 }
 

@@ -22,6 +22,7 @@ quitAt=$SECONDS
 
 mkdir -p "$app/Contents/Resources/rbmods"
 cp -R "$here"/models/* "$app/Contents/Resources/rbmods/"
+rm -f "$app/Contents/Resources/rbmods/keycnn.bin"  # madmom's key model, replaced by openkeyscan.bin in 0.9.2
 edition_ui "$app/Contents/Resources/rbmods"
 cp "$here/build/librbmods.dylib" "$app/Contents/MacOS/"
 id=${RBM_SIGN_ID:--}

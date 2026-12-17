@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <algorithm>
 #include <filesystem>
 
 namespace web = rbm::webui;
@@ -113,11 +114,16 @@ std::string keyOf(const std::string& line) {
     if (!k.empty()) k.erase(k.find_last_not_of(" \t") + 1);
     return k;
 }
-// (Mods that are off unless asked for, RBM_MOD's .untested for this platform, count as off until the config says <mod>=1.)
-std::set<std::string> modsOff() {
+// Mods that are off by default (RBM_MOD's .untested for this platform).
+static std::set<std::string> defaultModsOff() {
     std::set<std::string> off;
     for (auto& m : gen::kMods)
         if (offUnlessAsked(m.name)) off.insert(m.name);
+    return off;
+}
+// (Mods that are off unless asked for, RBM_MOD's .untested for this platform, count as off until the config says <mod>=1.)
+std::set<std::string> modsOff() {
+    std::set<std::string> off = defaultModsOff();
     for (auto& l : readConfig()) {
         std::string k = keyOf(l);
         for (auto& m : gen::kMods)
@@ -461,6 +467,8 @@ std::string g_phase = "finding";  // finding, ready, working, done, failed, remo
 std::string g_error;
 std::string g_job = "install";    // what working / done / failed are about: install, uninstall, portable
 std::string g_made;               // the portable copy made last
+std::string g_source;             // the rekordbox chosen in the window ("": the newest installed)
+std::vector<std::string> g_others;  // rekordboxes chosen from elsewhere, kept in the window's list
 
 std::string checksJson(const std::vector<Check>& v) {
     using web::jsonStr;
@@ -478,11 +486,23 @@ void send() {
     std::string j = "{\"platform\":" + jsonStr(platformName()) + ",\"patcher\":" + jsonStr(patcherVersion() + (strcmp(gen::kEdition, "public") ? " (full, internal)" : ""));
     j += std::string(",\"found\":") + b(t.found) + ",\"app\":" + jsonStr(t.app) + ",\"version\":" + jsonStr(t.version);
     j += ",\"build\":" + jsonStr(t.build) + ",\"tested\":" + b(t.tested) + ",\"supported\":" + b(t.supported);
+    // the rekordboxes to choose from: the installed ones, and those chosen from elsewhere
+    std::vector<Rekordbox> sources = rekordboxes();
+    for (auto& app : g_others) {
+        bool listed = false;
+        for (auto& r : sources) listed = listed || r.app == app;
+        if (!listed) sources.push_back({app, rekordboxVersion(app)});
+    }
+    j += ",\"sources\":[";
+    for (size_t i = 0; i < sources.size(); i++)
+        j += std::string(i ? "," : "") + "{\"app\":" + jsonStr(sources[i].app) + ",\"version\":" + jsonStr(sources[i].version) + "}";
+    j += "]";
     j += ",\"problem\":" + jsonStr(t.problem) + ",\"dest\":" + jsonStr(t.dest);
     j += std::string(",\"installed\":") + b(t.installed) + ",\"phase\":" + jsonStr(g_phase) + ",\"error\":" + jsonStr(g_error);
     j += ",\"job\":" + jsonStr(g_job) + ",\"made\":" + jsonStr(g_made) + ",\"canPortable\":" + b(t.portable) +
          ",\"portableProblem\":" + jsonStr(t.portableProblem);
     j += std::string(",\"flx4\":") + b(g_opt.flx4) + ",\"desktop\":" + b(g_opt.desktop) + ",\"takeData\":" + b(g_opt.takeData) + ",\"takeLogin\":" + b(g_opt.takeLogin);
+    j += std::string(",\"slim\":") + b(g_opt.slim) + ",\"slimFor\":" + jsonStr(slimFor());
     j += ",\"off\":[";
     for (auto it = g_opt.off.begin(); it != g_opt.off.end(); ++it) j += (it == g_opt.off.begin() ? "" : ",") + jsonStr(*it);
     j += "]";
@@ -504,8 +524,9 @@ void step(const std::string& s, double progress) {
 void refind(const std::string& phase) {
     g_phase = "finding";
     send();
-    background([phase] {
-        Target t = find();
+    std::string source = g_source;
+    background([phase, source] {
+        Target t = find(source);
         onMain([t, phase] {
             g_target = t;
             if (g_phase == "finding") g_phase = phase;
@@ -517,6 +538,7 @@ void refind(const std::string& phase) {
 // job: install, uninstall, or portable (into folder).
 void run(const std::string& job, const std::string& folder = "") {
     g_phase = "working";
+    web::setCanClose(g_win, false);
     g_job = job;
     g_steps.clear();
     g_error.clear();
@@ -524,7 +546,8 @@ void run(const std::string& job, const std::string& folder = "") {
     send();
     Target t = g_target;
     Options o = g_opt;
-    background([t, o, job, folder] {
+    std::string source = g_source;
+    background([t, o, job, folder, source] {
         bool remove = job == "uninstall", portable = job == "portable";
         std::string made;
         std::string err = remove ? uninstall(t, step) : portable ? makePortable(t, o, folder, step, &made) : install(t, o, step);
@@ -535,13 +558,14 @@ void run(const std::string& job, const std::string& folder = "") {
             step(ok ? line + (portable ? " in the portable copy (its own config, in its data folder)" : " (change it any time in the badge's window or the config)")
                     : "Your mod choices couldn't be saved in " + config, 1);
         }
-        Target now = find();
+        Target now = find(source);
         onMain([err, remove, now, made] {
             g_error = err;
             g_target = now;
             if (!made.empty()) g_made = made;
             if (err.empty()) g_progress = 1;
             g_phase = !err.empty() ? "failed" : remove ? "removed" : "done";
+            web::setCanClose(g_win, true);
             send();
         });
     });
@@ -550,17 +574,20 @@ void run(const std::string& job, const std::string& folder = "") {
 void onMessage(const std::string& m) {
     std::string cmd = web::jsonGet(m, "cmd");
     bool busy = g_phase == "working" || g_phase == "finding";
-    if (cmd == "option") {
+    if (cmd == "option" && !busy) {
         std::string name = web::jsonGet(m, "name");
         bool on = web::jsonGet(m, "on") == "true";
         if (name == "flx4") g_opt.flx4 = on;
         if (name == "desktop") g_opt.desktop = on;
         if (name == "takeData") g_opt.takeData = on;
         if (name == "takeLogin") g_opt.takeLogin = on;
+        if (name == "slim") g_opt.slim = on;
     } else if (cmd == "mod" && !busy) {
         std::string name = web::jsonGet(m, "name");
         if (web::jsonGet(m, "on") == "true") g_opt.off.erase(name);
         else g_opt.off.insert(name);
+    } else if (cmd == "defaultmods" && !busy) {
+        g_opt.off = defaultModsOff();
     } else if (cmd == "allmods" && !busy) {
         if (web::jsonGet(m, "on") == "true") g_opt.off.clear();
         else for (auto& md : gen::kMods) g_opt.off.insert(md.name);
@@ -572,6 +599,20 @@ void onMessage(const std::string& m) {
         return pickFolder([](const std::string& folder) {
             if (!folder.empty() && g_phase != "working" && g_phase != "finding") run("portable", folder);
         });
+    } else if ((cmd == "source" || cmd == "pickSource") && !busy) {
+        auto use = [](const std::string& app) {
+            if (app.empty() || g_phase == "working" || g_phase == "finding") return send();  // (cancelled: the list shows what is in use again)
+            bool installed = false;
+            for (auto& r : rekordboxes()) installed = installed || r.app == app;
+            if (!installed && !rekordboxVersion(app).empty() && std::find(g_others.begin(), g_others.end(), app) == g_others.end()) g_others.push_back(app);
+            g_source = app;
+            g_steps.clear();
+            g_error.clear();
+            g_progress = 0;
+            refind("ready");
+        };
+        if (cmd == "source") return use(web::jsonGet(m, "app"));
+        return pickRekordbox(use);
     } else if (cmd == "again" && !busy) {
         g_steps.clear();
         g_error.clear();
@@ -592,12 +633,19 @@ void onMessage(const std::string& m) {
 
 void start() {
     g_opt.off = modsOff();
+    g_opt.slim = slimFor() == "Apple Silicon";
     g_win = web::open("patcher", "patcher", "platendoos patcher", 640, 720, onMessage);
     refind("ready");
 }
 
-int cli(const std::string& cmd, const std::string& arg) {
-    Target t = find();
+int cli(const std::vector<std::string>& args) {
+    std::string cmd, arg, source;
+    for (size_t i = 0; i < args.size(); i++) {
+        if (args[i] == "--rekordbox" && i + 1 < args.size()) source = args[++i];
+        else if (cmd.empty()) cmd = args[i];
+        else if (arg.empty()) arg = args[i];
+    }
+    Target t = find(source);
     printf("platendoos patcher %s, %s edition\n", patcherVersion().c_str(), gen::kEdition);
     auto print = [](const char* head, const std::vector<Check>& v) {
         printf("%s\n", head);
@@ -619,6 +667,8 @@ int cli(const std::string& cmd, const std::string& arg) {
     o.off = modsOff();
     if (const char* f = getenv("PLATENDOOS_FLX4")) o.flx4 = strcmp(f, "0") != 0;
     if (const char* f = getenv("PLATENDOOS_LOGIN")) o.takeLogin = strcmp(f, "0") != 0;
+    o.slim = slimFor() == "Apple Silicon";
+    if (const char* f = getenv("PLATENDOOS_SLIM")) o.slim = !slimFor().empty() && strcmp(f, "0") != 0;
     if (cmd == "--install") {
         if (!t.supported) return 1;
         err = install(t, o, step);
@@ -633,7 +683,7 @@ int cli(const std::string& cmd, const std::string& arg) {
     } else if (cmd == "--uninstall") {
         err = uninstall(t, step);
     } else {
-        printf("usage: --check | --install | --uninstall | --portable <folder> | --portable-fresh <folder>\n");
+        printf("usage: --check | --install | --uninstall | --portable <folder> | --portable-fresh <folder>  [--rekordbox <rekordbox to use>]\n");
         return 2;
     }
     if (!err.empty()) printf("failed: %s\n", err.c_str());

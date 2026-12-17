@@ -512,30 +512,57 @@ static bool spotifyIsDownloaded(void* self) {
     return at<bool (*)(void*)>(A_isDownloaded)(self);
 }
 
-static void skipDownloadWait(void* source) {
+// Deck Spotify tracks: let CBeatAnalyzeThread past DataPath::IsDownloaded() as soon as the live-PCM provider has opened
+// its LivePcm RAM stream (at ~0.1 s when the first 128 KB arrives on the deck) or already has a local file.
+// The provider then hands the analysis thread a sparse stub WAV and streamio serves LivePcm from RAM, so
+// CBeatAnalyzeThread never opens a second SpotifyReader / DJDownload handle (zero extra Spotify SDK calls).
+static bool spotifyDeckReady(void* self) {
+    const JStr* p = (const JStr*)((const char*)self + O_dataPathString);
+    if (p->text && strncmp(p->text, "spotify:", 8) == 0) {
+        if (trackFile(p->text, nullptr)) return true;
+        auto stubReady = service<bool (*)()>("streamio.liveStubReady");
+        using LivePcmFn = std::shared_ptr<LivePcm> (*)(const char*);
+        if (stubReady && stubReady()) {
+            if (auto getLive = service<LivePcmFn>("trackfiles.livePcm")) {
+                if (auto live = getLive(p->text); live && !live->failed.load(std::memory_order_acquire) &&
+                    live->rate > 0 && live->totalFrames > 0)
+                    return true;
+            }
+        }
+    }
+    return at<bool (*)(void*)>(A_isDownloaded)(self);
+}
+
+static void skipDownloadWait(void* source, bool deckLive = false) {
     if (!source || *(void**)source != at<void*>(A_dataPathVptr)) return;
     const JStr* p = (const JStr*)((const char*)source + O_dataPathString);
     if (!p->text || strncmp(p->text, "spotify:", 8) != 0) return;
-    static void** copy;
+    static void** copyDirect;
+    static void** copyLive;
     static std::once_flag once;
     if (V_dataPathIsDownloaded / 8 + 2 >= 0x100 / 8) return;  // (a build whose vtable outgrew the copy: wait for the stream as rekordbox does)
     std::call_once(once, [] {
         void** vt = (void**)at<void*>(A_dataPathVptr);
-        copy = (void**)malloc(0x100);
 #ifdef _WIN32
         const int hdr = 1;  // MSVC: the complete object locator before the vtable
 #else
         const int hdr = 2;  // Itanium: offset to top, typeinfo
 #endif
-        memcpy(copy, vt - hdr, 0x100);
-        copy[hdr + V_dataPathIsDownloaded / 8] = (void*)&spotifyIsDownloaded;
+        copyDirect = (void**)malloc(0x100);
+        memcpy(copyDirect, vt - hdr, 0x100);
+        copyDirect[hdr + V_dataPathIsDownloaded / 8] = (void*)&spotifyIsDownloaded;
+        copyLive = (void**)malloc(0x100);
+        memcpy(copyLive, vt - hdr, 0x100);
+        copyLive[hdr + V_dataPathIsDownloaded / 8] = (void*)&spotifyDeckReady;
     });
+    void** use = deckLive ? copyLive : copyDirect;
 #ifdef _WIN32
-    *(void***)source = copy + 1;
+    *(void***)source = use + 1;
 #else
-    *(void***)source = copy + 2;
+    *(void***)source = use + 2;
 #endif
-    logf("analyze: %s %s", p->text, trackFile(p->text, nullptr) ? "has a local file, not waiting for the stream" : "is streamed");
+    if (!deckLive)
+        logf("analyze: %s %s", p->text, trackFile(p->text, nullptr) ? "has a local file, not waiting for the stream" : "is streamed");
 }
 
 static void setForce(const std::string& uri, bool on) {
@@ -763,18 +790,26 @@ extern "C" void* rbm_an_begin(void* holder, const char* thread) {
     // object in both places, but guard against two.)
     // The same for a track on a deck that quickdeck lets the analysis read while it downloads ("quickdeck.readsEarly").
     bool direct = isDirectId(id);
+    bool deckLive = false;
     if (!direct) {
         void* source = *(void* const*)(thread + O_threadSource);
         const JStr* path = source ? (*reinterpret_cast<const JStr* (***)(void*)>(source))[V_sourcePath / 8](source) : nullptr;
-        if (path && path->text && !strncmp(path->text, "spotify:", 8))
+        if (path && path->text && !strncmp(path->text, "spotify:", 8)) {
             if (auto early = service<bool (*)(const char*)>("quickdeck.readsEarly")) direct = early(path->text);
+#ifndef _WIN32
+            if (!direct && service<std::shared_ptr<LivePcm> (*)(const char*)>("trackfiles.livePcm")) {
+                for (int ch = 0; ch < deckCount(); ch++)
+                    if (deckPath(ch) == path->text) { deckLive = true; break; }
+            }
+#endif
+        }
     }
-    if (direct) {
+    if (direct || deckLive) {
         void* source = *(void* const*)(thread + O_threadSource);
-        skipDownloadWait(source);
+        skipDownloadWait(source, !direct && deckLive);
 #ifndef _WIN32  // (Windows: no second source pointer verified)
         void* source2 = *(void* const*)(thread + O_threadSource2);
-        if (source2 != source) skipDownloadWait(source2);
+        if (source2 != source) skipDownloadWait(source2, !direct && deckLive);
 #endif
     }
     return RBM_ORIG(an_begin, void* (*)(void*))(holder);
@@ -1224,14 +1259,23 @@ static bool directFinished(Slot& s, double t) {
         skipped = isAnalyzed(s.uri);
     }
 
-    // A thread that was running and no longer is has finished; give the database a moment to catch up.
+    // A thread that was running and no longer is has finished; give the database a brief moment to settle,
+    // keeping the full 1 s grace period only when the collection still reports no BPM (fresh Spotify import).
     bool done = s.seenRunning && !runningNow;
     if (done) {
         if (s.stableSince == 0) s.stableSince = t;
     } else {
         s.stableSince = 0;
     }
-    bool finished = done && t - s.stableSince >= 1;
+    bool readyEarly = false;
+    if (done && t - s.stableSince >= 0.15 && t - s.stableSince < 1) {
+        if (isLocalFile(s.uri)) readyEarly = true;
+        else {
+            CollectionTrack c;
+            readyEarly = collectionTrack(s.uri, &c) && c.bpm > 0;
+        }
+    }
+    bool finished = done && (t - s.stableSince >= 1 || readyEarly);
     bool timedOut = t - s.clockFrom > opt::timeout.number();
     // A thread that holds the track but never begins its analysis (left paused) counts as not started.
     // (Only with the timing mod running: off, e.g. on Windows, it records nothing and every analysis looked unstarted.)

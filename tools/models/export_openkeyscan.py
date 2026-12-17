@@ -12,7 +12,7 @@ taken from librosa itself here, so the engine only does the STFTs, the sparse pr
 Format (little endian): "RBKQ", int rate, hop, bins, dropFrames, int taps, float halfband[taps] (the filter for
 each halving), then per bin (low to high): int halvings, nfft, nnz, then nnz x (int k, float re, float im) (the
 filter's spectrum bins, librosa's scaling and 1/sqrt(length) folded in); int classes[24] (the rekordbox key code of
-each network output); then the layers as in keycnn.bin (see export_keycnn.py): int nLayers, per layer an int type:
+each network output); then the layers: int nLayers, per layer an int type:
 1 pad (int width), 2 conv (int ci, co, kh, kw, float w[ci][co][kh][kw]: kh along time, kw along bins, for
 correlation), 3 batchnorm (int c, elu, float scale[c], shift[c]), 4 maxpool 2x2, 5 average over time and frequency.
 """

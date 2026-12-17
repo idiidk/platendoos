@@ -135,6 +135,7 @@ void sendState() {
     j += std::string(",\"progressShown\":") + b(v.isRun) + ",\"stopEnabled\":" + b(v.isRun && v.running);
     j += std::string(",\"separateEnabled\":") + b(needs.stemsOn && !needs.folderNoAnswer && !v.running && !otherRun && !v.playlistId.empty() && (v.rows > 0 || !v.known));
     j += std::string(",\"fetchShown\":") + b(v.needsFile && rbm::canFetchTrackFiles()) + ",\"fetchLabel\":" + jsonStr(rbm::trackFilesText("button"));
+    j += std::string(",\"openStemsShown\":") + b(!needs.stemsOn && rbm::provided("badge.openPrefs"));
     j += std::string(",\"running\":") + b(v.running);
     std::string keep = keepMode();
     char cap[32];
@@ -167,6 +168,11 @@ void onMessage(const std::string& m) {
         g_playlistId = stemcache::playlistView(g_playlistId).playlistId;
         stemcache::separatePlaylist(g_playlistId);
     } else if (cmd == "fetch") stemcache::fetchFiles(stemcache::playlistView(g_playlistId).playlistId);
+    else if (cmd == "openStems") {
+        if (auto open = rbm::service<bool (*)(const char*, const char*)>("badge.openPrefs"))
+            open("Extensions", "STEMS");
+        return;
+    }
     else if (cmd == "keep") {
         std::string v = web::jsonGet(m, "value");
         if (v == "all" || v == "chosen" || v == "none") rbm::setCfg("stemcache_keep", v);

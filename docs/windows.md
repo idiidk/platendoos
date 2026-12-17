@@ -113,9 +113,21 @@ signatures stay the reference; verification entries in `tools/win/verify/*.out.j
 (`maketable.py` reads them all), which is why another build's hand-checked lines live in its `.add` file.
 
 To try the patcher on a rekordbox that isn't installed (a new version unpacked from its installer with 7-Zip, next
-to the installed one): `PLATENDOOS_SOURCE=<its rekordbox.exe>` with `PLATENDOOS_DEST=<a test folder>` and
+to the installed one): `--rekordbox <its rekordbox.exe>` (or `PLATENDOOS_SOURCE=<its rekordbox.exe>`, which
+replaces the installed list) with `PLATENDOOS_DEST=<a test folder>` and
 `PLATENDOOS_FLX4=0`, then `"platendoos patcher.exe" --check` / `--install` (redirect the output to a file: it is a
-window program), and start it with `platendoos.exe --rekordbox <its rekordbox.exe>`.
+window program), and start `platendoos.exe` in the test folder.
+
+**Which rekordbox platendoos.exe starts.** The patcher's window lists the installed rekordboxes (the path under
+the version; "Choose another rekordbox…" opens a file dialog for a `rekordbox.exe` elsewhere), and `--rekordbox
+<exe>` does the same from the command line; Install and Portable copy use the one chosen. `platendoos.exe` starts
+the newest installed rekordbox, so an install made from another one writes `rekordbox.txt` next to
+`platendoos.exe` (the exe's path, UTF-8, one line); the launcher starts that one while it exists, else the newest
+again. An install from the newest removes the file, `platendoos.exe --rekordbox <exe>` goes before it, and
+uninstall puts the FLX4 mapping back in that rekordbox's folder too. A portable copy has its own rekordbox and no
+such file. Run under Wine (2026-12-16): the check with the 7.3.0 exe chosen, an install from a rekordbox in
+another folder (file written, the launcher started that one, mods loaded), an install from the newest (file
+gone). The file dialog itself and a real PC: not run.
 
 Corrections found later (a verdict that turned out wrong) go into `verify/overrides.json` ("drop": item -> why),
 so a regenerated table never brings them back. `tools/win/coverage.py <table> [-v]` shows per mod what the table
@@ -168,7 +180,7 @@ verified pairs carry over by name; only the changed functions need a new look.
 
 ### A portable copy
 
-The patcher's *Portable copy…* (`--portable <folder>`) makes a folder that runs from a USB stick on any PC without
+The patcher's *Portable copy* (`--portable <folder>`) makes a folder that runs from a USB stick on any PC without
 touching the rekordbox installed there: `platendoos.exe`, `rbmods.dll`, `rbportable.dll`, `rbmods\`, a copy of the
 PC's rekordbox folder in `rekordbox\` (its controller driver installers, the runtime installer and the uninstaller
 left out; the Visual C++ runtime DLLs added from System32, since a PC without rekordbox may not have them; the

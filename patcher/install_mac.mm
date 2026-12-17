@@ -7,6 +7,7 @@
 #include "patcher.h"
 #include "macho.h"
 #include "flx4map.h"
+#include "thin_mac.h"
 #include "../core/plat.h"
 #include "../core/portable_paths.h"
 #include "../core/rbmod.h"
@@ -134,30 +135,6 @@ uint64_t treeSize(NSString* dir, uint64_t block = 0) {
     return n;
 }
 
-// The rekordbox apps in /Applications, newest version first.
-std::vector<std::string> candidates() {
-    std::vector<std::pair<std::string, std::string>> found;  // version, app
-    NSFileManager* fm = NSFileManager.defaultManager;
-    NSMutableArray* paths = [NSMutableArray arrayWithObject:@"/Applications/rekordbox.app"];
-    // PLATENDOOS_SOURCE: a rekordbox.app elsewhere, instead of the installed ones (testing another version, e.g. one
-    // unpacked from its installer with pkgutil --expand-full)
-    if (const char* s = getenv("PLATENDOOS_SOURCE")) paths = [NSMutableArray arrayWithObject:ns(s)];
-    else for (NSString* d in [fm contentsOfDirectoryAtPath:@"/Applications" error:nil])
-        if ([d.lowercaseString hasPrefix:@"rekordbox"] && ![d hasSuffix:@".app"])
-            [paths addObject:[NSString stringWithFormat:@"/Applications/%@/rekordbox.app", d]];
-    for (NSString* p in paths) {
-        NSDictionary* info = [NSDictionary dictionaryWithContentsOfFile:[p stringByAppendingPathComponent:@"Contents/Info.plist"]];
-        if (!info) continue;
-        found.push_back({str(info[@"CFBundleShortVersionString"]), str(p)});
-    }
-    std::sort(found.begin(), found.end(), [](auto& a, auto& b) {
-        return [ns(a.first) compare:ns(b.first) options:NSNumericSearch] == NSOrderedDescending;
-    });
-    std::vector<std::string> out;
-    for (auto& f : found) out.push_back(f.second);
-    return out;
-}
-
 bool runningAt(const std::string& app) {
     NSURL* u = [NSURL fileURLWithPath:ns(app)].URLByStandardizingPath;
     for (NSRunningApplication* a in NSWorkspace.sharedWorkspace.runningApplications)
@@ -230,7 +207,38 @@ std::string resourcesDir() { return payload() + "/rbmods"; }
 
 namespace patcher {
 
+// A rekordbox app's version as on Windows (7.2.19.0342 -> 7.2.19); "" when it isn't rekordbox's app.
+std::string rekordboxVersion(const std::string& app) {
+    NSDictionary* info = [NSDictionary dictionaryWithContentsOfFile:ns(app + "/Contents/Info.plist")];
+    if (![info[@"CFBundleIdentifier"] isEqual:@"com.pioneerdj.rekordboxdj"] ||
+        ![NSFileManager.defaultManager fileExistsAtPath:ns(app + "/Contents/MacOS/rekordbox")])
+        return "";
+    std::string v = str(info[@"CFBundleShortVersionString"]);
+    if (std::count(v.begin(), v.end(), '.') >= 3) v = v.substr(0, v.rfind('.'));
+    return v;
+}
+
+// The rekordbox apps in /Applications, newest version first.
+std::vector<Rekordbox> rekordboxes() {
+    std::vector<Rekordbox> found;
+    NSFileManager* fm = NSFileManager.defaultManager;
+    NSMutableArray* paths = [NSMutableArray arrayWithObject:@"/Applications/rekordbox.app"];
+    // PLATENDOOS_SOURCE: a rekordbox.app elsewhere, instead of the installed ones (testing another version, e.g. one
+    // unpacked from its installer with pkgutil --expand-full)
+    if (const char* s = getenv("PLATENDOOS_SOURCE")) paths = [NSMutableArray arrayWithObject:ns(s)];
+    else for (NSString* d in [fm contentsOfDirectoryAtPath:@"/Applications" error:nil])
+        if ([d.lowercaseString hasPrefix:@"rekordbox"] && ![d hasSuffix:@".app"])
+            [paths addObject:[NSString stringWithFormat:@"/Applications/%@/rekordbox.app", d]];
+    for (NSString* p in paths)
+        if (std::string v = rekordboxVersion(str(p)); !v.empty()) found.push_back({str(p), v});
+    std::stable_sort(found.begin(), found.end(), [](auto& a, auto& b) {
+        return [ns(a.version) compare:ns(b.version) options:NSNumericSearch] == NSOrderedDescending;
+    });
+    return found;
+}
+
 std::string platformName() { return "macOS"; }
+std::string slimFor() { return thin::cpuName(thin::hostCpu()); }
 std::string configFile() { return str(NSHomeDirectory()) + "/Library/Application Support/rekordbox-mods/config.txt"; }
 std::string payloadDir() { return payload(); }
 std::string patcherVersion() { return str([NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]); }
@@ -243,7 +251,7 @@ void background(std::function<void()> fn) {
 }
 void quit() { [NSApp terminate:nil]; }
 
-Target find() {
+Target find(const std::string& chosen) {
     Target t;
     t.dest = destPath();
     t.installed = [NSFileManager.defaultManager fileExistsAtPath:ns(t.dest)];
@@ -255,8 +263,17 @@ Target find() {
     bool payOk = [fm fileExistsAtPath:ns(pay + "/librbmods.dylib")] && [fm fileExistsAtPath:ns(pay + "/rbmods/ui")];
     uint64_t paySize = treeSize(ns(pay));
 
-    std::vector<std::string> apps = candidates();
-    if (apps.empty()) {
+    std::vector<Rekordbox> apps = rekordboxes();
+    if (!chosen.empty() && rekordboxVersion(chosen).empty()) {
+        t.app = chosen;
+        t.problem = chosen + " isn't a rekordbox app.";
+        add("fail", "rekordbox", t.problem);
+        say("fail", "That isn't a rekordbox app. Choose rekordbox.app itself (rekordbox 7), or one of the versions in the list.");
+        t.mods = modChecks({}, true);
+        t.portableProblem = t.problem;
+        return t;
+    }
+    if (chosen.empty() && apps.empty()) {
         t.problem = "rekordbox isn't installed: there's no rekordbox in /Applications.";
         add("fail", "rekordbox", "not found in /Applications (install rekordbox 7 from rekordbox.com first)");
         say("fail", "rekordbox isn't installed. Install rekordbox 7 from rekordbox.com, then press Check again.");
@@ -265,11 +282,9 @@ Target find() {
         return t;
     }
     t.found = true;
-    t.app = apps[0];
-    NSDictionary* info = [NSDictionary dictionaryWithContentsOfFile:ns(t.app + "/Contents/Info.plist")];
-    t.version = str(info[@"CFBundleShortVersionString"]);  // 7.2.19.0342 -> 7.2.19, as on Windows
-    if (std::count(t.version.begin(), t.version.end(), '.') >= 3) t.version = t.version.substr(0, t.version.rfind('.'));
-    add("ok", "rekordbox " + t.version, t.app + (apps.size() > 1 ? " (the newest of " + std::to_string(apps.size()) + ")" : ""));
+    t.app = chosen.empty() ? apps[0].app : chosen;
+    t.version = rekordboxVersion(t.app);
+    add("ok", "rekordbox " + t.version, t.app + (!chosen.empty() ? " (chosen)" : apps.size() > 1 ? " (the newest of " + std::to_string(apps.size()) + ")" : ""));
 
     std::vector<uint8_t> bin;
     if (!readAll(t.app + "/Contents/MacOS/rekordbox", &bin)) {
@@ -282,9 +297,9 @@ Target find() {
     }
     static const char kMarker[] = "RBMHOOKS";
     if (memmem(bin.data(), bin.size(), kMarker, 8)) {
-        t.problem = "This rekordbox is already patched. Reinstall rekordbox from rekordbox.com and try again.";
+        t.problem = "This rekordbox is already patched (a platendoos, or a rekordbox that was changed): platendoos is made from an original rekordbox.";
         add("fail", "Program", "already patched (not an original rekordbox)");
-        say("fail", "This rekordbox has been changed. Reinstall it from rekordbox.com, then press Check again.");
+        say("fail", "This rekordbox has been changed (it may be a platendoos). Choose an original rekordbox, or reinstall it from rekordbox.com.");
         t.mods = modChecks({}, true);
         t.portableProblem = t.problem;
         return t;
@@ -375,7 +390,8 @@ bool replaceable(NSString* path, const Target& t) {
 
 // Made from scratch beside the old app (same folder, so the swap is a rename on one volume), which is only replaced
 // once the new one is complete and signed: a failure leaves the old one as it was.
-std::string build(const Target& t, const Options& o, const Step& step, NSString* dest, const double N) {
+// slim: only this Mac's half of each universal program (a portable copy for Macs like this one; thin_mac.h).
+std::string build(const Target& t, const Options& o, const Step& step, NSString* dest, const double N, bool slim = false) {
     NSFileManager* fm = NSFileManager.defaultManager;
     std::string out;
     step("Copying " + t.app, 1 / N);
@@ -429,6 +445,15 @@ std::string build(const Target& t, const Options& o, const Step& step, NSString*
         if (![info writeToFile:plist atomically:YES]) step("  the icon couldn't be set", 6.5 / N);
     } else {
         step("  kept rekordbox's icon (" + (why.empty() ? std::string("no icon") : why) + ")", 6.5 / N);
+    }
+
+    if (slim) {
+        cpu_type_t cpu = thin::hostCpu();
+        step(std::string("Leaving out what only other Macs than ") + thin::cpuName(cpu) + " ones need", 6.7 / N);
+        uint64_t saved = 0;
+        int files = 0;
+        if (std::string e = thin::thinApp(str(dest), cpu, &saved, &files); !e.empty()) return "The app couldn't be made smaller: " + e;
+        step("  " + humanSize((double)saved) + " smaller (" + std::to_string(files) + " programs and libraries): it runs on " + thin::cpuName(cpu) + " Macs only", 6.9 / N);
     }
 
     step("Signing it for this Mac", 7 / N);
@@ -652,6 +677,7 @@ std::string makePortable(const Target& t, const Options& o, const std::string& f
     for (NSString* d = chosen; !inPlace && !block && d.length > 1; d = d.stringByDeletingLastPathComponent)
         if (statfs(d.fileSystemRepresentation, &drive) == 0) block = drive.f_bsize;
     uint64_t need = treeSize(ns(t.app), block) + treeSize(ns(payload()), block) + (o.takeData ? takeSize(*made, block) : 0) + (200ull << 20);
+    if (o.slim) need -= std::min(need / 2, thin::savings(t.app, thin::hostCpu()));
     if (std::string why = tooBigFor(chosen, @[ ns(t.app), ns(payload()) ]); !why.empty()) return why;
     NSDictionary* fs = [fm attributesOfFileSystemForPath:chosen error:nil];
     uint64_t freeBytes = [fs[NSFileSystemFreeSize] unsignedLongLongValue];
@@ -683,7 +709,7 @@ std::string makePortable(const Target& t, const Options& o, const std::string& f
         [fm removeItemAtPath:stage error:nil];
         if (![fm createDirectoryAtPath:stage withIntermediateDirectories:YES attributes:nil error:nil]) return "A folder to make the app in couldn't be made: " + str(stage);
     }
-    std::string e = build(t, o, step, stage ? [stage stringByAppendingPathComponent:@"platendoos.app"] : tmp, N);
+    std::string e = build(t, o, step, stage ? [stage stringByAppendingPathComponent:@"platendoos.app"] : tmp, N, o.slim);
     if (e.empty() && stage) {
         step("Copying the app to the drive (" + humanSize((double)treeSize([stage stringByAppendingPathComponent:@"platendoos.app"])) + ")", 8.2 / N);
         e = copyApp([stage stringByAppendingPathComponent:@"platendoos.app"], tmp, [&](double done) { step("", (8.2 + 2.6 * done) / N); });
@@ -721,8 +747,28 @@ std::string makePortable(const Target& t, const Options& o, const std::string& f
         return "portable.txt couldn't be written to " + *made;
     bool loggedIn = portableLoggedIn(*made);
     step("At its first start on a Mac, macOS asks whether rekordbox may use the microphone (allow it) and may ask about files on a removable volume", 0.98);
+    if (o.slim) step(std::string("This copy runs on ") + thin::cpuName(thin::hostCpu()) + " Macs only (untick \"for " + thin::cpuName(thin::hostCpu()) + " Macs only\" and make it again for any Mac)", 0.99);
     step("Done: open platendoos.app in " + *made + (loggedIn ? "." : ". At its first start rekordbox asks you to log in."), 1);
     return "";
+}
+
+void pickRekordbox(std::function<void(const std::string&)> done) {
+    NSOpenPanel* p = [NSOpenPanel openPanel];
+    p.canChooseDirectories = YES;  // (an app is a folder; shown as one, so that one inside an unpacked installer can be reached)
+    p.canChooseFiles = NO;
+    p.treatsFilePackagesAsDirectories = YES;
+    p.allowsMultipleSelection = NO;
+    p.directoryURL = [NSURL fileURLWithPath:@"/Applications"];
+    p.message = @"Choose the rekordbox.app to make platendoos from (rekordbox 7)";
+    p.prompt = @"Use this rekordbox";
+    if ([p runModal] != NSModalResponseOK || !p.URL) return done("");
+    NSString* path = p.URL.path;
+    // (a folder inside the app, or the folder the app is in, will do too)
+    NSRange inside = [path rangeOfString:@".app/"];
+    if (inside.location != NSNotFound) path = [path substringToIndex:inside.location + 4];
+    else if (![path hasSuffix:@".app"] && [NSFileManager.defaultManager fileExistsAtPath:[path stringByAppendingPathComponent:@"rekordbox.app"]])
+        path = [path stringByAppendingPathComponent:@"rekordbox.app"];
+    done(str(path));
 }
 
 void pickFolder(std::function<void(const std::string&)> done) {
@@ -774,7 +820,7 @@ void reveal(const std::string& path) {
 
 int main(int argc, const char** argv) {
     @autoreleasepool {
-        if (argc > 1 && !strncmp(argv[1], "--", 2)) return patcher::cli(argv[1], argc > 2 ? argv[2] : "");
+        if (argc > 1 && !strncmp(argv[1], "--", 2)) return patcher::cli(std::vector<std::string>(argv + 1, argv + argc));
         NSApplication* app = NSApplication.sharedApplication;
         app.activationPolicy = NSApplicationActivationPolicyRegular;
         NSMenu* bar = [NSMenu new];

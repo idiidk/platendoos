@@ -39,12 +39,15 @@ static void setFull(bool full) {
 static void tick() {
     bool loaded = false, playing = false;
     for (int ch = 0; ch < deckCount() && ch < 8; ch++) loaded |= deckLoaded(ch), playing |= deckPlaying(ch);
-    static double activeAt;
+    static double playAt;
+    double t = now();
     double idleAfter = opt::idleAfter.number();
     double input = plat::idleSeconds();
-    if (playing || input < idleAfter) activeAt = now();
+    if (playing) playAt = t;
     // Full rate only while something is happening; with empty decks too (rekordbox itself: 30 fps there, always).
-    bool full = (loaded || opt::empty.integer()) && now() - activeAt < idleAfter;
+    // Track deck-stop time separately from input idle time so the timeout isn't doubled.
+    bool active = playing || input < idleAfter || (playAt > 0 && t - playAt < idleAfter);
+    bool full = (loaded || opt::empty.integer()) && active;
     if (full != g_applied || g_rekordboxSet) setFull(full);
 }
 
@@ -62,9 +65,7 @@ namespace { const rbm::settings::Area kArea{"speed", "Speed",
     "A quicker window and less work in the background.",
     "<path d=\"M9 1.5 3.5 9H8l-1 5.5L12.5 7H8z\"/>", 70}; }
 
-RBM_MOD({.name = "framerate", .init = [] {
-             plat::everyOnMain(0.1, [] { modEnabled("framerate") ? tick() : restore(); });
-         },
+RBM_MOD({.name = "framerate", .tick = tick, .onDisable = restore,
          .title = "Frame rate",
          .about = "Full frame rate while a deck plays or you use the computer, 30 a second the rest of the time.",
          .area = "speed", .order = 10});

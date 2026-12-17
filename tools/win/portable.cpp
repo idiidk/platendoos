@@ -41,6 +41,7 @@ namespace {
 std::wstring g_root;  // the portable folder (where platendoos.exe, this DLL and portable.txt are)
 std::wstring g_data;  // its data\ folder
 std::wstring g_self;  // this DLL
+bool g_launcher = false;  // loaded into platendoos.exe itself (which explicitly injects its suspended rekordbox child)
 // What couldn't be routed although the copy's promise rests on it ("": nothing). A portable copy that can't keep
 // its folders apart doesn't run at all: it would open, and change, the PC's own rekordbox library and settings.
 std::string g_unrouted;
@@ -231,6 +232,10 @@ bool hook(void* fn, void* hookFn, void** orig, const char* name) {
         rip[n] = r, at[n] = len, n++;
         len += l;
     }
+    if (len > 32) {
+        logLine("%s: not routed (moved prologue too long: %d bytes)", name, len);
+        return false;
+    }
     uint8_t* stub = nearPage((uintptr_t)p);
     if (!stub) return logLine("%s: not routed (no memory near it)", name), false;
     uint8_t* relay = stub;
@@ -249,7 +254,7 @@ bool hook(void* fn, void* hookFn, void** orig, const char* name) {
     putAbsJump(tramp + len, p + len);
     FlushInstructionCache(GetCurrentProcess(), stub, 64);
     *orig = tramp;
-    uint8_t code[16];
+    uint8_t code[32];
     code[0] = 0xE9;
     int32_t rel = (int32_t)(relay - (p + 5));
     memcpy(code + 1, &rel, 4);
@@ -304,32 +309,55 @@ HRESULT WINAPI knownFolderPath(REFKNOWNFOLDERID id, DWORD flags, HANDLE token, P
         }
     return o_knownFolderPath(id, flags, token, out);
 }
+// Converts a redirected wide path to CP_ACP for the ANSI shell APIs, falling back to an 8.3 short path when
+// CP_ACP is lossy or exceeds MAX_PATH; never falls through to the host PC's folder on failure.
+bool toAnsiPath(const std::wstring& d, LPSTR out) {
+    auto tryConvert = [&](const std::wstring& src) {
+        BOOL lossy = FALSE;
+        int n = WideCharToMultiByte(CP_ACP, 0, src.c_str(), -1, out, MAX_PATH, nullptr, &lossy);
+        return n > 0 && !lossy;
+    };
+    if (d.size() < MAX_PATH && tryConvert(d)) return true;
+    wchar_t shortBuf[MAX_PATH];
+    DWORD sn = GetShortPathNameW(d.c_str(), shortBuf, MAX_PATH);
+    if (sn > 0 && sn < MAX_PATH && tryConvert(std::wstring(shortBuf, sn))) return true;
+    return false;
+}
+
 HRESULT WINAPI folderPathW(HWND w, int csidl, HANDLE token, DWORD flags, LPWSTR out) {
     if (!token && out)
-        if (std::wstring d = redirected(nullptr, csidl & 0xFF); !d.empty() && d.size() < MAX_PATH) {
-            memcpy(out, d.c_str(), (d.size() + 1) * sizeof(wchar_t));
-            return S_OK;
+        if (std::wstring d = redirected(nullptr, csidl & 0xFF); !d.empty()) {
+            if (d.size() < MAX_PATH) {
+                memcpy(out, d.c_str(), (d.size() + 1) * sizeof(wchar_t));
+                return S_OK;
+            }
+            DWORD sn = GetShortPathNameW(d.c_str(), out, MAX_PATH);
+            return (sn > 0 && sn < MAX_PATH) ? S_OK : E_FAIL;
         }
     return o_folderPathW(w, csidl, token, flags, out);
 }
 HRESULT WINAPI folderPathA(HWND w, int csidl, HANDLE token, DWORD flags, LPSTR out) {
     if (!token && out)
-        if (std::wstring d = redirected(nullptr, csidl & 0xFF); !d.empty() && d.size() < MAX_PATH)
-            if (WideCharToMultiByte(CP_ACP, 0, d.c_str(), -1, out, MAX_PATH, nullptr, nullptr)) return S_OK;
+        if (std::wstring d = redirected(nullptr, csidl & 0xFF); !d.empty())
+            return toAnsiPath(d, out) ? S_OK : E_FAIL;
     return o_folderPathA(w, csidl, token, flags, out);
 }
 BOOL WINAPI specialPathW(HWND w, LPWSTR out, int csidl, BOOL create) {
     if (out)
-        if (std::wstring d = redirected(nullptr, csidl & 0xFF); !d.empty() && d.size() < MAX_PATH) {
-            memcpy(out, d.c_str(), (d.size() + 1) * sizeof(wchar_t));
-            return TRUE;
+        if (std::wstring d = redirected(nullptr, csidl & 0xFF); !d.empty()) {
+            if (d.size() < MAX_PATH) {
+                memcpy(out, d.c_str(), (d.size() + 1) * sizeof(wchar_t));
+                return TRUE;
+            }
+            DWORD sn = GetShortPathNameW(d.c_str(), out, MAX_PATH);
+            return (sn > 0 && sn < MAX_PATH) ? TRUE : FALSE;
         }
     return o_specialPathW(w, out, csidl, create);
 }
 BOOL WINAPI specialPathA(HWND w, LPSTR out, int csidl, BOOL create) {
     if (out)
-        if (std::wstring d = redirected(nullptr, csidl & 0xFF); !d.empty() && d.size() < MAX_PATH)
-            if (WideCharToMultiByte(CP_ACP, 0, d.c_str(), -1, out, MAX_PATH, nullptr, nullptr)) return TRUE;
+        if (std::wstring d = redirected(nullptr, csidl & 0xFF); !d.empty())
+            return toAnsiPath(d, out) ? TRUE : FALSE;
     return o_specialPathA(w, out, csidl, create);
 }
 
@@ -363,39 +391,52 @@ using CreateProcessInternalWFn = BOOL(WINAPI*)(HANDLE, LPCWSTR, LPWSTR, LPSECURI
                                                LPVOID, LPCWSTR, LPSTARTUPINFOW, LPPROCESS_INFORMATION, PHANDLE);
 CreateProcessInternalWFn o_createProcess;
 
-// The program a CreateProcess call starts: its application name, else the command line's first word. A bare name
-// ("netstat", as rekordbox runs some of Windows' tools) is looked for where CreateProcess looks first, next to the
-// program that starts it; when it isn't there it is Windows' own, and "" is returned.
-std::wstring programOf(LPCWSTR app, LPCWSTR cmd) {
-    std::wstring p;
-    if (app) p = app;
-    else if (cmd) {
-        const wchar_t* c = cmd;
-        while (*c == L' ' || *c == L'\t') c++;
-        if (*c == L'"') {
-            const wchar_t* e = wcschr(c + 1, L'"');
-            p.assign(c + 1, e ? e : c + wcslen(c));
-        } else {
-            const wchar_t* e = c;
-            while (*e && *e != L' ' && *e != L'\t') e++;
-            p.assign(c, e);
-        }
-    }
-    if (p.empty()) return p;
+// The program a CreateProcess call starts: its application name, else the command line probed space-by-space the
+// way Windows' CreateProcessW does (so unquoted paths containing spaces still resolve). A bare name ("netstat",
+// as rekordbox runs some of Windows' tools) is looked for next to the program that starts it; when it isn't there
+// it is Windows' own, and "" is returned.
+std::wstring resolveExe(std::wstring p) {
+    if (p.empty()) return L"";
     if (p.find_first_of(L"\\/:") == std::wstring::npos) {
         wchar_t exe[MAX_PATH * 4];
         DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH * 4);
-        std::wstring dir(exe, n);
+        std::wstring dir(exe, n < MAX_PATH * 4 ? n : 0);
         p = dir.substr(0, dir.find_last_of(L'\\') + 1) + p;
     }
     wchar_t full[MAX_PATH * 4];
     DWORD n = GetFullPathNameW(p.c_str(), MAX_PATH * 4, full, nullptr);
     if (n && n < MAX_PATH * 4) p.assign(full, n);
-    if (GetFileAttributesW(p.c_str()) == INVALID_FILE_ATTRIBUTES) {
-        if (GetFileAttributesW((p + L".exe").c_str()) == INVALID_FILE_ATTRIBUTES) return L"";
-        p += L".exe";
+    auto isFile = [](const std::wstring& s) {
+        DWORD a = GetFileAttributesW(s.c_str());
+        return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+    };
+    if (isFile(p)) return p;
+    if (isFile(p + L".exe")) return p + L".exe";
+    return L"";
+}
+
+std::wstring programOf(LPCWSTR app, LPCWSTR cmd) {
+    if (app && *app) return resolveExe(app);
+    if (!cmd) return L"";
+    const wchar_t* c = cmd;
+    while (*c == L' ' || *c == L'\t') c++;
+    if (!*c) return L"";
+    if (*c == L'"') {
+        const wchar_t* e = wcschr(c + 1, L'"');
+        return resolveExe(std::wstring(c + 1, e ? e : c + wcslen(c)));
     }
-    return p;
+    // Unquoted command line: probe each whitespace-delimited prefix, as CreateProcessW does.
+    for (const wchar_t* e = c;;) {
+        while (*e && *e != L' ' && *e != L'\t') e++;
+        if (e > c) {
+            std::wstring hit = resolveExe(std::wstring(c, e));
+            if (!hit.empty()) return hit;
+        }
+        if (!*e) break;
+        while (*e == L' ' || *e == L'\t') e++;
+        if (!*e) break;
+    }
+    return L"";
 }
 
 bool insidePortable(const std::wstring& path) {
@@ -417,7 +458,9 @@ bool inject(HANDLE process, HANDLE thread) {
 BOOL WINAPI createProcess(HANDLE token, LPCWSTR app, LPWSTR cmd, LPSECURITY_ATTRIBUTES pa, LPSECURITY_ATTRIBUTES ta, BOOL inherit,
                           DWORD flags, LPVOID env, LPCWSTR dir, LPSTARTUPINFOW si, LPPROCESS_INFORMATION pi, PHANDLE newToken) {
     std::wstring prog = programOf(app, cmd);
-    bool ours = insidePortable(prog) && !(cmd && wcsstr(cmd, L" --type="));
+    // platendoos.exe creates rekordbox.exe with CREATE_SUSPENDED and injects rbportable.dll + rbmods.dll itself;
+    // skip auto-injection there so rbportable.dll is not queued twice.
+    bool ours = !(g_launcher && (flags & CREATE_SUSPENDED)) && insidePortable(prog) && !(cmd && wcsstr(cmd, L" --type="));
     BOOL ok = o_createProcess(token, app, cmd, pa, ta, inherit, ours ? flags | CREATE_SUSPENDED : flags, env, dir, si, pi, newToken);
     if (ok && ours && pi) {
         bool in = inject(pi->hProcess, pi->hThread);
@@ -442,23 +485,81 @@ void hookCreateProcess() {
 
 using RegCreateKeyExWFn = LSTATUS(WINAPI*)(HKEY, LPCWSTR, DWORD, LPWSTR, DWORD, REGSAM, const SECURITY_ATTRIBUTES*, PHKEY, LPDWORD);
 using RegOpenKeyExWFn = LSTATUS(WINAPI*)(HKEY, LPCWSTR, DWORD, REGSAM, PHKEY);
+using RegCreateKeyExAFn = LSTATUS(WINAPI*)(HKEY, LPCSTR, DWORD, LPSTR, DWORD, REGSAM, const SECURITY_ATTRIBUTES*, PHKEY, LPDWORD);
+using RegOpenKeyExAFn = LSTATUS(WINAPI*)(HKEY, LPCSTR, DWORD, REGSAM, PHKEY);
+using NtQueryKeyFn = LONG(NTAPI*)(HANDLE, int, PVOID, ULONG, PULONG);
 RegCreateKeyExWFn o_regCreateKey;
 RegOpenKeyExWFn o_regOpenKey;
+RegCreateKeyExAFn o_regCreateKeyA;
+RegOpenKeyExAFn o_regOpenKeyA;
+NtQueryKeyFn g_ntQueryKey;
+
+bool startsFold(const wchar_t* s, size_t sLen, const wchar_t* prefix) {
+    size_t n = wcslen(prefix);
+    return sLen >= n && CompareStringOrdinal(s, (int)n, prefix, (int)n, TRUE) == CSTR_EQUAL;
+}
+
+bool guardedUserSub(const wchar_t* sub) {
+    if (!sub) return false;
+    while (*sub == L'\\') sub++;
+    size_t len = wcslen(sub);
+    if (startsFold(sub, len, L"Software\\Classes")) {
+        size_t n = wcslen(L"Software\\Classes");
+        if (len == n || sub[n] == L'\\') return true;
+    }
+    return startsFold(sub, len, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+}
 
 // A key of the user's that registers programs with Windows (the PC's rekordbox's entries are there).
+// Handles both predefined roots (HKEY_CLASSES_ROOT, HKEY_CURRENT_USER) and relative open HKEY handles
+// (inspected via NtQueryKey(KeyNameInformation) so opening HKCU\Software then creating Classes\... cannot bypass).
 bool guardedKey(HKEY root, LPCWSTR sub) {
-    if (!sub) return false;
     if (root == HKEY_CLASSES_ROOT) return true;  // (written through, to HKEY_CURRENT_USER\Software\Classes)
-    if (root != HKEY_CURRENT_USER) return false;
-    while (*sub == L'\\') sub++;
-    auto starts = [&](const wchar_t* p) { size_t n = wcslen(p); return CompareStringOrdinal(sub, (int)std::min(wcslen(sub), n), p, (int)n, TRUE) == CSTR_EQUAL; };
-    return starts(L"Software\\Classes") || starts(L"Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+    if (root == HKEY_CURRENT_USER) return guardedUserSub(sub);
+    // Predefined HKEYs have the sign-extended 0x80000000 bit pattern; real handles do not.
+    if (!root || (((ULONG_PTR)root & 0xFFFFFFFF80000000ULL) == 0xFFFFFFFF80000000ULL)) return false;
+    if (!g_ntQueryKey) return false;
+    struct KeyNameInfo { ULONG NameLength; WCHAR Name[1]; };
+    alignas(4) uint8_t buf[4096];
+    ULONG needed = 0;
+    if (g_ntQueryKey(root, 3 /* KeyNameInformation */, buf, sizeof buf, &needed) != 0) return false;
+    auto* info = (const KeyNameInfo*)buf;
+    std::wstring full(info->Name, info->NameLength / sizeof(wchar_t));
+    if (sub && *sub) {
+        while (*sub == L'\\') sub++;
+        if (*sub) {
+            if (!full.empty() && full.back() != L'\\') full += L'\\';
+            full += sub;
+        }
+    }
+    const wchar_t* userPrefix = L"\\REGISTRY\\USER\\";
+    size_t upLen = wcslen(userPrefix);
+    if (!startsFold(full.c_str(), full.size(), userPrefix)) return false;
+    size_t sidStart = upLen;
+    size_t slash = full.find(L'\\', sidStart);
+    size_t sidLen = (slash == std::wstring::npos ? full.size() : slash) - sidStart;
+    // HKCU\Software\Classes resolves to \REGISTRY\USER\<SID>_Classes in the kernel.
+    const wchar_t* clsSuffix = L"_Classes";
+    size_t csLen = wcslen(clsSuffix);
+    if (sidLen >= csLen && CompareStringOrdinal(full.c_str() + sidStart + sidLen - csLen, (int)csLen, clsSuffix, (int)csLen, TRUE) == CSTR_EQUAL)
+        return true;
+    if (slash != std::wstring::npos && guardedUserSub(full.c_str() + slash + 1)) return true;
+    return false;
 }
 const REGSAM kWrite = KEY_SET_VALUE | KEY_CREATE_SUB_KEY | DELETE | WRITE_DAC | WRITE_OWNER;
 
 void saidNo(LPCWSTR sub) {
     static LONG count;
-    if (InterlockedIncrement(&count) <= 20) logLine("registry: not written (it is the PC's): %s", utf8(sub).c_str());
+    if (InterlockedIncrement(&count) <= 20) logLine("registry: not written (it is the PC's): %s", utf8(sub ? sub : L"").c_str());
+}
+
+std::wstring wideFromAnsi(LPCSTR s) {
+    if (!s || !*s) return L"";
+    int n = MultiByteToWideChar(CP_ACP, 0, s, -1, nullptr, 0);
+    if (n <= 1) return L"";
+    std::wstring w((size_t)n - 1, 0);
+    MultiByteToWideChar(CP_ACP, 0, s, -1, w.data(), n - 1);
+    return w;
 }
 
 LSTATUS WINAPI regCreateKey(HKEY root, LPCWSTR sub, DWORD reserved, LPWSTR cls, DWORD opts, REGSAM sam, const SECURITY_ATTRIBUTES* sa,
@@ -482,16 +583,46 @@ LSTATUS WINAPI regOpenKey(HKEY root, LPCWSTR sub, DWORD opts, REGSAM sam, PHKEY 
     }
     return o_regOpenKey(root, sub, opts, sam, out);
 }
+LSTATUS WINAPI regCreateKeyA(HKEY root, LPCSTR sub, DWORD reserved, LPSTR cls, DWORD opts, REGSAM sam, const SECURITY_ATTRIBUTES* sa,
+                             PHKEY out, LPDWORD disp) {
+    std::wstring wsub = wideFromAnsi(sub);
+    if (guardedKey(root, sub ? wsub.c_str() : nullptr)) {
+        if (!(sam & kWrite)) {
+            LSTATUS r = o_regOpenKeyA(root, sub, 0, sam, out);
+            if (r == ERROR_SUCCESS && disp) *disp = REG_OPENED_EXISTING_KEY;
+            return r;
+        }
+        saidNo(wsub.c_str());
+        return ERROR_ACCESS_DENIED;
+    }
+    return o_regCreateKeyA(root, sub, reserved, cls, opts, sam, sa, out, disp);
+}
+LSTATUS WINAPI regOpenKeyA(HKEY root, LPCSTR sub, DWORD opts, REGSAM sam, PHKEY out) {
+    if (sam & kWrite) {
+        std::wstring wsub = wideFromAnsi(sub);
+        if (guardedKey(root, sub ? wsub.c_str() : nullptr)) {
+            saidNo(wsub.c_str());
+            return ERROR_ACCESS_DENIED;
+        }
+    }
+    return o_regOpenKeyA(root, sub, opts, sam, out);
+}
 
 void hookRegistry() {
+    g_ntQueryKey = (NtQueryKeyFn)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQueryKey");
     HMODULE kb = GetModuleHandleW(L"kernelbase.dll");
     if (!kb) kb = GetModuleHandleW(L"advapi32.dll");
-    void* create = kb ? (void*)GetProcAddress(kb, "RegCreateKeyExW") : nullptr;
-    void* open = kb ? (void*)GetProcAddress(kb, "RegOpenKeyExW") : nullptr;
+    void* createW = kb ? (void*)GetProcAddress(kb, "RegCreateKeyExW") : nullptr;
+    void* openW = kb ? (void*)GetProcAddress(kb, "RegOpenKeyExW") : nullptr;
     // (both or neither: the create hook opens through the original open)
-    if (!create || !open || !hook(open, (void*)&regOpenKey, (void**)&o_regOpenKey, "RegOpenKeyExW") ||
-        !hook(create, (void*)&regCreateKey, (void**)&o_regCreateKey, "RegCreateKeyExW"))
+    if (!createW || !openW || !hook(openW, (void*)&regOpenKey, (void**)&o_regOpenKey, "RegOpenKeyExW") ||
+        !hook(createW, (void*)&regCreateKey, (void**)&o_regCreateKey, "RegCreateKeyExW"))
         logLine("registry: writes are not held back (RegOpenKeyExW / RegCreateKeyExW not routed)");
+    void* createA = kb ? (void*)GetProcAddress(kb, "RegCreateKeyExA") : nullptr;
+    void* openA = kb ? (void*)GetProcAddress(kb, "RegOpenKeyExA") : nullptr;
+    if (!createA || !openA || !hook(openA, (void*)&regOpenKeyA, (void**)&o_regOpenKeyA, "RegOpenKeyExA") ||
+        !hook(createA, (void*)&regCreateKeyA, (void**)&o_regCreateKeyA, "RegCreateKeyExA"))
+        logLine("registry: ANSI writes are not held back (RegOpenKeyExA / RegCreateKeyExA not routed)");
 }
 
 // ---- a DLL loaded later (shell32 in rekordboxAgent) -----------------------------------------------------------
@@ -530,6 +661,13 @@ void start(HMODULE self) {
         g_root.clear();
         return;  // not a portable folder: nothing changes
     }
+    // platendoos.exe itself (it sits in the portable folder; rekordbox and its helpers are in folders below it) only
+    // asks whether the routing works here (rbportableCheck) and says so in a message; any other program stops.
+    wchar_t exe[MAX_PATH * 4];
+    DWORD len = GetModuleFileNameW(nullptr, exe, MAX_PATH * 4);
+    std::wstring dir(exe, len < MAX_PATH * 4 ? len : 0);
+    dir = dir.substr(0, dir.find_last_of(L'\\'));
+    g_launcher = CompareStringOrdinal(dir.c_str(), (int)dir.size(), g_root.c_str(), (int)g_root.size(), TRUE) == CSTR_EQUAL;
     g_data = g_root + L"\\data";
     makeDirs(g_data);
     setEnv();
@@ -540,14 +678,7 @@ void start(HMODULE self) {
         static PVOID cookie;
         if (reg(0, dllLoaded, nullptr, &cookie) != 0) g_unrouted = "shell32 (loaded later, and Windows doesn't say when)";
     } else g_unrouted = "shell32 (loaded later, and Windows doesn't say when)";
-    // platendoos.exe itself (it sits in the portable folder; rekordbox and its helpers are in folders below it) only
-    // asks whether the routing works here (rbportableCheck) and says so in a message; any other program stops.
-    wchar_t exe[MAX_PATH * 4];
-    DWORD len = GetModuleFileNameW(nullptr, exe, MAX_PATH * 4);
-    std::wstring dir(exe, len < MAX_PATH * 4 ? len : 0);
-    dir = dir.substr(0, dir.find_last_of(L'\\'));
-    bool launcher = CompareStringOrdinal(dir.c_str(), (int)dir.size(), g_root.c_str(), (int)g_root.size(), TRUE) == CSTR_EQUAL;
-    if (!g_unrouted.empty() && !launcher) refuse();
+    if (!g_unrouted.empty() && !g_launcher) refuse();
 }
 
 // Asks Windows for its folders the way programs do, through shell32's own entry points, and looks at the answers:
@@ -564,7 +695,13 @@ std::string tryFolders() {
     auto specialW = (SpecialFolderPathWFn)GetProcAddress(shell, "SHGetSpecialFolderPathW");
     auto specialA = (SpecialFolderPathAFn)GetProcAddress(shell, "SHGetSpecialFolderPathA");
     auto inData = [](const std::wstring& p) {
-        return p.size() >= g_data.size() && CompareStringOrdinal(p.c_str(), (int)g_data.size(), g_data.c_str(), (int)g_data.size(), TRUE) == CSTR_EQUAL;
+        auto check = [](const std::wstring& s) {
+            return s.size() >= g_data.size() && CompareStringOrdinal(s.c_str(), (int)g_data.size(), g_data.c_str(), (int)g_data.size(), TRUE) == CSTR_EQUAL;
+        };
+        if (check(p)) return true;
+        wchar_t full[MAX_PATH * 4];
+        DWORD n = GetLongPathNameW(p.c_str(), full, MAX_PATH * 4);
+        return n > 0 && n < MAX_PATH * 4 && check(std::wstring(full, n));
     };
     auto fromA = [](const char* a) {
         wchar_t w[MAX_PATH * 2] = L"";
@@ -602,9 +739,16 @@ std::string tryFolders() {
             if (f.csidl < 0) continue;
             if (pathW && !(SUCCEEDED(pathW(nullptr, f.csidl, nullptr, 0, w)) && inData(w))) return "SHGetFolderPathW";
             if (specialW && !(specialW(nullptr, w, f.csidl, FALSE) && inData(w))) return "SHGetSpecialFolderPathW";
-            if (lossy) continue;
-            if (pathA && !(SUCCEEDED(pathA(nullptr, f.csidl, nullptr, 0, a)) && inData(fromA(a)))) return "SHGetFolderPathA";
-            if (specialA && !(specialA(nullptr, a, f.csidl, FALSE) && inData(fromA(a)))) return "SHGetSpecialFolderPathA";
+            // On a lossy/non-ACP path, ANSI calls either return an 8.3 short path inside g_data or fail cleanly
+            // (never falling through to the host PC's folder).
+            if (pathA) {
+                HRESULT hr = pathA(nullptr, f.csidl, nullptr, 0, a);
+                if (SUCCEEDED(hr) ? !inData(fromA(a)) : !lossy) return "SHGetFolderPathA";
+            }
+            if (specialA) {
+                BOOL ok = specialA(nullptr, a, f.csidl, FALSE);
+                if (ok ? !inData(fromA(a)) : !lossy) return "SHGetSpecialFolderPathA";
+            }
         }
     }
     return "";

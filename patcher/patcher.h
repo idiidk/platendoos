@@ -52,13 +52,26 @@ struct Options {
     bool desktop = false; // Windows: a desktop shortcut too
     bool takeData = true; // a portable copy starts with this computer's rekordbox library and settings (false: fresh)
     bool takeLogin = true; // a portable copy starts with this computer's rekordbox login (false: rekordbox asks for it)
+    bool slim = false;    // Mac: a portable copy for Macs of this one's kind only (thin_mac.h: about 1 GB smaller); on by default on Apple Silicon
 };
 
 // A progress line for the window and how far the whole job is (0..1); any thread.
 using Step = std::function<void(const std::string& line, double progress)>;
 
+// A rekordbox platendoos can be made from.
+struct Rekordbox {
+    std::string app;      // as Target::app
+    std::string version;
+};
+
 // Platform parts.
-Target find();
+std::vector<Rekordbox> rekordboxes();  // the installed ones, newest first (PLATENDOOS_SOURCE: that one instead)
+std::string rekordboxVersion(const std::string& app);  // "" when app isn't a rekordbox
+// What can be done with a rekordbox: app, or "" for the newest installed one. The window lets the user choose
+// (another installed version, or a rekordbox elsewhere, such as one unpacked from its installer): an install and a
+// portable copy are both made from the one chosen.
+Target find(const std::string& app = "");
+void pickRekordbox(std::function<void(const std::string&)> done);  // the system's chooser for a rekordbox elsewhere (main thread; "" cancelled)
 std::string install(const Target& t, const Options& o, const Step& step);  // "" or what went wrong (background thread)
 std::string uninstall(const Target& t, const Step& step);
 // A portable copy in folder (its "platendoos" subfolder, or folder itself when that is a portable copy already,
@@ -83,6 +96,7 @@ void onMain(std::function<void()> fn);
 void background(std::function<void()> fn);
 void quit();
 std::string platformName();  // "macOS" / "Windows"
+std::string slimFor();       // Mac: the kind of Mac a slim portable copy runs on ("Apple Silicon" / "Intel"); "" where there is no such choice
 std::string payloadDir();    // the files platendoos is made from
 std::string patcherVersion();
 std::string configFile();    // platendoos's config (core/core.cpp): mac ~/Library/Application Support/rekordbox-mods/config.txt,
@@ -125,6 +139,8 @@ bool busy();
 // settings (for testing and scripts; PLATENDOOS_DEST=<path> installs elsewhere,
 // PLATENDOOS_SOURCE=<rekordbox.app, on Windows rekordbox.exe> takes that rekordbox instead of the installed one,
 // PLATENDOOS_FLX4=0 leaves the FLX4 mapping out, PLATENDOOS_LOGIN=0 the rekordbox login). The exit status.
-int cli(const std::string& cmd, const std::string& arg);
+// The command line: --check | --install | --uninstall | --portable <folder> | --portable-fresh <folder>, each with
+// an optional --rekordbox <app> (the rekordbox to use instead of the newest installed, as the window's choice).
+int cli(const std::vector<std::string>& args);
 
 }  // namespace patcher

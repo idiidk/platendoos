@@ -93,7 +93,8 @@ void analysisMark(const void* thread, const char* stage) {
     auto deck = service<StageFn>("analysis.stage");
     auto grid = service<void (*)(const void*, const char*)>("bettergrid.stage");
     auto genres = service<void (*)(const char*)>("genres.analysing");
-    if (!timing && !deck && !grid && !genres) return;
+    auto sio = service<StageFn>("streamio.stage");
+    if (!timing && !deck && !grid && !genres && !sio && !provided("betterkey.keyJob") && !provided("betterkey.prefetch")) return;
     if (!thread) {  // Windows: hooks that don't see the thread; they run on the analysis thread
         thread = t_cur.thread;
         if (!thread) return;
@@ -124,6 +125,8 @@ void analysisMark(const void* thread, const char* stage) {
     if (!poll && deck) deck(thread, t_cur.uri.c_str(), stage);
     // bettergrid: ends what an earlier analysis left on this thread
     if (!poll && grid) grid(thread, stage);
+    // streamio: starts/cleans up fast lossless pre-decode for this analysis thread
+    if (!poll && sio) sio(thread, t_cur.uri.c_str(), stage);
     // The analysis' last step: nothing of it needs the shared audio any more (the key stage frees it; this is for an
     // analysis that had none, or whose key mod couldn't run).
     if (!strcmp(stage, "seek table") && t_cur.uri != "?") analysisAudioDone(t_cur.uri);
@@ -140,8 +143,21 @@ static void streamWait(int ms) {
 
 }  // namespace rbm
 
-extern "C" void rbm_hook_an_wait1(int ms) { streamWait(ms); RBM_ORIG(an_wait1, void (*)(int))(ms); }
-extern "C" void rbm_hook_an_wait2(int ms) { streamWait(ms); RBM_ORIG(an_wait2, void (*)(int))(ms); }
+extern "C" void rbm_hook_an_wait1(int ms) {
+    int actual = (ms == 10) ? 2 : ms;  // tighten rekordbox's 10 ms stream-ready poll to 2 ms
+    streamWait(actual);
+    RBM_ORIG(an_wait1, void (*)(int))(actual);
+}
+extern "C" void rbm_hook_an_wait2(int ms) {
+    int actual = (ms == 10) ? 2 : ms;
+    streamWait(actual);
+    RBM_ORIG(an_wait2, void (*)(int))(actual);
+}
+// windows-optional: an_chunkSleep
+extern "C" void rbm_hook_an_chunkSleep(int ms) {
+    if (ms <= 0) return;  // skip rekordbox's per-chunk Thread::sleep(0) (~200 syscalls/track)
+    RBM_ORIG(an_chunkSleep, void (*)(int))(ms);
+}
 
 // Marker hooks: note the stage, then continue into the original call with every argument register
 // (and x8, for calls returning a struct) untouched.
@@ -242,17 +258,44 @@ static std::vector<float> decode(const JStr* path, int* rate) {
     return mono;
 }
 
-// Shared decodes (see analysisAudio): uri -> (decode, when it was asked for).
+// Shared decodes (see analysisAudio): uri -> (decode, last touch, byte size, sequence id).
 namespace {
 struct Decoded { std::shared_ptr<const std::vector<float>> mono; int rate = 0; };
+struct AudioEntry {
+    std::shared_future<Decoded> future;
+    double at = 0;
+    size_t bytes = 0;
+    uint64_t seq = 0;
+};
 }  // namespace
 static std::mutex g_audioLock;
-static std::map<std::string, std::pair<std::shared_future<Decoded>, double>> g_audio;
-static const double kAudioKept = 300;  // s
+static std::map<std::string, AudioEntry> g_audio;
+static size_t g_audioBytes = 0;
+static uint64_t g_audioSeq = 0;
+static const double kAudioKept = 45;  // s
+static const size_t kAudioMaxBytes = 384ULL * 1024 * 1024;
 
-// Drops the audio nobody came to free (a cancelled analysis): g_audioLock held.
-static void dropOldAudio(double t) {
-    for (auto it = g_audio.begin(); it != g_audio.end();) it = t - it->second.second > kAudioKept ? g_audio.erase(it) : std::next(it);
+// Drops audio nobody came to free (cancelled analyses) and enforces the total-bytes LRU cap: g_audioLock held.
+static void dropOldAudio(double t, const std::string* keepUri = nullptr) {
+    for (auto it = g_audio.begin(); it != g_audio.end();) {
+        if (t - it->second.at > kAudioKept) {
+            g_audioBytes -= it->second.bytes;
+            it = g_audio.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    while (g_audioBytes > kAudioMaxBytes) {
+        auto oldest = g_audio.end();
+        for (auto it = g_audio.begin(); it != g_audio.end(); ++it) {
+            if (it->second.bytes == 0) continue;
+            if (keepUri && it->first == *keepUri) continue;
+            if (oldest == g_audio.end() || it->second.at < oldest->second.at) oldest = it;
+        }
+        if (oldest == g_audio.end()) break;
+        g_audioBytes -= oldest->second.bytes;
+        g_audio.erase(oldest);
+    }
 }
 // ...also when no analysis follows that would: a while after each one was put there (any thread).
 static void dropOldAudioLater() {
@@ -270,26 +313,68 @@ std::shared_ptr<const std::vector<float>> analysisAudio(const std::string& uri, 
     auto it = g_audio.find(uri);
     std::shared_future<Decoded> f;
     if (it != g_audio.end()) {
-        f = it->second.first;
+        it->second.at = t;
+        f = it->second.future;
         l.unlock();
     } else {  // decode here, outside the lock; others asking for it wait on the future
         std::promise<Decoded> p;
         f = p.get_future().share();
-        g_audio[uri] = {f, t};
+        uint64_t seq = ++g_audioSeq;
+        g_audio[uri] = AudioEntry{f, t, 0, seq};
         l.unlock();
         dropOldAudioLater();
         JStr path(uri.c_str());
         Decoded d;
         d.mono = std::make_shared<std::vector<float>>(decode(&path, &d.rate));
+        size_t bytes = d.mono ? d.mono->size() * sizeof(float) : 0;
         p.set_value(d);
+        {
+            std::lock_guard<std::mutex> l2(g_audioLock);
+            auto cur = g_audio.find(uri);
+            if (cur != g_audio.end() && cur->second.seq == seq) {
+                g_audioBytes += bytes - cur->second.bytes;
+                cur->second.bytes = bytes;
+                cur->second.at = now();
+                dropOldAudio(cur->second.at, &uri);
+            }
+        }
     }
     const Decoded& d = f.get();
     *rate = d.rate;
     return d.mono;
 }
+void analysisAudioPublish(const std::string& uri, std::shared_ptr<const std::vector<float>> mono, int rate) {
+    if (uri.empty() || !mono || mono->empty() || rate <= 0) return;
+    size_t bytes = mono->size() * sizeof(float);
+    std::promise<Decoded> p;
+    p.set_value(Decoded{std::move(mono), rate});
+    {
+        std::lock_guard<std::mutex> l(g_audioLock);
+        if (g_audio.count(uri)) return;
+        double t = now();
+        g_audio.emplace(uri, AudioEntry{p.get_future().share(), t, bytes, ++g_audioSeq});
+        g_audioBytes += bytes;
+        dropOldAudio(t, &uri);
+    }
+    dropOldAudioLater();
+}
+bool analysisReaderInfo(const void* reader, int* rate, int* length) {
+    if (!reader || !usable()) return false;
+    int len = *(const int*)((const char*)reader + O_readerLength);
+    void* owner = (char*)reader + O_readerOwner;
+    int r = at<int (*)(void*)>(A_readerRate)(owner);
+    if (r <= 0 || len <= 0) return false;
+    if (rate) *rate = r;
+    if (length) *length = len;
+    return true;
+}
 void analysisAudioDone(const std::string& uri) {
     std::lock_guard<std::mutex> l(g_audioLock);
-    g_audio.erase(uri);
+    auto it = g_audio.find(uri);
+    if (it != g_audio.end()) {
+        g_audioBytes -= it->second.bytes;
+        g_audio.erase(it);
+    }
 }
 
 }  // namespace rbm
@@ -342,14 +427,7 @@ static void audioFromPass(const std::string& uri) {
         logf("analysis: pass audio %zu of %d frames at %d Hz, decode %zu at %d Hz (%.2f s): largest difference %.4f, decoded peak %.3f, "
              "%zu samples differ where 16 bits clipped, %zu elsewhere", n, length, rate, d.size(), r2, now() - t, worst, peak, clipped, off);
     }
-    std::promise<Decoded> p;
-    p.set_value(Decoded{mono, rate});
-    {
-        std::lock_guard<std::mutex> l(g_audioLock);
-        dropOldAudio(now());
-        g_audio.emplace(uri, std::make_pair(p.get_future().share(), now()));
-    }
-    dropOldAudioLater();
+    analysisAudioPublish(uri, std::move(mono), rate);
 }
 
 // ---- the beat job and the key job ---------------------------------------------------------------
@@ -397,7 +475,8 @@ extern "C" uint64_t rbm_beat_specialInfo(void* controller, int job, void* const*
     logf("analysis: rekordbox analyses %s", known ? uri.c_str() : "?");
     analysisMark(thread, "beat job");
     if (known) audioFromPass(uri);
-    if (auto f = service<void (*)(const void*)>("bettergrid.prefetch")) f(thread);
+    if (auto f = service<void (*)(const void*, void*)>("bettergrid.beatJob")) f(thread, info ? *info : nullptr);
+    else if (auto f = service<void (*)(const void*)>("bettergrid.prefetch")) f(thread);
     if (known)
         if (auto f = service<void (*)(const void*, const std::string&)>("betterkey.beatJob")) f(thread, uri);
     return RBM_ORIG(beat_specialInfo, uint64_t (*)(void*, int, void* const*))(controller, job, info);

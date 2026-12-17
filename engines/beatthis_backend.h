@@ -13,8 +13,12 @@ constexpr int kMels = 128;   // the network's input: [frames][kMels] log-mel
 // The number of frames of the network's fixed input.
 int chunkFrames(const Model::Impl& impl);
 // Runs the network on `len` (<= chunkFrames) frames, zero-extended to its fixed length; writes `len` beat and
-// downbeat logits. Serialised internally (may be called from several threads).
+// downbeat logits. Thread-safe (may be called from several threads).
 bool predictChunk(Model::Impl& impl, const float* mel, int len, float* beatOut, float* downOut);
+// Runs a batch of `count` chunks in one backend call (Core ML predictionsFromBatch on macOS; falls back to
+// predictChunk loop on other backends). mels[i] has lens[i]*kMels floats; beatOuts[i]/downOuts[i] receive lens[i] logits.
+bool predictBatch(Model::Impl& impl, int count, const float* const* mels, const int* lens,
+                  float* const* beatOuts, float* const* downOuts);
 
 // Where the network may be too slow to make a DJ wait for it (Windows; Intel Macs): over kSlowChunk for one chunk
 // (30 s of audio; a 5-minute track is 10 chunks) on a GPU at load, or on the CPU at all (Model::slow()).

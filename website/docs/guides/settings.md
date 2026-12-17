@@ -81,6 +81,7 @@ Audio memory: Keeps the memory rekordbox's audio works with in RAM, so playback 
 | `audiomem_code` | `1` | Keep rekordbox's own code in memory (1 on, 0 off) (applies after a restart) |
 | `audiomem_decks` | `1` | Keep a playing deck's audio ready (1 on, 0 off) (applies after a restart) |
 | `audiomem_fx` | `1` | Keep the FX buffers in memory (1 on, 0 off) (applies after a restart) |
+| `audiomem_fx_mb` | `0` | Max memory pinned for FX buffers. 0: automatic (192 MB on 16 GB Macs, unlimited on larger Macs). [MB] (applies after a restart) |
 | `audiomem_lazy` | `1` | Prepare a deck's buffers off the main thread (1 on, 0 off) (applies after a restart) |
 
 ### autocue
@@ -131,12 +132,13 @@ Beat grids: Better beat grids: the Beat This! beat tracker's tempo and bar start
 |---|---|---|
 | `bettergrid` | `1` | `0` switches the mod off, `1` on. Applies after a restart of rekordbox. |
 | `bettergrid_apply` | `1` | Use the better grids. Off: both grids are only compared in the log, and rekordbox's is kept. (1 on, 0 off) |
-| `bettergrid_bars` | `1` | Let the music decide where the bar starts. When rekordbox and Beat This! disagree: the 1 goes on the beat where the track changes. (1 on, 0 off) |
+| `bettergrid_bars` | `1` | Let the music decide where the bar starts. The 1 goes on the beat where the track changes. (1 on, 0 off) |
 | `bettergrid_debug` | `0` | Log the beats of both grids |
 | `bettergrid_genre` | `1` | Let the genre pick between half and double tempo. A drum & bass track at 87 becomes 174. (1 on, 0 off) |
 | `bettergrid_halfbeat` | `1` | Move grids that sit on the off-beats |
 | `bettergrid_kick` | `1` | Move the grid onto the kicks. When the kick sits a steady 50 ms or more off the grid over the whole track. (1 on, 0 off) |
 | `bettergrid_min_fit` | `0.6` | Trust Beat This! from this fit on |
+| `bettergrid_mode` | `replace` (macOS), `hybrid` (Windows) | macOS: Beat detection. Beat This! skips rekordbox's beat detector (faster and tighter on kicks and snares); hybrid runs both and combines them. (replace: Beat This! (skip rekordbox); hybrid: Combine with rekordbox; compare: Compare only (keep rekordbox's)). Windows: Beat detection. Beat This! skips rekordbox's beat detector on macOS; hybrid runs both and combines them. (replace: Beat This! (skip rekordbox); hybrid: Combine with rekordbox; compare: Compare only (keep rekordbox's)) |
 | `bettergrid_offbeat` | `1` | Fix grids that sit on a hi-hat or a clap (1 on, 0 off) |
 | `bettergrid_rb_first` | `1` | Show rekordbox's grid on the deck meanwhile (1 on, 0 off) |
 | `bettergrid_slow` | `0` | Wait for Beat This! on a deck even where it is slow. Windows and Intel Macs. (1 on, 0 off) |
@@ -169,6 +171,27 @@ HTDemucs stems: Separates stems with HTDemucs v4 instead of rekordbox's own engi
 | `betterstems_safe` | `0` | Safer GPU mode. Windows: for a graphics card that gives noisy stems. (0: Off; 1: No graph fusion; 2: Safe mode) (applies after a restart) (Windows only) |
 | `betterstems_slow` | `0` | Use HTDemucs even where it is slow. Windows and Intel Macs: on the CPU, or on a GPU that needs over a second for a segment. (1 on, 0 off) (applies after a restart) |
 | `betterstems_warmup` | `1` | Run the model once at launch (1 on, 0 off) |
+
+### bpmdelta
+
+BPM difference: A column showing each track's tempo distance (%) from the master deck, sorted closest first (including half/double time).
+
+| Option | Default | Meaning |
+|---|---|---|
+| `bpmdelta` | `1` | `0` switches the mod off, `1` on. Applies after a restart of rekordbox. |
+| `bpmdelta_halftime` | `1` | Also match half and double tempo (½× / 2×) (1 on, 0 off) |
+| `bpmdelta_title` | `BPM Δ` | Title of the column |
+
+### cleanload
+
+Clean deck on load: Unmutes stems and resets Key Shift when a new track loads onto a deck (Instant Doubles keep their state).
+
+| Option | Default | Meaning |
+|---|---|---|
+| `cleanload` | `1` (macOS), `0` (Windows) | `0` switches the mod off, `1` on. Applies after a restart of rekordbox. Off on Windows until it has run on a PC: `1` there to try it. |
+| `cleanload_key` | `1` | Reset Key Shift to 0 when loading a track (1 on, 0 off) |
+| `cleanload_keysync` | `0` | Turn off Key Sync when loading a track (1 on, 0 off) |
+| `cleanload_stems` | `1` | Unmute all stems when loading a track (1 on, 0 off) |
 
 ### fastwave
 
@@ -366,6 +389,7 @@ Lighter layout: Menus and Preferences open sooner and resizing is smoother: reko
 |---|---|---|
 | `relayout` | `1` (macOS), `0` (Windows) | `0` switches the mod off, `1` on. Applies after a restart of rekordbox. Off on Windows until it has run on a PC: `1` there to try it. |
 | `relayout_check` | `0` | Check every button image that was kept (1 on, 0 off) |
+| `relayout_deck_laf` | `1` | Repaint decks instead of rebuilding their theme on track updates (1 on, 0 off) |
 | `relayout_hidden` | `1` | Skip panels that aren't showing (1 on, 0 off) |
 | `relayout_log` | `0` | Log each layout pass (1 on, 0 off) |
 
@@ -420,6 +444,17 @@ Spotify log: Stops rekordbox from rewriting its Spotify log file several times a
 | Option | Default | Meaning |
 |---|---|---|
 | `spotifylog` | `1` | `0` switches the mod off, `1` on. Applies after a restart of rekordbox. |
+
+### spotifymeta
+
+Spotify metadata overlay: Fills blank BPM, Key and Genre cells on Spotify Search and un-imported playlists from tracks Platendoos already knows.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `spotifymeta` | `1` | `0` switches the mod off, `1` on. Applies after a restart of rekordbox. |
+| `spotifymeta_bpm` | `1` | Show known BPM on blank Spotify rows (1 on, 0 off) |
+| `spotifymeta_genre` | `1` | Show known Genre on blank Spotify rows (1 on, 0 off) |
+| `spotifymeta_key` | `1` | Show known Key on blank Spotify rows (1 on, 0 off) |
 
 ### spotifystart
 
@@ -486,6 +521,17 @@ Tidy track menu: A calmer right-click menu on tracks. [More →](/mods/tidymenu)
 | `tidymenu_group` | `1` | Put the mods' items in a platendoos submenu (1 on, 0 off) |
 | `tidymenu_hide` | `1` | Hide greyed-out items (1 on, 0 off) |
 | `tidymenu_log` | `0` | Log the items of each menu (1 on, 0 off) |
+
+### tidyui
+
+Calm header: Hides the Free Plus button, floating ad banner and trial upgrade pop-ups.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `tidyui` | `1` (macOS), `0` (Windows) | `0` switches the mod off, `1` on. Applies after a restart of rekordbox. Off on Windows until it has run on a PC: `1` there to try it. |
+| `tidyui_ads` | `1` | Hide the floating ad banner (1 on, 0 off) (applies after a restart) |
+| `tidyui_nags` | `1` | Suppress trial and upgrade pop-up dialogs (1 on, 0 off) |
+| `tidyui_plan` | `1` | Hide the plan / Free Plus button in the header (1 on, 0 off) |
 
 ### timing
 

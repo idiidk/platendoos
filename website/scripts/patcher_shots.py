@@ -26,7 +26,7 @@ def state(mac):
              'Disk space: 182.4 GB free' if mac else 'Disk space: 120.0 GB free']
     return {'platform': 'macOS' if mac else 'Windows', 'patcher': version, 'found': True, 'app': app, 'version': '7.3.0', 'build': '',
             'tested': True, 'supported': True, 'problem': '', 'dest': '', 'installed': False, 'phase': 'ready', 'error': '', 'job': 'install',
-            'made': '', 'canPortable': True, 'portableProblem': '', 'flx4': True, 'desktop': True, 'takeData': True, 'takeLogin': True, 'off': [],
+            'made': '', 'sources': [{'app': app, 'version': '7.3.0'}], 'canPortable': True, 'portableProblem': '', 'flx4': True, 'desktop': True, 'takeData': True, 'takeLogin': True, 'slim': mac, 'slimFor': 'Apple Silicon' if mac else '', 'off': [],
             'notes': [{'state': 'ok', 'label': '', 'detail': n} for n in notes],
             'mods': [{'state': 'ok' if (m if mac else w) == 'true' else 'off', 'label': name, 'detail': summary.replace('\\"', '"')}
                      for name, summary, m, w in mods],

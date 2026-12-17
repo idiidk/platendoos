@@ -161,15 +161,46 @@ using namespace rbm;
 typedef JStr* (*GetStringFn)(const void* self, JStr* result, const void* track, int col);
 extern "C" JStr* rbm_hook_paint_getString(const void* self, JStr* result, const void* track, int col) {
     Column* c = col >= 54 ? column(col) : nullptr;
-    if (!c) return RBM_ORIG(paint_getString, GetStringFn)(self, result, track, col);
-    return new (result) JStr(on(*c) ? c->text((const char*)track).c_str() : "");
+    if (c) return new (result) JStr(on(*c) ? c->text((const char*)track).c_str() : "");
+    JStr* out = RBM_ORIG(paint_getString, GetStringFn)(self, result, track, col);
+    if ((col == 24 || col == 29 || col == 34) && out &&
+        (!out->text || !out->text[0] || (col == 29 && (!strcmp(out->text, "0.00") || !strcmp(out->text, "0"))))) {
+        if (auto fb = service<std::string (*)(const char*, int)>("spotifymeta.cell")) {
+            std::string s = fb((const char*)track, col);
+            if (!s.empty()) {
+                out->~JStr();
+                return new (result) JStr(s.c_str());
+            }
+        }
+    }
+    return out;
 }
 #else
 typedef JStr (*GetStringFn)(const void* self, const void* track, int col);
 extern "C" JStr rbm_hook_paint_getString(const void* self, const void* track, int col) {
     Column* c = col >= 54 ? column(col) : nullptr;
-    if (!c) return RBM_ORIG(paint_getString, GetStringFn)(self, track, col);
-    return JStr(on(*c) ? c->text((const char*)track).c_str() : "");
+    if (c) return JStr(on(*c) ? c->text((const char*)track).c_str() : "");
+    if (col == 24 || col == 29 || col == 34) {
+        if (auto fb = service<std::string (*)(const char*, int)>("spotifymeta.cell")) {
+            const char* t = (const char*)track;
+            bool blank = (col == 29) ? (trackBpm(t) <= 0)
+                       : (col == 34) ? (!trackKey(t) || !trackKey(t)[0])
+                       : false;
+            if (blank) {
+                std::string s = fb(t, col);
+                if (!s.empty()) return JStr(s.c_str());
+            } else if (col == 24) {
+                const char* p = trackPath(t);
+                if (p && !strncmp(p, "spotify:", 8)) {
+                    JStr orig = RBM_ORIG(paint_getString, GetStringFn)(self, track, col);
+                    if (orig.text && orig.text[0]) return JStr(orig.text);
+                    std::string s = fb(t, col);
+                    return JStr(s.c_str());
+                }
+            }
+        }
+    }
+    return RBM_ORIG(paint_getString, GetStringFn)(self, track, col);
 }
 #endif
 

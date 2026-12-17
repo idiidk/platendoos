@@ -53,14 +53,29 @@ std::map<std::string, Kept> g_kept;
 std::set<std::string> g_decoding;
 size_t g_keptBytes;
 
-void trim(double cap) {  // g_lock held: the least recently used go first
+constexpr double kIdleTtl = 300.0;  // 5 minutes: release decoded PCM once windows are idle
+
+std::vector<Pcm> trim(double cap) {  // g_lock held: expired entries first, then least recently used
+    std::vector<Pcm> drop;
+    double cutoff = now() - kIdleTtl;
+    for (auto it = g_kept.begin(); it != g_kept.end();) {
+        if (it->second.usedAt < cutoff) {
+            g_keptBytes -= it->second.pcm->size() * sizeof(int16_t);
+            drop.push_back(std::move(it->second.pcm));
+            it = g_kept.erase(it);
+        } else {
+            ++it;
+        }
+    }
     while ((double)g_keptBytes > cap && !g_kept.empty()) {
         auto oldest = g_kept.begin();
         for (auto it = g_kept.begin(); it != g_kept.end(); ++it)
             if (it->second.usedAt < oldest->second.usedAt) oldest = it;
         g_keptBytes -= oldest->second.pcm->size() * sizeof(int16_t);
+        drop.push_back(std::move(oldest->second.pcm));
         g_kept.erase(oldest);
     }
+    return drop;
 }
 
 // Decodes the track with rekordbox's reader. Opening a stream that Spotify hasn't buffered yet fails (the reader's
@@ -127,6 +142,7 @@ bool read(const char* uriC, Pcm* stereo, int* rate, std::string* why) {
     }
     auto pcm = std::make_shared<std::vector<int16_t>>();
     bool ok = decode(uri, pcm.get(), rate, why);
+    std::vector<Pcm> drop;
     {
         std::lock_guard<std::mutex> l(g_lock);
         g_decoding.erase(uri);
@@ -134,10 +150,11 @@ bool read(const char* uriC, Pcm* stereo, int* rate, std::string* why) {
         if (ok && (double)(pcm->size() * sizeof(int16_t)) <= cap) {
             g_kept[uri] = {pcm, *rate, now()};
             g_keptBytes += pcm->size() * sizeof(int16_t);
-            trim(cap);
+            drop = trim(cap);
         }
     }
     g_done.notify_all();
+    drop.clear();
     if (ok) *stereo = pcm;
     return ok;
 }
@@ -150,8 +167,11 @@ void tick() {
     static double nextAt;
     if (now() < nextAt) return;
     nextAt = now() + 5;
-    std::lock_guard<std::mutex> l(g_lock);
-    trim(std::max(0.0, opt::mb.number()) * 1e6);  // (a smaller limit set meanwhile)
+    std::vector<Pcm> drop;
+    {
+        std::lock_guard<std::mutex> l(g_lock);
+        drop = trim(std::max(0.0, opt::mb.number()) * 1e6);  // (a smaller limit set meanwhile, or idle TTL)
+    }
 }
 
 }  // namespace

@@ -203,23 +203,32 @@ inline std::vector<std::filesystem::path> textFiles(const std::filesystem::path&
     std::vector<fs::path> files{data / fs::path(l.mods) / "config.txt"};
     std::vector<fs::path> dirs{data / fs::path(l.settings)};
     if (std::string(l.library) != l.settings) dirs.push_back(data / fs::path(l.library));
-    for (const fs::path& dir : dirs)
+    for (const fs::path& dir : dirs) {
+        ec.clear();
         for (auto it = fs::recursive_directory_iterator(dir, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
-            if (it->is_directory(ec)) {
+            std::error_code st;
+            if (it->is_directory(st)) {
                 if (it->path().filename() == "share") it.disable_recursion_pending();
                 continue;
             }
-            std::string ext = it->path().extension().string();
+            if (st) continue;
+            std::string name = u8(it->path().filename());
+            if (name.rfind("._", 0) == 0) continue;  // AppleDouble resource fork on FAT32/exFAT
+            std::string ext = u8(it->path().extension());
             for (char& c : ext) c = (char)tolower((unsigned char)c);
-            if (it->is_regular_file(ec) && it->file_size(ec) < (8u << 20) && (ext == ".settings" || ext == ".xml" || ext == ".json" || ext == ".txt"))
-                files.push_back(it->path());
+            if (it->is_regular_file(st) && !st) {
+                auto sz = it->file_size(st);
+                if (!st && sz < (8u << 20) && (ext == ".settings" || ext == ".xml" || ext == ".json" || ext == ".txt"))
+                    files.push_back(it->path());
+            }
         }
+    }
     return files;
 }
 
 // Changes the folders of fromTo (full paths, / between the folders; the first that fits wins, so a folder inside
-// another one goes first) in those files, in each way a path is written: with / , with \ , with \\ (JSON), and as
-// rekordbox's XML writes it. Whole folder names only, and only at the start of a path. One pass over each file:
+// another one goes first) in those files, escaping per file kind (.settings/.xml as JUCE XML, .json with \ and "
+// escaped, .txt as raw UTF-8). Whole folder names only, and only at the start of a path. One pass over each file:
 // what was put in is never changed again (a copy made inside the home folder it takes its paths from).
 inline void swapPaths(const std::vector<std::filesystem::path>& files, const std::vector<std::pair<std::string, std::string>>& fromTo) {
     namespace fs = std::filesystem;
@@ -228,20 +237,34 @@ inline void swapPaths(const std::vector<std::filesystem::path>& files, const std
         for (char c : p) c == '/' ? out += sep : out += c;
         return out;
     };
-    std::vector<std::pair<std::string, std::string>> swaps;
+    auto jsonEscaped = [](const std::string& s) {
+        std::string out;
+        for (char c : s) {
+            if (c == '\\' || c == '"') out += '\\';
+            out += c;
+        }
+        return out;
+    };
+    std::vector<std::pair<std::string, std::string>> xmlSwaps, jsonSwaps, txtSwaps;
     for (auto& [from, to] : fromTo) {
         if (from.empty() || sameText(from, to)) continue;
-        for (const char* sep : {"/", "\\", "\\\\"}) {
-            swaps.push_back({with(from, sep), with(to, sep)});
-            std::string x = xmlEscaped(swaps.back().first);
-            if (sep[1] == 0 && x != swaps.back().first) swaps.push_back({x, xmlEscaped(swaps.back().second)});
+        for (const char* sep : {"/", "\\"}) {
+            std::string rawFrom = with(from, sep), rawTo = with(to, sep);
+            std::string escFrom = xmlEscaped(rawFrom), escTo = xmlEscaped(rawTo);
+            if (escFrom != rawFrom) xmlSwaps.push_back({escFrom, escTo});
+            xmlSwaps.push_back({rawFrom, escTo});
+            jsonSwaps.push_back({jsonEscaped(rawFrom), jsonEscaped(rawTo)});
+            txtSwaps.push_back({rawFrom, rawTo});
         }
     }
-    if (swaps.empty()) return;
+    if (txtSwaps.empty()) return;
     auto lower = [](char c) { return (char)tolower((unsigned char)c); };
     for (const fs::path& f : files) {
         std::string s, out;
         if (!readText(f, &s)) continue;
+        std::string ext = u8(f.extension());
+        for (char& c : ext) c = lower(c);
+        const auto& swaps = (ext == ".settings" || ext == ".xml") ? xmlSwaps : ext == ".json" ? jsonSwaps : txtSwaps;
         bool changed = false;
         for (size_t i = 0; i < s.size();) {
             const std::pair<std::string, std::string>* hit = nullptr;
@@ -375,17 +398,33 @@ inline void firstStartDone(const std::filesystem::path& data, const Layout& l) {
 inline void firstStart(const std::filesystem::path& own, const std::filesystem::path& data, const Layout& l, const std::string& machine) {
     namespace fs = std::filesystem;
     std::error_code ec;
-    fs::path file = data / fs::path(l.settings) / "rekordbox6" / "activations.xml", note = data / fs::path(l.mods) / "first-start.txt";
-    std::string theirs, mine, seen, id = computerId(machine);
+    fs::path file = data / fs::path(l.settings) / "rekordbox6" / "activations.xml",
+             note = data / fs::path(l.mods) / "first-start.txt",
+             pendingFile = data / fs::path(l.mods) / "first-start-pending.txt";
+    std::string theirs, mine, seen, pending, id = computerId(machine);
     if (!own.empty()) readText(own / "rekordbox6" / "activations.xml", &theirs);
     readText(file, &mine);
     readText(note, &seen);
-    bool known = id.empty() || seen.find(id) != std::string::npos;
+    readText(pendingFile, &pending);
+    while (!pending.empty() && (pending.back() == '\n' || pending.back() == '\r')) pending.pop_back();
     std::vector<std::string> here = initMarks(theirs), have = initMarks(mine);
+    // If a previous start left out/stripped <init_done> for `pending` so rbinit could run, only promote `pending`
+    // into first-start.txt if <init_done> is actually present now (rbinit succeeded rather than being cancelled).
+    if (!pending.empty()) {
+        if (!have.empty() && seen.find(pending) == std::string::npos) {
+            fs::create_directories(note.parent_path(), ec);
+            if (!seen.empty() && seen.back() != '\n') seen += '\n';
+            seen += pending + "\n";
+            writeText(note, seen);
+        }
+        fs::remove(pendingFile, ec);
+    }
+    bool known = id.empty() || seen.find(id) != std::string::npos;
+    bool hasInit = !have.empty();
     if (!here.empty() && have.empty()) {
         size_t v = theirs.find("<version"), ve = v == std::string::npos ? v : theirs.find('>', v);
         fs::create_directories(file.parent_path(), ec);
-        writeText(file, withInitMarks(mine, here, ve == std::string::npos ? "" : theirs.substr(v, ve + 1 - v)));
+        if (writeText(file, withInitMarks(mine, here, ve == std::string::npos ? "" : theirs.substr(v, ve + 1 - v)))) hasInit = true;
     } else if (here.empty() && !have.empty() && !known && !seen.empty()) {
         for (const std::string& m : have) {
             size_t a = mine.find(m), b = a + m.size();
@@ -395,12 +434,16 @@ inline void firstStart(const std::filesystem::path& own, const std::filesystem::
             if (b < mine.size() && mine[b] == '\n') b++;
             mine.erase(a, b - a);
         }
-        writeText(file, mine);
+        if (writeText(file, mine)) hasInit = false;
     }
     if (!known) {
         fs::create_directories(note.parent_path(), ec);
-        if (!seen.empty() && seen.back() != '\n') seen += '\n';
-        writeText(note, seen + id + "\n");
+        if (hasInit) {
+            if (!seen.empty() && seen.back() != '\n') seen += '\n';
+            writeText(note, seen + id + "\n");
+        } else {
+            writeText(pendingFile, id + "\n");
+        }
     }
 }
 
@@ -562,15 +605,33 @@ inline void removeLogin(const std::filesystem::path& rekordbox6) {
 // A copy's note that its half for a platform had a login at its last start (shareLogin).
 inline std::filesystem::path loginNote(const std::filesystem::path& data, const Layout& l) { return data / std::filesystem::path(l.mods) / "login.txt"; }
 
-// A copy without any login: both platforms' halves. Whether there was one.
+// A copy without any login: both platforms' halves (rekordbox's account and streaming services' *Setting.txt /
+// .beatport / .beatsource). Whether there was one.
 inline bool dropLogin(const std::filesystem::path& data) {
+    namespace fs = std::filesystem;
     std::error_code ec;
     bool was = false;
+    const std::string tail = "Setting.txt";
     for (const Layout* l : {&kMac, &kWindows}) {
-        std::filesystem::path folder = data / std::filesystem::path(l->settings) / "rekordbox6";
+        fs::path folder = data / fs::path(l->settings) / "rekordbox6";
         was = hasLogin(folder) || was;
-        if (std::filesystem::exists(folder, ec)) removeLogin(folder);
-        std::filesystem::remove(loginNote(data, *l), ec);
+        if (fs::exists(folder, ec)) {
+            removeLogin(folder);
+            std::vector<fs::path> extra;
+            std::error_code de;
+            for (auto it = fs::directory_iterator(folder, de); !de && it != fs::directory_iterator(); it.increment(de)) {
+                std::string name = u8(it->path().filename());
+                bool isSetting = name.size() > tail.size() && sameText(name.substr(name.size() - tail.size()), tail);
+                if (isSetting || sameText(name, ".beatport") || sameText(name, ".beatsource"))
+                    extra.push_back(it->path());
+            }
+            for (const fs::path& p : extra) {
+                std::error_code re;
+                fs::remove_all(p, re);
+                was = true;
+            }
+        }
+        fs::remove(loginNote(data, *l), ec);
     }
     return was;
 }
@@ -582,16 +643,24 @@ inline void shareLogin(const std::filesystem::path& data, const Layout& mine, co
     namespace fs = std::filesystem;
     std::error_code ec;
     fs::path a = data / fs::path(mine.settings) / "rekordbox6", b = data / fs::path(other.settings) / "rekordbox6";
-    fs::path note = loginNote(data, mine);
+    fs::path note = loginNote(data, mine), otherNote = loginNote(data, other);
     auto had = [&] {
         fs::create_directories(note.parent_path(), ec);
         if (!fs::exists(note, ec)) writeText(note, "1\n");
     };
-    if (hasLogin(a)) return had();
+    if (hasLogin(a)) {
+        if (fs::exists(otherNote, ec) && !hasLogin(b)) {  // the other platform logged out: propagate cleanly
+            removeLogin(a);
+            fs::remove(note, ec);
+            fs::remove(otherNote, ec);
+            return;
+        }
+        return had();
+    }
     if (fs::exists(note, ec)) {
         if (fs::exists(b, ec)) removeLogin(b);
         fs::remove(note, ec);
-        fs::remove(loginNote(data, other), ec);
+        fs::remove(otherNote, ec);
     } else if (hasLogin(b) && copyLogin(b, a)) {
         had();
     }
@@ -631,6 +700,7 @@ inline bool readComputer(const std::filesystem::path& file, std::string* from, s
     if (!readText(file, &text)) return false;
     size_t nl = text.find('\n');
     *from = text.substr(0, nl);
+    while (!from->empty() && from->back() == '\r') from->pop_back();
     *values = settingsValues(nl == std::string::npos ? "" : text.substr(nl + 1), computerValue);
     return true;
 }
@@ -677,6 +747,7 @@ inline void computerSettings(const std::filesystem::path& own, const std::filesy
     Values mine = settingsValues(text, computerValue, &rest), host, kept;
     if (!own.empty() && readText(own / "rekordbox6" / "rekordbox3.settings", &theirs)) host = settingsValues(theirs, computerValue);
     std::string hostMark = host.empty() ? "-" : valuesMark(host);  // (as kept on a computer's first line)
+    if (hostMark.empty()) hostMark = "-";
     bool known = readComputer(dir / (id + ".txt"), &keptFrom, &kept);
     fs::create_directories(dir, ec);
     if (!last.empty() && last != id) {  // (the file's set is another computer's: kept for it, with the mark it had)
@@ -687,7 +758,7 @@ inline void computerSettings(const std::filesystem::path& own, const std::filesy
     }
     const Values* want = nullptr;  // (null: the file stays as it is)
     static const Values kNone;
-    bool changedHere = known && !host.empty() && keptFrom != hostMark;
+    bool changedHere = known && !host.empty() && hostMark != "-" && keptFrom != hostMark;
     if (last == id) {
         if (changedHere) want = &host;
     } else if (last.empty()) {

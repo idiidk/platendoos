@@ -92,16 +92,20 @@ extern "C" bool rbm_hook_midiout_wait(void* event, double ms) {
         if (interval != first) interval = first;
         return wait(event, first);
     }
-    if (interval == first) interval = first + kIdleMs;  // (any other value: sendPriorityMessage then signals the event)
+    bool bumped = (interval == first);
+    if (bumped) interval = first + kIdleMs;  // (any other value: sendPriorityMessage then signals the event)
     if (*(size_t*)(helper + O_midiQueued)) {            // one a turn, at rekordbox's own pace
         g_midiBusy.fetch_add(1, std::memory_order_relaxed);
         return wait(event, first);
     }
     double idle = kIdleMs;
+    // Honour shorter caller timeouts for scheduled timed MIDI events (when not our initial first-ms call).
+    if (!bumped && ms > 0 && ms < idle) idle = ms;
     if (*(void**)(helper + O_midiKeepAlive)) {
         uint32_t since = at<uint32_t (*)()>(A_msCounter)() - *(uint32_t*)(helper + O_midiSentAt);
         double due = (double)kKeepAliveMs - (double)since;
-        idle = due < 1 ? 1 : due < kIdleMs ? due : kIdleMs;
+        if (due < 1) due = 1;
+        if (due < idle) idle = due;
     }
     g_midiIdle.fetch_add(1, std::memory_order_relaxed);
     return wait(event, idle);
@@ -168,13 +172,12 @@ static Channel* channelOf(void* array) {
     return nullptr;  // (more arrays than rekordbox has: left alone)
 }
 static bool allZero(const float* p, int n) {  // exactly: +0 or -0, nothing smaller than that counts
-    uint32_t any = 0;
     for (int i = 0; i < n; i++) {
         uint32_t bits;
         memcpy(&bits, p + i, 4);
-        any |= bits & 0x7fffffff;
+        if (bits & 0x7fffffff) return false;
     }
-    return any == 0;
+    return true;
 }
 // What the gate / comp reads of an array: every generator's envelope of this block and its average.
 static uint64_t outputsOf(void* array, int n) {

@@ -168,6 +168,45 @@ bool readStereo16(const std::string& path, std::vector<int16_t>* out, int* rate)
     return !err && !out->empty();
 }
 
+bool streamStereo16(const std::string& path, int* rate, long long* totalFrames,
+                    const std::function<bool(const int16_t*, size_t)>& onChunk) {
+    if (Aiff a(path); a.ok) {
+        std::vector<int16_t> all;
+        if (!aiff::readStereo16(a.f, a.x, &all)) return false;
+        if (rate) *rate = a.rate();
+        size_t n = all.size() / 2;
+        if (totalFrames) *totalFrames = (long long)n;
+        return n > 0 && onChunk(all.data(), n);
+    }
+    MfThread mf;
+    Ptr<IMFSourceReader> r;
+    if (!mf.ok || !openReader(path, r)) return false;
+    int hz = nativeRate(r.p);
+    if (hz <= 0 || !decodeTo16(r.p, hz)) return false;
+    if (rate) *rate = hz;
+    double secs = seconds(r.p);
+    if (totalFrames) *totalFrames = secs > 0 ? (long long)(secs * hz + 0.5) : 0;
+    std::vector<uint8_t> b;
+    bool err = false;
+    size_t total = 0;
+    constexpr size_t kMinChunkBytes = 65536 * 4;
+    while (readMore(r.p, b, &err)) {
+        if (b.size() >= kMinChunkBytes) {
+            size_t n = b.size() / 4;
+            if (!onChunk((const int16_t*)b.data(), n)) return false;
+            total += n;
+            b.erase(b.begin(), b.begin() + n * 4);
+        }
+    }
+    if (err) return false;
+    if (b.size() >= 4) {
+        size_t n = b.size() / 4;
+        if (!onChunk((const int16_t*)b.data(), n)) return false;
+        total += n;
+    }
+    return total > 0;
+}
+
 bool readMono(const std::string& path, std::vector<float>* out, int* rate) {
     std::vector<int16_t> x;
     if (!readStereo16(path, &x, rate)) return false;

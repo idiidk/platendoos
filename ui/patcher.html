@@ -2,206 +2,405 @@
 <html><head><meta charset="utf-8"><title>platendoos patcher</title>
 <link rel="stylesheet" href="common.css">
 <style>
-  #app { display: flex; flex-direction: column; height: 100%; padding: 18px 20px 14px; gap: 12px; }
-  #head { display: flex; align-items: center; gap: 14px; }
-  .chip { display: inline-flex; align-items: center; height: 40px; width: 225px; background: #303030; border-radius: 8px; overflow: hidden; flex: none; }
-  .chip .icon { width: 40px; height: 40px; background: #2978eb; border-radius: 8px; display: flex; align-items: center; justify-content: center; }
-  .chip .name { flex: 1; text-align: center; font-weight: 700; font-size: 22px; letter-spacing: 1.5px; color: #e0e0e0; }
-  #intro { color: var(--fg2); font-size: 12px; }
-  #intro b { color: var(--fg); font-weight: 600; }
-  .card { background: var(--bg2); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
-  .card h2 { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .6px; color: var(--fg2); margin: 0 0 6px; display: flex; align-items: center; }
+  #app { display: flex; flex-direction: column; height: 100%; padding: 18px 22px 16px; gap: 14px; }
+  #head { display: flex; align-items: center; gap: 12px; }
+  .chip { display: inline-flex; align-items: center; height: 34px; width: 190px; background: #303030; border-radius: 8px; overflow: hidden; flex: none; }
+  .chip .icon { width: 34px; height: 34px; background: #2978eb; border-radius: 8px; display: flex; align-items: center; justify-content: center; }
+  .chip .name { flex: 1; text-align: center; font-weight: 700; font-size: 18px; letter-spacing: 1.5px; color: #e0e0e0; }
+  #head .sp { flex: 1; }
+  #ver { color: var(--fg3); font-size: 11px; white-space: nowrap; }
+  #main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
+  .card { background: var(--bg2); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .card h2 { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .6px; color: var(--fg2); margin: 0; display: flex; align-items: center; gap: 10px; }
   .card h2 .sp { flex: 1; }
-  .card h2 .count { text-transform: none; letter-spacing: 0; font-weight: 500; }
-  .row { display: flex; gap: 8px; align-items: baseline; padding: 2px 0; }
-  .row .ic { width: 14px; flex: none; text-align: center; font-weight: 700; }
-  .row .lbl { flex: none; min-width: 92px; font-weight: 500; }
-  .row .det { color: var(--fg2); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
-  .ok .ic { color: var(--green); } .warn .ic { color: var(--orange); } .fail .ic { color: var(--red); } .off .ic { color: var(--fg3); }
-  .off .lbl, .off .det { color: var(--fg3); }
-  .warn .det { color: #e5b46a; } .fail .det { color: #ff8a80; }
+  .card h2 .count { text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--fg3); }
+  button.link { background: none; border: 0; min-width: 0; padding: 0; color: var(--accent); font-size: 11px; text-transform: none; letter-spacing: 0; font-weight: 500; }
+  button.link:hover:not(:disabled) { background: none; text-decoration: underline; }
+  button.link:active:not(:disabled) { background: none; }
+  button.quiet { background: none; border-color: transparent; color: var(--fg2); min-width: 0; padding: 5px 8px; }
+  button.quiet:hover:not(:disabled) { background: #333336; }
+  button.quiet.danger { color: #e8817a; }
+  #uninstall.confirm { background: #5a1d1d; border-color: var(--red); color: #fff; }
+  #uninstall.confirm:hover:not(:disabled) { background: #6b2424; }
+
+  /* the rekordbox it is made from */
   #rbHead { display: flex; align-items: center; gap: 12px; }
   #rbHead .grow { flex: 1; min-width: 0; }
   #rbName { font-size: 14px; font-weight: 600; }
-  #rbPath { color: var(--fg3); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: text; -webkit-user-select: text; }
-  #status { flex: none; font-size: 11px; font-weight: 600; padding: 3px 10px; border-radius: 10px; }
-  #status.ready { background: rgba(48,209,88,.15); color: var(--green); }
-  #status.blocked { background: rgba(255,69,58,.15); color: #ff8a80; }
-  #status.busy { background: rgba(10,132,255,.15); color: #6cb4ff; }
-  #notes:not(:empty) { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
-  #notes .row { padding: 3px 0; }
-  #notes .det { color: var(--fg); }
-  #main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; overflow: auto; }
-  #modsCard { flex: 1; min-height: 120px; display: flex; flex-direction: column; }
-  #mods { flex: 1; overflow: auto; min-height: 0; }
-  #mods .lbl { min-width: 92px; }
-  #mods .row.mod { cursor: default; align-items: flex-start; }
-  #mods .row.mod .ic { display: flex; justify-content: center; padding-top: 2px; }
-  #mods .row.unchecked .lbl, #mods .row.unchecked .det { color: var(--fg3); }
-  button.link { background: none; border: 0; min-width: 0; padding: 0 0 0 10px; color: var(--accent); font-size: 11px; text-transform: none; letter-spacing: 0; font-weight: 500; }
-  button.link:hover:not(:disabled) { background: none; text-decoration: underline; }
-  #options { display: flex; gap: 4px 18px; flex-wrap: wrap; align-items: center; }
-  #work { display: none; flex-direction: column; gap: 8px; flex: 1; min-height: 0; }
-  #work .progress { height: 8px; }
-  #log { flex: 1; min-height: 80px; overflow: auto; font: 11.5px/1.5 ui-monospace, Menlo, Consolas, monospace; color: var(--fg2);
-    user-select: text; -webkit-user-select: text; white-space: pre-wrap; }
+  /* its path with a small arrow; the (invisible) select over it opens the list of versions */
+  #rbPath { position: relative; display: inline-flex; align-items: center; gap: 6px; max-width: 100%; margin: 2px 0 0 -5px; padding: 1px 5px; color: var(--fg2); font-size: 11px;
+    border: 1px solid transparent; border-radius: 5px; vertical-align: top; }
+  #rbPath span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #rbPath svg { flex: none; }
+  #rbPath.pick:hover, #rbPath.pick:focus-within { border-color: var(--line); background: var(--bg3); color: var(--fg); }
+  #rbPath:not(.pick) svg, #rbPath:not(.pick) select { display: none; }
+  #rbPick { position: absolute; left: 0; top: 0; width: 100%; height: 100%; margin: 0; opacity: 0; font: inherit; }
+  #status { flex: none; font-size: 11px; font-weight: 500; padding: 3px 10px; border-radius: 10px; color: var(--fg2); background: var(--bg3); }
+  #status.ready { background: rgba(48,209,88,.12); color: #7fe39a; }
+  #status.blocked { background: rgba(255,69,58,.13); color: #ff8a80; }
+  #status.busy { background: rgba(10,132,255,.13); color: #6cb4ff; }
+  #checks { display: flex; align-items: center; gap: 10px; margin-top: 8px; font-size: 11px; color: var(--fg3); }
+  #checks .sp { flex: 1; }
+  #problems:not(:empty), #okList:not(:empty) { margin-top: 8px; }
+  .row { display: flex; gap: 8px; align-items: baseline; padding: 2px 0; }
+  .row .ic { width: 14px; flex: none; text-align: center; font-weight: 700; }
+  .row .det { color: var(--fg2); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+  .ok .ic { color: var(--green); } .warn .ic { color: var(--orange); } .fail .ic { color: var(--red); } .off .ic { color: var(--fg3); }
+  .warn .det { color: #e5b46a; } .fail .det { color: #ff8a80; }
+  #okList .row .det { color: var(--fg3); }
+
+  /* what to make: two tiles */
+  #modes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .mode { display: flex; flex-direction: column; gap: 3px; text-align: left; min-width: 0; padding: 11px 14px 12px; border-radius: 10px;
+    background: var(--bg2); border: 1px solid var(--line); color: var(--fg); }
+  .mode:hover:not(:disabled) { background: #2b2b2d; }
+  .mode:active:not(:disabled) { background: #2b2b2d; }
+  .mode b { font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  .mode b::before { content: ""; width: 12px; height: 12px; flex: none; border-radius: 50%; border: 1.5px solid var(--fg3); box-sizing: border-box; }
+  .mode span { color: var(--fg2); font-size: 11.5px; line-height: 1.4; }
+  .mode.on { border-color: var(--accent); background: rgba(10,132,255,.07); }
+  .mode.on b::before { border: 4px solid var(--accent); }
+  .mode:disabled { opacity: 1; }
+  .mode:disabled b, .mode:disabled span { color: var(--fg3); }
+
+  /* options: one per line, a short hint under it */
+  #options { display: flex; flex-direction: column; gap: 9px; }
+  .opt { display: flex; flex-direction: column; gap: 1px; }
+  .opt .hint { color: var(--fg3); font-size: 11px; padding-left: 19px; line-height: 1.4; }
+
+  #modsCard { display: flex; flex-direction: column; min-height: 0; }
+  #modsCard.open { flex: 1; }
+  #modsBody { display: none; flex: 1; min-height: 0; flex-direction: column; margin-top: 8px; }
+  #modsCard.open #modsBody { display: flex; }
+  #modTools { display: flex; align-items: center; gap: 12px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+  #modTools .sp { flex: 1; }
+  #modFilter { background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 5px;
+    padding: 2px 7px; font: inherit; font-size: 11px; width: 150px; outline: none;
+    user-select: text; -webkit-user-select: text; }
+  #modFilter:focus { border-color: var(--accent); }
+  #modFilter::placeholder { color: var(--fg3); }
+  #mods { flex: 1; overflow: auto; min-height: 0; padding-top: 4px; }
+  #mods .empty { color: var(--fg3); font-size: 11px; padding: 8px 2px; }
+  #mods .row.mod { align-items: center; padding: 3px 0; }
+  #mods .row.mod .ic { display: flex; justify-content: center; }
+  #mods .lbl { flex: none; width: 96px; font-weight: 500; }
+  #mods .det { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: none; -webkit-user-select: none; }
+  #mods .row.unchecked .lbl, #mods .row.unchecked .det, #mods .row.off .lbl, #mods .row.off .det { color: var(--fg3); }
+
+  /* while it works, and after */
+  #work { display: none; flex-direction: column; gap: 10px; }
+  #work.long { flex: 1; min-height: 0; }
+  #workHead { display: flex; align-items: baseline; gap: 10px; }
+  #workTitle { font-size: 14px; font-weight: 600; }
+  #workHead .sp { flex: 1; }
+  #pct { color: var(--fg3); font-size: 11px; font-variant-numeric: tabular-nums; }
+  #work .progress { height: 6px; }
+  #now { color: var(--fg2); min-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #log { display: none; flex: 1; min-height: 80px; overflow: auto; font: 11px/1.5 ui-monospace, Menlo, Consolas, monospace; color: var(--fg2);
+    background: var(--bg); border-radius: 6px; padding: 8px 10px; user-select: text; -webkit-user-select: text; white-space: pre-wrap; }
+  #work.long #log { display: block; }
   #log div.cur { color: var(--fg); }
-  #log div.cur::after { content: " …"; }
-  #banner { display: none; border-radius: 8px; padding: 10px 12px; font-weight: 500; user-select: text; -webkit-user-select: text; }
-  #banner.fail { display: block; background: rgba(255,69,58,.14); border: 1px solid rgba(255,69,58,.5); color: #ffb3ad; }
-  #banner.done { display: block; background: rgba(48,209,88,.12); border: 1px solid rgba(48,209,88,.45); color: #b9f5c8; }
-  #banner .sub { font-weight: 400; color: var(--fg2); margin-top: 3px; }
+  #banner { display: none; border-radius: 10px; padding: 12px 14px; user-select: text; -webkit-user-select: text; }
+  #banner b { font-size: 13px; font-weight: 600; }
+  #banner.fail { display: block; background: rgba(255,69,58,.10); border: 1px solid rgba(255,69,58,.4); }
+  #banner.fail b { color: #ffb3ad; }
+  #banner.done { display: block; background: rgba(48,209,88,.08); border: 1px solid rgba(48,209,88,.35); }
+  #banner.done b { color: #9fefb5; }
+  #banner .sub { color: var(--fg2); margin-top: 4px; line-height: 1.45; }
+  #banner .path { color: var(--fg); overflow-wrap: anywhere; }
+  #banner .link { font-size: 12px; margin-left: 4px; }
+
   #foot { display: flex; gap: 8px; align-items: center; }
   #foot button { white-space: nowrap; flex: none; }
-  #foot .ver { flex: 1; min-width: 0; color: var(--fg3); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  button.danger { color: #ff8a80; }
+  #foot .sp { flex: 1; }
   .hidden { display: none !important; }
-  .spin { display: inline-block; width: 10px; height: 10px; border: 2px solid var(--fg3); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; margin-right: 6px; vertical-align: -1px; }
+  .spin { display: inline-block; width: 9px; height: 9px; border: 2px solid rgba(255,255,255,.25); border-top-color: currentColor; border-radius: 50%; animation: spin .8s linear infinite; margin-right: 6px; vertical-align: -1px; }
   @keyframes spin { to { transform: rotate(360deg); } }
 </style></head>
 <body>
 <div id="app">
   <div id="head">
     <div class="chip">
-      <div class="icon"><svg width="29" height="29" viewBox="0 0 40 40" fill="none" stroke="#fff">
+      <div class="icon"><svg width="25" height="25" viewBox="0 0 40 40" fill="none" stroke="#fff">
         <circle cx="20" cy="20" r="12.4" stroke-width="3"/><circle cx="20" cy="20" r="6.8" stroke-width="1.5"/>
         <circle cx="20" cy="20" r="2.5" fill="#fff" stroke="none"/></svg></div>
       <div class="name">PLATENDOOS</div>
     </div>
-    <div id="intro"></div>
+    <span class="sp"></span>
+    <span id="ver"></span>
   </div>
-
-  <div id="banner"></div>
 
   <div id="main">
     <div class="card" id="rbCard">
-      <div id="rbHead"><div class="grow"><div id="rbName"></div><div id="rbPath"></div></div><span id="status"></span></div>
-      <div id="notes"></div>
+      <div id="rbHead"><div class="grow"><div id="rbName"></div><div id="rbPath" title="The rekordbox platendoos is made from: an install and a portable copy both use the one chosen here. Choose another installed version, or a rekordbox somewhere else (for example one unpacked from its installer)."><span id="rbPathText"></span><svg width="8" height="5"><path d="M1 1l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><select id="rbPick"></select></div></div><span id="status"></span></div>
+      <div id="problems"></div>
+      <div id="checks"><span id="checksText"></span><button class="link" id="checksToggle"></button><span class="sp"></span><button class="link" id="again">Check again</button></div>
+      <div id="okList" class="hidden"></div>
     </div>
-    <div class="card" id="modsCard"><h2>Mods<span class="sp"></span><span class="count" id="modCount"></span><button class="link" id="allOn">All on</button><button class="link" id="allOff">All off</button></h2><div id="mods"></div></div>
-    <div class="card" id="optCard"><h2>Options</h2><div id="options">
-      <label class="check" id="optFlx4"><input type="checkbox" data-opt="flx4"> DDJ-FLX4 mapping (decks 3/4 and stems; needs the flx4 mod)</label>
-      <label class="check" id="optDesktop"><input type="checkbox" data-opt="desktop"> Desktop shortcut</label>
-      <label class="check" id="optTake" title="Ticked: the portable copy gets a copy of this computer's rekordbox library and settings and the mods' settings, and is on its own from there (rekordbox must be closed while it is made). Music files aren't copied. The audio device and the window's place are kept per computer: elsewhere they start as the rekordbox installed there has them. Unticked: it starts as a fresh rekordbox."><input type="checkbox" data-opt="takeData"> Portable copy: with my library and settings</label>
-      <label class="check" id="optLogin" title="Ticked: the portable copy starts logged in to your rekordbox account, on any computer. The copy then holds that login: anyone who has the drive can use the account in it, so before giving the drive away, make the copy again with this unticked. The streaming services' logins aren't copied. Unticked: the copy holds no login (one it had is taken out) and rekordbox asks you to log in at its next start."><input type="checkbox" data-opt="takeLogin"> Portable copy: with my rekordbox login</label>
+
+    <div id="modes">
+      <button class="mode" data-mode="install"><b id="installTitle">Install</b><span id="installText"></span></button>
+      <button class="mode" data-mode="portable"><b>Portable copy</b><span id="portableText"></span></button>
+    </div>
+
+    <div class="card" id="optCard"><div id="options">
+      <label class="opt" data-for="portable"><span class="check"><input type="checkbox" data-opt="takeData"> With my library and settings</span>
+        <span class="hint">Your collection, playlists, analysis and settings, as they are now (close rekordbox first). Music files aren't copied.</span></label>
+      <label class="opt" data-for="portable"><span class="check"><input type="checkbox" data-opt="takeLogin"> With my rekordbox login</span>
+        <span class="hint">Starts logged in on any computer, so whoever has the stick can use your account: untick and make it again before you give it away.</span></label>
+      <label class="opt" data-for="portable" id="optSlim"><span class="check"><input type="checkbox" data-opt="slim"> <span id="slimText"></span></span>
+        <span class="hint" id="slimHint"></span></label>
+      <label class="opt" data-for="install" id="optDesktop"><span class="check"><input type="checkbox" data-opt="desktop"> Desktop shortcut</span></label>
+      <label class="opt"><span class="check"><input type="checkbox" data-opt="flx4"> DDJ-FLX4 mapping</span>
+        <span class="hint">Decks 3 and 4 and stems on the controller (needs the flx4 mod).</span></label>
     </div></div>
-    <div class="card" id="work"><h2>Progress</h2><div class="progress"><div id="bar" style="width:0"></div></div><div id="log"></div></div>
+
+    <div class="card" id="modsCard">
+      <h2>Mods<span class="count" id="modCount"></span><span class="sp"></span><button class="link" id="modsToggle"></button></h2>
+      <div id="modsBody">
+        <div id="modTools"><button class="link" id="allOn" title="Turn every mod on, including untested ones">All on</button><button class="link" id="allOff">All off</button><button class="link" id="modDefaults" title="Restore the recommended defaults (untested mods stay off)">Defaults</button><span class="sp"></span><input type="search" id="modFilter" placeholder="Filter mods…" spellcheck="false"></div>
+        <div id="mods"></div>
+      </div>
+    </div>
+
+    <div id="banner"></div>
+    <div class="card" id="work">
+      <div id="workHead"><span id="workTitle"></span><span class="sp"></span><span id="pct"></span><button class="link hidden" id="copyLog">Copy details</button><button class="link" id="logToggle"></button></div>
+      <div class="progress"><div id="bar" style="width:0"></div></div>
+      <div id="now"></div>
+      <div id="log"></div>
+    </div>
   </div>
 
   <div id="foot">
-    <button id="uninstall" class="danger">Uninstall</button>
-    <button id="again">Check again</button>
-    <button id="portable" title="A platendoos folder for a USB stick, with its own copy of rekordbox and its own settings and library (a copy of this computer's, or fresh: see the options): it runs on another computer without touching the rekordbox there">Portable copy…</button>
-    <span class="ver" id="ver"></span>
+    <button id="uninstall" class="quiet danger">Uninstall</button>
+    <button id="back" class="quiet">Back</button>
+    <span class="sp"></span>
     <button id="close">Close</button>
     <button id="reveal" class="hidden"></button>
     <button id="open" class="primary hidden">Start platendoos</button>
-    <button id="install" class="primary">Install</button>
+    <button id="go" class="primary"></button>
   </div>
 </div>
 <script src="common.js"></script>
 <script>
   var $ = function (id) { return document.getElementById(id); };
   var icons = { ok: '✓', warn: '!', fail: '✕', off: '–' };
-  function rows(list) {
-    return list.map(function (c) {
-      return '<div class="row ' + rbm.esc(c.state) + '"><span class="ic">' + (icons[c.state] || '') + '</span><span class="lbl">' +
-        rbm.esc(c.label) + '</span><span class="det">' + rbm.esc(c.detail) + '</span></div>';
-    }).join('');
+  // what the window is set to make (the page's own choice; the job that runs or ran wins), and what is folded open
+  var mode = 'install', showOk = false, showMods = false, showLog = false, modFilter = '', last = null, lastSteps = 0, lastPhase = '';
+  var uninstallArmed = null, copyTimer = null;
+  function disarmUninstall() {
+    if (!uninstallArmed) return;
+    clearTimeout(uninstallArmed);
+    uninstallArmed = null;
+    $('uninstall').classList.remove('confirm');
+    $('uninstall').textContent = 'Uninstall';
   }
-  var lastSteps = 0;
-  var portableTitle = $('portable').title;
-  rbm.onState = function (s) {
-    var mac = s.platform === 'macOS';
-    var finding = s.phase === 'finding', working = s.phase === 'working', portable = s.job === 'portable';
-    $('intro').innerHTML = 'Installs <b>platendoos</b> for the rekordbox on this ' + (mac ? 'Mac' : 'PC') + '. ' +
-      (mac ? 'rekordbox itself stays as it is: platendoos is a patched copy next to it, in ~/Applications.'
-           : 'rekordbox\'s own files stay as they are: platendoos starts it with the mods.');
-    $('ver').textContent = 'patcher ' + s.patcher + ' · ' + s.platform;
-
-    $('rbName').textContent = finding ? 'Looking for rekordbox…' : s.found ? 'rekordbox ' + s.version : 'rekordbox not found';
-    $('rbPath').textContent = finding ? '' : s.app;
-    var st = $('status');
-    st.className = finding || working ? 'busy' : s.supported ? 'ready' : s.notes.some(function (n) { return n.state === 'fail'; }) ? 'blocked' : '';
-    st.innerHTML = finding ? '<span class="spin"></span>Checking' : working ? (portable ? 'Copying' : s.job === 'uninstall' ? 'Removing' : 'Installing') :
-      s.supported ? (s.installed ? 'Ready to update' : 'Ready to install') : st.className === 'blocked' ? 'Can\'t install' : '';
-    $('notes').innerHTML = finding ? '' : s.notes.map(function (n) {
+  function flashCopied() {
+    clearTimeout(copyTimer);
+    $('copyLog').textContent = 'Copied';
+    copyTimer = setTimeout(function () { copyTimer = null; $('copyLog').textContent = 'Copy details'; }, 1500);
+  }
+  function copyText(text) {
+    function fallback() {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); } catch (e) {}
+      document.body.removeChild(ta);
+      flashCopied();
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(flashCopied, fallback);
+    else fallback();
+  }
+  function noteRows(list) {
+    return list.map(function (n) {
       return '<div class="row ' + rbm.esc(n.state) + '"><span class="ic">' + (icons[n.state] || '') + '</span><span class="det">' + rbm.esc(n.detail) + '</span></div>';
     }).join('');
-    // a checkbox per mod this platform has: all on unless turned off (saved in the config on install)
+  }
+  function render(s) {
+    var mac = s.platform === 'macOS', computer = mac ? 'Mac' : 'PC';
+    var finding = s.phase === 'finding', working = s.phase === 'working', portableJob = s.job === 'portable';
+    var after = s.phase === 'done' || s.phase === 'failed' || s.phase === 'removed';
+    if (working || after) mode = portableJob ? 'portable' : 'install';
+    else if (mode === 'portable' && !s.canPortable && s.supported) mode = 'install';
+    var portable = mode === 'portable';
+    $('ver').textContent = 'patcher ' + s.patcher + ' · ' + s.platform;
+
+    // the rekordbox: which one, whether it can be used, the checks folded away unless one isn't fine
+    $('rbName').textContent = finding ? 'Looking for rekordbox…' : s.found ? 'rekordbox ' + s.version : 'rekordbox not found';
+    var pick = $('rbPick'), list = (s.sources || []).slice();
+    if (s.app && !list.some(function (r) { return r.app === s.app; })) list.push({ app: s.app, version: s.version });
+    pick.innerHTML = (s.app ? '' : '<option value="-" selected disabled>No rekordbox found</option>') + list.map(function (r) {
+      return '<option value="' + rbm.esc(r.app) + '"' + (r.app === s.app ? ' selected' : '') + '>' + (r.version ? 'rekordbox ' + rbm.esc(r.version) + ' · ' : '') + rbm.esc(r.app) + '</option>';
+    }).join('') + '<option value="">Choose another rekordbox…</option>';
+    $('rbPathText').textContent = s.app || 'Choose a rekordbox…';
+    $('rbPath').classList.toggle('hidden', finding);
+    $('rbPath').classList.toggle('pick', !working);
+    pick.disabled = working;
+    pick.onchange = function () { rbm.send(pick.value ? { cmd: 'source', app: pick.value } : { cmd: 'pickSource' }); };
+    var can = portable ? s.canPortable : s.supported;
+    var st = $('status');
+    st.className = finding || working ? 'busy' : can ? 'ready' : s.found || s.notes.some(function (n) { return n.state === 'fail'; }) ? 'blocked' : '';
+    st.innerHTML = finding ? '<span class="spin"></span>Checking' : working ? '<span class="spin"></span>' + (portableJob ? 'Copying' : s.job === 'uninstall' ? 'Removing' : 'Installing') :
+      can ? (portable ? 'Ready' : s.installed ? 'Ready to update' : 'Ready to install') : st.className === 'blocked' ? (portable ? 'Can\'t copy' : 'Can\'t install') : '';
+    st.classList.toggle('hidden', after);  // (what happened is in the banner then)
+    var notes = finding ? [] : s.notes || [];
+    var bad = notes.filter(function (n) { return n.state !== 'ok'; }), good = notes.filter(function (n) { return n.state === 'ok'; });
+    $('problems').innerHTML = noteRows(bad);
+    $('okList').innerHTML = noteRows(good);
+    $('okList').classList.toggle('hidden', !showOk || !good.length);
+    $('checksText').textContent = finding || !notes.length ? '' : !bad.length ? '✓ All checks passed' : good.length + ' of ' + notes.length + ' checks passed';
+    $('checksToggle').textContent = showOk ? 'Hide' : 'Details';
+    $('checksToggle').classList.toggle('hidden', finding || !good.length);
+    $('again').classList.toggle('hidden', working || after);
+    $('again').disabled = finding;
+
+    // what to make
+    $('installTitle').textContent = s.installed ? 'Update on this ' + computer : 'Install on this ' + computer;
+    $('installText').textContent = mac ? 'A copy of rekordbox with the mods, as platendoos in ~/Applications. rekordbox itself stays as it is.'
+                                       : 'platendoos starts rekordbox with the mods. rekordbox\'s own files stay as they are.';
+    $('portableText').textContent = s.found && !s.canPortable && s.portableProblem ? s.portableProblem
+      : 'A folder with its own rekordbox, for a USB stick: start it on any ' + computer + ' without installing.';
+    document.querySelectorAll('.mode').forEach(function (b) {
+      b.classList.toggle('on', b.dataset.mode === mode);
+      b.disabled = working || finding || (b.dataset.mode === 'portable' && !s.canPortable);
+    });
+    document.querySelectorAll('.opt[data-for]').forEach(function (o) { o.classList.toggle('hidden', o.dataset.for !== mode); });
+    $('optDesktop').classList.toggle('hidden', mac || portable);
+    $('optSlim').classList.toggle('hidden', !portable || !s.slimFor);
+    var other = s.slimFor === 'Intel' ? 'Apple Silicon' : 'Intel';
+    $('slimText').textContent = 'For ' + (s.slimFor || '') + ' Macs only';
+    $('slimHint').textContent = 'Leaves out rekordbox\'s ' + other + ' half: about 1 GB smaller, but it won\'t open on an ' + other + ' Mac.';
+    document.querySelectorAll('[data-opt]').forEach(function (cb) { cb.checked = !!s[cb.dataset.opt]; cb.disabled = working; });
+
+    // the mods: a count, the list folded away until asked for
     var off = {};
     (s.off || []).forEach(function (n) { off[n] = true; });
+    var q = modFilter.trim().toLowerCase();
+    var shownMods = q ? s.mods.filter(function (m) {
+      return m.label.toLowerCase().indexOf(q) !== -1 || m.detail.toLowerCase().indexOf(q) !== -1;
+    }) : s.mods;
     var scroll = $('mods').scrollTop;
-    $('mods').innerHTML = s.mods.map(function (m) {
+    $('mods').innerHTML = shownMods.length ? shownMods.map(function (m) {
       var na = m.state === 'off', on = !na && !off[m.label];
-      return '<label class="row mod ' + rbm.esc(m.state) + (na || on ? '' : ' unchecked') + '"><span class="ic">' +
+      return '<label class="row mod ' + rbm.esc(m.state) + (na || on ? '' : ' unchecked') + '" title="' + rbm.esc(m.detail) + '"><span class="ic">' +
         (na ? icons.off : '<input type="checkbox" data-mod="' + rbm.esc(m.label) + '"' + (on ? ' checked' : '') + (working ? ' disabled' : '') + '>') +
         '</span><span class="lbl">' + rbm.esc(m.label) + '</span><span class="det">' +
         (m.state === 'warn' || m.state === 'fail' ? icons[m.state] + ' ' : '') + rbm.esc(m.detail) + '</span></label>';
-    }).join('');
+    }).join('') : (q ? '<div class="empty">No mods match “' + rbm.esc(modFilter.trim()) + '”.</div>' : '');
     $('mods').scrollTop = scroll;
     document.querySelectorAll('[data-mod]').forEach(function (cb) {
       cb.onchange = function () { rbm.send({ cmd: 'mod', name: cb.dataset.mod, on: cb.checked }); };
     });
     var here = s.mods.filter(function (m) { return m.state !== 'off'; });
     var nOn = here.filter(function (m) { return !off[m.label]; }).length;
-    $('modCount').textContent = finding || !s.mods.length ? '' : nOn + ' of ' + here.length + ' on' +
-      (here.length < s.mods.length ? ' · ' + (s.mods.length - here.length) + (s.mods.length - here.length == 1 ? ' is' : ' are') + (mac ? ' Windows only' : ' macOS only') : '');
-    $('allOn').disabled = $('allOff').disabled = working;
+    $('modCount').textContent = finding || !s.mods.length ? '' : (nOn === here.length ? 'all ' + nOn + ' on' : nOn + ' of ' + here.length + ' on') +
+      (here.length < s.mods.length ? ' · ' + (s.mods.length - here.length) + ' ' + (mac ? 'for Windows' : 'for macOS') + ' only' : '');
+    $('modsCard').classList.toggle('open', showMods);
+    $('modsToggle').textContent = showMods ? 'Hide' : 'Choose…';
+    $('allOn').disabled = $('allOff').disabled = $('modDefaults').disabled = working || finding;
+    $('modFilter').disabled = working;
 
-    $('optDesktop').classList.toggle('hidden', mac);
-    $('optTake').classList.toggle('hidden', !s.canPortable);
-    $('optLogin').classList.toggle('hidden', !s.canPortable);
-    document.querySelectorAll('[data-opt]').forEach(function (cb) { cb.checked = !!s[cb.dataset.opt]; cb.disabled = working; });
-
-
-    var showWork = working || s.phase === 'done' || s.phase === 'failed' || s.phase === 'removed';
-    $('work').style.display = showWork ? 'flex' : 'none';
-    $('modsCard').classList.toggle('hidden', showWork);
+    // while it works and after: the choices make way for the progress
+    var showWork = working || after;
+    $('modes').classList.toggle('hidden', showWork);
     $('optCard').classList.toggle('hidden', showWork);
+    $('modsCard').classList.toggle('hidden', showWork);
+    if (s.phase === 'failed' && lastPhase !== 'failed') showLog = true;  // (what went wrong is in it)
+    lastPhase = s.phase;
+    $('work').style.display = working || (after && showLog) ? 'flex' : 'none';
+    $('work').classList.toggle('long', showLog);
+    $('workTitle').textContent = s.job === 'uninstall' ? (working ? 'Removing platendoos' : 'Uninstall') :
+      portableJob ? (working ? 'Making the portable copy' : 'Portable copy') : (working ? (s.installed ? 'Updating platendoos' : 'Installing platendoos') : 'Install');
+    $('pct').textContent = working ? Math.round(s.progress * 100) + '%' : '';
+    $('logToggle').textContent = showLog ? 'Hide details' : 'Show details';
     $('bar').style.width = Math.round(s.progress * 100) + '%';
-    $('bar').style.background = s.phase === 'failed' ? 'var(--red)' : s.phase === 'done' ? 'var(--green)' : '';
-    $('log').innerHTML = s.steps.map(function (t, i) {
-      return '<div' + (working && i === s.steps.length - 1 ? ' class="cur"' : '') + '>' + rbm.esc(t) + '</div>';
+    $('bar').style.background = s.phase === 'failed' ? 'var(--red)' : s.phase === 'done' || s.phase === 'removed' ? 'var(--green)' : '';
+    var steps = s.steps || [];
+    $('copyLog').classList.toggle('hidden', !steps.length);
+    if (!steps.length && copyTimer) { clearTimeout(copyTimer); copyTimer = null; $('copyLog').textContent = 'Copy details'; }
+    $('now').textContent = working && steps.length ? steps[steps.length - 1].trim() : '';
+    $('now').classList.toggle('hidden', !working);
+    $('log').innerHTML = steps.map(function (t, i) {
+      return '<div' + (working && i === steps.length - 1 ? ' class="cur"' : '') + '>' + rbm.esc(t) + '</div>';
     }).join('');
-    if (s.steps.length !== lastSteps) { $('log').scrollTop = 1e9; lastSteps = s.steps.length; }
+    if (steps.length !== lastSteps) { $('log').scrollTop = 1e9; lastSteps = steps.length; }
 
     var b = $('banner');
     b.className = '';
-    if (s.phase === 'failed') { b.className = 'fail'; b.innerHTML = 'It didn\'t work: ' + rbm.esc(s.error) + '<div class="sub">Nothing of rekordbox\'s own was changed. The log above says how far it got.</div>'; }
-    else if (s.phase === 'done' && portable) { b.className = 'done'; b.innerHTML = 'The portable copy is ready: ' + rbm.esc(s.made) + '<div class="sub">' +
-      'Start ' + (mac ? 'platendoos.app' : 'platendoos.exe') + ' in that folder, on this or any other ' + (mac ? 'Mac' : 'PC') + '. It keeps its own rekordbox ' +
-      'library, settings and login, and the mods\' settings, in its data folder: rekordbox on the computer isn\'t touched. ' +
-      'The log above says whether it starts with this computer\'s library, settings and rekordbox login.</div>'; }
-    else if (s.phase === 'done') { b.className = 'done'; b.innerHTML = 'platendoos is installed.' + '<div class="sub">' +
-      (mac ? 'Start it as "platendoos" from ~/Applications (or with the button). Your rekordbox library and settings are shared with rekordbox.'
-           : 'Start it as "platendoos" from the Start menu (or with the button). Your rekordbox library and settings are shared with rekordbox.') + '</div>'; }
-    else if (s.phase === 'removed') { b.className = 'done'; b.innerHTML = 'platendoos is uninstalled.'; }
+    var more = steps.length && !showLog ? ' <button class="link" id="bannerLog">Show details</button>' : '';
+    var app = mac ? 'platendoos.app' : 'platendoos.exe';
+    if (s.phase === 'failed') { b.className = 'fail'; b.innerHTML = '<b>That didn\'t work</b><div class="sub">' + rbm.esc(s.error) +
+      '<br>Nothing of rekordbox\'s own was changed.' + more + '</div>'; }
+    else if (s.phase === 'done' && portableJob) { b.className = 'done'; b.innerHTML = '<b>The portable copy is ready</b><div class="sub">' +
+      'Start ' + app + ' in <span class="path">' + rbm.esc(s.made) + '</span>, on this or any other ' + computer + '. ' +
+      'Its library, settings and login stay in that folder; rekordbox on the computer isn\'t touched.' + more + '</div>'; }
+    else if (s.phase === 'done') { b.className = 'done'; b.innerHTML = '<b>platendoos is ' + (s.job === 'install' ? 'installed' : 'ready') + '</b><div class="sub">' +
+      'Start it as platendoos from ' + (mac ? '~/Applications' : 'the Start menu') + ', or with the button below. It shares your library and settings with rekordbox.' + more + '</div>'; }
+    else if (s.phase === 'removed') { b.className = 'done'; b.innerHTML = '<b>platendoos is uninstalled</b><div class="sub">Your rekordbox library and settings are still there.' + more + '</div>'; }
 
+    // the buttons: one main one for what is chosen
     var done = s.phase === 'done';
-    $('install').classList.toggle('hidden', done);
-    $('install').disabled = !s.supported || working || finding;
-    $('install').innerHTML = working && s.job === 'install' ? '<span class="spin"></span>Installing' : rbm.esc(s.installed ? 'Update' : 'Install');
-    $('open').classList.toggle('hidden', !(done && s.installed && !portable));
-    $('reveal').classList.toggle('hidden', !(done && portable) && (!s.installed || working));
-    $('portable').classList.toggle('hidden', working || done || !s.found);
-    $('portable').disabled = finding || !s.canPortable;
-    $('portable').title = !s.canPortable && s.portableProblem ? s.portableProblem : portableTitle;
+    var go = $('go');
+    go.classList.toggle('hidden', after);
+    go.disabled = working || finding || !can;
+    go.innerHTML = working ? '<span class="spin"></span>' + (portableJob ? 'Copying' : s.job === 'uninstall' ? 'Removing' : 'Installing') :
+      portable ? 'Make portable copy…' : s.installed ? 'Update' : 'Install';
+    $('open').classList.toggle('hidden', !(done && s.installed && !portableJob));
     $('reveal').textContent = mac ? 'Show in Finder' : 'Show in Explorer';
-    $('uninstall').classList.toggle('hidden', !s.installed || working || done);
-    $('again').classList.toggle('hidden', working);
-    $('again').disabled = finding;
+    $('reveal').classList.toggle('hidden', !(done && (portableJob || s.installed)));
+    $('reveal').classList.toggle('primary', done && portableJob);
+    var hideUninstall = !s.installed || portable || working || after || finding;
+    $('uninstall').classList.toggle('hidden', hideUninstall);
+    if (hideUninstall) disarmUninstall();
+    $('back').classList.toggle('hidden', !after);
     $('close').disabled = working;
-  };
+  }
+  rbm.onState = function (s) { last = s; render(s); };
+  function again() { if (last) render(last); }
+
+  document.querySelectorAll('.mode').forEach(function (b) { b.onclick = function () { mode = b.dataset.mode; again(); }; });
   document.querySelectorAll('[data-opt]').forEach(function (cb) {
     cb.onchange = function () { rbm.send({ cmd: 'option', name: cb.dataset.opt, on: cb.checked }); };
   });
+  $('checksToggle').onclick = function () { showOk = !showOk; again(); };
+  $('modsToggle').onclick = function () { showMods = !showMods; again(); };
+  $('logToggle').onclick = function () { showLog = !showLog; again(); };
+  $('banner').onclick = function (e) { if (e.target.id === 'bannerLog') { showLog = true; again(); } };
   $('allOn').onclick = function () { rbm.send({ cmd: 'allmods', on: true }); };
   $('allOff').onclick = function () { rbm.send({ cmd: 'allmods', on: false }); };
-  ['install', 'uninstall', 'again', 'close', 'open', 'reveal', 'portable'].forEach(function (id) {
+  $('modDefaults').onclick = function () { rbm.send({ cmd: 'defaultmods' }); };
+  $('modFilter').oninput = function () { modFilter = this.value; again(); };
+  $('copyLog').onclick = function () {
+    var text = last && last.steps && last.steps.length ? last.steps.join('\n') : '';
+    if (text) copyText(text);
+  };
+  $('go').onclick = function () { rbm.send({ cmd: mode === 'portable' ? 'portable' : 'install' }); };
+  $('back').onclick = function () { showLog = false; rbm.send({ cmd: 'again' }); };
+  $('uninstall').onclick = function () {
+    if (uninstallArmed) { disarmUninstall(); rbm.send({ cmd: 'uninstall' }); return; }
+    $('uninstall').classList.add('confirm');
+    $('uninstall').textContent = 'Uninstall platendoos?';
+    uninstallArmed = setTimeout(disarmUninstall, 4000);
+  };
+  ['again', 'close', 'open', 'reveal'].forEach(function (id) {
     $(id).onclick = function () { rbm.send({ cmd: id }); };
   });
-  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') rbm.send({ cmd: 'close' }); });
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape') return;
+    if (uninstallArmed) { disarmUninstall(); return; }
+    if (document.activeElement === $('modFilter') && $('modFilter').value) {
+      $('modFilter').value = '';
+      modFilter = '';
+      again();
+      return;
+    }
+    rbm.send({ cmd: 'close' });
+  });
   rbm.ready();
 </script>
 </body></html>

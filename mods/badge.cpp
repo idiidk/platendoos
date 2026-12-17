@@ -90,12 +90,19 @@ web::Json attentionJson(const std::vector<attention::Item>& items) {
 void refreshSmall() {
     if (!g_about || !web::visible(g_about)) return;
     std::vector<std::string> pend = pendingChanges();
+    std::vector<attention::Item> attn = attention::items();
+    int level = 0;
+    for (const attention::Item& a : attn)
+        if (a.level > level) level = a.level;
+    const char* status = level >= attention::Problem ? "problem"
+                       : (level >= attention::Warn || !pend.empty()) ? "warn"
+                       : "ok";
     web::Json o;
     o.add("platendoos", version()).add("rekordbox", plat::appVersion()).add("edition", editionName()).add("summary", modsOn());
     o.add("warn", checkedBuild() ? "" : "Untested rekordbox build: some mods may be off.");
     o.add("restart", pend.empty() ? std::string() : "Restart rekordbox to apply: " + joined(pend));
-    o.add("on", true).add("playing", anyPlaying());
-    o.add("attention", attentionJson(attention::items()));
+    o.add("on", true).add("status", status).add("playing", anyPlaying());
+    o.add("attention", attentionJson(attn));
     std::string j = o.text();
     if (j == g_lastAbout) return;
     g_lastAbout = j;
@@ -137,7 +144,8 @@ void refreshAbout() {
         web::Json p;
         p.add("mod", m.name).add("area", m.area ? m.area : "").add("title", m.title ? m.title : m.name).add("about", m.about ? m.about : "");
         if (m.rekordboxPage) p.add("rb", m.rekordboxPage);
-        p.add("state", state).add("text", text).add("on", modSwitchNow(m.name)).add("available", !versionOff(m.name));
+        p.add("state", state).add("text", text).add("on", modSwitchNow(m.name)).add("available", !versionOff(m.name))
+         .add("changed", !versionOff(m.name) && modSwitchNow(m.name) != !offUnlessAsked(m.name));
         p.add("settings", settingsOf(m.name)).raw("actions", settings::actionsJson(m.name)).raw("live", settings::livesJson(m.name));
         std::string status = settings::statusOf(m.name);  // (settings::status: what runs now, in the mod's words)
         if (!status.empty()) p.add("status", status);

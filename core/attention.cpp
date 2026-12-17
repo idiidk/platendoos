@@ -102,20 +102,34 @@ uint64_t generation() {
 // 30 s (statfs is quick on an internal disk, but a home folder on a network share may not be).
 namespace {
 constexpr double kWarnGb = 10, kProblemGb = 3;
+constexpr double kUsbWarnGb = 2, kUsbProblemGb = 0.5;
 
 void checkDisk() {
-    uint64_t lowest = 0;
+    bool portable = !plat::portableDir().empty();
+    bool alert = false;
+    Level worstLevel = Warn;
+    double worstGb = 0;
     for (const std::string& path : {plat::homeDir(), plat::cacheDir()}) {
         uint64_t f = plat::diskFree(path);  // (0: unknown)
-        if (f && (!lowest || f < lowest)) lowest = f;
+        if (!f) continue;
+        bool usb = portable || plat::externalVolume(path);
+        double warnGb = usb ? kUsbWarnGb : kWarnGb;
+        double problemGb = usb ? kUsbProblemGb : kProblemGb;
+        double gb = f / 1e9;
+        if (gb >= warnGb) continue;
+        Level lvl = gb < problemGb ? Problem : Warn;
+        if (!alert || lvl > worstLevel || (lvl == worstLevel && gb < worstGb)) {
+            alert = true;
+            worstLevel = lvl;
+            worstGb = gb;
+        }
     }
-    double gb = lowest / 1e9;
-    if (!lowest || gb >= kWarnGb) return clear("disk");
+    if (!alert) return clear("disk");
     char text[96];
-    snprintf(text, sizeof text, "The disk is nearly full: %.1f GB free", gb);
-    raise("disk", gb < kProblemGb ? Problem : Warn, text,
-          gb < kProblemGb ? "Free some space now: analyses, stems and rekordbox's library can fail to save."
-                          : "Free some space, or lower the disk space for stems in Preferences.",
+    snprintf(text, sizeof text, "The disk is nearly full: %.1f GB free", worstGb);
+    raise("disk", worstLevel, text,
+          worstLevel == Problem ? "Free some space now: analyses, stems and rekordbox's library can fail to save."
+                                : "Free some space, or lower the disk space for stems in Preferences.",
           0);
 }
 }  // namespace

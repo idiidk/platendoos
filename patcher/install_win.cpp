@@ -26,6 +26,7 @@
 #include "../core/portable_paths.h"
 #include "../core/rbmod.h"
 #include <stdarg.h>
+#include <algorithm>
 #include <filesystem>
 #include <map>
 #include <set>
@@ -101,19 +102,32 @@ static bool newerName(const std::wstring& a, const std::wstring& b) {
     return a.size() - i > b.size() - j;
 }
 
-// The newest rekordbox.exe in Program Files. PLATENDOOS_SOURCE: a rekordbox.exe elsewhere instead (testing another
-// version, e.g. one unpacked from its installer; start it with platendoos.exe --rekordbox <that exe>).
-fs::path findRekordbox() {
-    fs::path best;
+// Every rekordbox.exe in Program Files, the newest first. PLATENDOOS_SOURCE: a rekordbox.exe elsewhere instead
+// (testing another version, e.g. one unpacked from its installer).
+std::vector<fs::path> installedRekordboxes() {
+    std::vector<fs::path> out;
     std::error_code ec;
-    if (const wchar_t* s = _wgetenv(L"PLATENDOOS_SOURCE")) return fs::exists(s, ec) ? fs::path(s) : fs::path();
+    if (const wchar_t* s = _wgetenv(L"PLATENDOOS_SOURCE")) {
+        if (fs::exists(s, ec)) out.push_back(s);
+        return out;
+    }
     for (const wchar_t* root : {L"C:\\Program Files\\rekordbox", L"C:\\Program Files\\Pioneer\\rekordbox"})
-        for (auto& d : fs::directory_iterator(root, ec)) {
-            fs::path exe = d.path() / L"rekordbox.exe";
-            if (fs::exists(exe, ec) && (best.empty() || newerName(d.path().filename().wstring(), best.parent_path().filename().wstring()))) best = exe;
-        }
-    return best;
+        for (auto& d : fs::directory_iterator(root, ec))
+            if (fs::path exe = d.path() / L"rekordbox.exe"; fs::exists(exe, ec)) out.push_back(exe);
+    std::stable_sort(out.begin(), out.end(), [](const fs::path& a, const fs::path& b) {
+        return newerName(a.parent_path().filename().wstring(), b.parent_path().filename().wstring());
+    });
+    return out;
 }
+// The newest of them: the one platendoos.exe starts by itself (tools/win/launcher.cpp).
+fs::path findRekordbox() {
+    std::vector<fs::path> all = installedRekordboxes();
+    return all.empty() ? fs::path() : all[0];
+}
+
+// An install made from another rekordbox than the newest names it in this file next to platendoos.exe, for
+// platendoos.exe to start that one (tools/win/launcher.cpp).
+const wchar_t kRekordboxFile[] = L"rekordbox.txt";
 
 // <TimeDateStamp>-<SizeOfImage>, as core/image_win.cpp names the build ("" if it isn't a 64-bit program).
 std::string buildId(const fs::path& exe) {
@@ -355,6 +369,7 @@ void logf(const char* fmt, ...) {
     OutputDebugStringA("\n");
 }
 namespace plat {
+std::string configDir() { return ""; }  // the patcher doesn't persist tool window bounds
 std::string resourcesDir() { return u8(payload() / L"rbmods"); }
 std::string cacheDir() {  // the patcher's web view data
     fs::path p = fs::temp_directory_path() / L"platendoos-patcher";
@@ -367,7 +382,23 @@ std::string cacheDir() {  // the patcher's web view data
 
 namespace patcher {
 
+// rekordbox.exe's version; "" when the file isn't rekordbox's program.
+std::string rekordboxVersion(const std::string& app) {
+    fs::path exe = wide(app);
+    std::error_code ec;
+    if (!fs::is_regular_file(exe, ec) || _wcsicmp(exe.filename().c_str(), L"rekordbox.exe") || buildId(exe).empty()) return "";
+    return fileVersion(exe);
+}
+
+std::vector<Rekordbox> rekordboxes() {
+    std::vector<Rekordbox> out;
+    for (const fs::path& exe : installedRekordboxes())
+        if (std::string v = rekordboxVersion(u8(exe)); !v.empty()) out.push_back({u8(exe), v});
+    return out;
+}
+
 std::string platformName() { return "Windows"; }
+std::string slimFor() { return ""; }  // (rekordbox for Windows is x64 only)
 std::string configFile() { return u8(knownFolder(FOLDERID_RoamingAppData) / L"rekordbox-mods" / L"config.txt"); }
 std::string payloadDir() { return u8(payload()); }
 std::string patcherVersion() { return PLATENDOOS_BUILD; }
@@ -386,7 +417,7 @@ void background(std::function<void()> fn) {
 }
 void quit() { PostQuitMessage(0); }
 
-Target find() {
+Target find(const std::string& chosen) {
     Target t;
     t.dest = u8(dest());
     std::error_code ec;
@@ -399,7 +430,17 @@ Target find() {
     uint64_t paySize = 0;
     payloadFiles(pay, &paySize);
 
-    fs::path exe = findRekordbox();
+    if (!chosen.empty() && rekordboxVersion(chosen).empty()) {
+        t.app = chosen;
+        t.problem = chosen + " isn't a rekordbox.exe.";
+        add("fail", "rekordbox", t.problem);
+        say("fail", "That isn't rekordbox's program. Choose rekordbox.exe itself (rekordbox 7), or one of the versions in the list.");
+        t.mods = modChecks({}, false);
+        t.portableProblem = t.problem;
+        return t;
+    }
+    std::vector<fs::path> installed = installedRekordboxes();
+    fs::path exe = !chosen.empty() ? fs::path(wide(chosen)) : installed.empty() ? fs::path() : installed[0];
     if (exe.empty()) {
         t.problem = "rekordbox isn't installed: there's no rekordbox in C:\\Program Files\\rekordbox.";
         add("fail", "rekordbox", "not found in C:\\Program Files\\rekordbox (install rekordbox 7 from rekordbox.com first)");
@@ -411,7 +452,7 @@ Target find() {
     t.found = true;
     t.app = u8(exe);
     t.version = fileVersion(exe);
-    add("ok", "rekordbox " + t.version, t.app);
+    add("ok", "rekordbox " + t.version, t.app + (!chosen.empty() ? " (chosen)" : installed.size() > 1 ? " (the newest of " + std::to_string(installed.size()) + ")" : ""));
 
     t.build = buildId(exe);
     if (t.build.empty()) {
@@ -569,6 +610,13 @@ std::string install(const Target& t, const Options& o, const Step& step) {
         step("Writing the address table made for this rekordbox version", 0.72);
         if (!writeFile(to / L"rbmods" / wide("rekordbox-" + t.build + ".tbl"), t.table)) return "The address table couldn't be written to " + t.dest;
     }
+    // (platendoos.exe starts the newest rekordbox installed; made from another one, it is told which)
+    if (fs::path newest = findRekordbox(); !newest.empty() && fs::equivalent(newest, fs::path(wide(t.app)), ec)) {
+        fs::remove(to / kRekordboxFile, ec);
+    } else {
+        step("platendoos starts rekordbox " + t.version + " (" + t.app + "), not the newest installed", 0.72);
+        if (!writeFile(to / kRekordboxFile, t.app + "\r\n")) return "Which rekordbox to start couldn't be written to " + t.dest;
+    }
     // the patcher too, as the uninstaller
     fs::copy_file(selfPath(), to / L"platendoos patcher.exe", fs::copy_options::overwrite_existing, ec);
     step("  " + std::to_string(files.size()) + " files, " + humanSize((double)total), 0.72);
@@ -639,8 +687,16 @@ std::string uninstall(const Target& t, const Step& step) {
     std::error_code ec;
     if (!rekordboxRunning().empty()) return "rekordbox is running: close it first.";
     fs::path to = dest();
-    if (!t.app.empty()) {
-        fs::path csv = fs::path(wide(t.app)).parent_path() / L"MidiMappings" / L"DDJ-FLX4.midi.csv", orig = csv;
+    // (the mapping is in the folder of the rekordbox the install was made from: the one found now, and the one the
+    // install names when that was another)
+    std::vector<fs::path> rekordboxes;
+    if (!t.app.empty()) rekordboxes.push_back(fs::path(wide(t.app)));
+    if (std::string named; readFile(to / kRekordboxFile, &named)) {
+        while (!named.empty() && (named.back() == '\n' || named.back() == '\r')) named.pop_back();
+        if (!named.empty() && (rekordboxes.empty() || !fs::equivalent(rekordboxes[0], fs::path(wide(named)), ec))) rekordboxes.push_back(fs::path(wide(named)));
+    }
+    for (const fs::path& rb : rekordboxes) {
+        fs::path csv = rb.parent_path() / L"MidiMappings" / L"DDJ-FLX4.midi.csv", orig = csv;
         orig += L".original";
         if (fs::exists(orig, ec)) {
             step("Putting rekordbox's own DDJ-FLX4 mapping back: Windows asks for permission", 0.2);
@@ -851,6 +907,29 @@ std::string makePortable(const Target& t, const Options& o, const std::string& f
     return "";
 }
 
+void pickRekordbox(std::function<void(const std::string&)> done) {
+    std::string out;
+    IFileOpenDialog* d = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&d)))) {
+        DWORD opts = 0;
+        d->GetOptions(&opts);
+        d->SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST);
+        const COMDLG_FILTERSPEC types[] = {{L"rekordbox (rekordbox.exe)", L"rekordbox.exe"}};
+        d->SetFileTypes(1, types);
+        d->SetTitle(L"Choose the rekordbox.exe to make platendoos from (rekordbox 7)");
+        d->SetOkButtonLabel(L"Use this rekordbox");
+        IShellItem* item = nullptr;
+        if (SUCCEEDED(d->Show(nullptr)) && SUCCEEDED(d->GetResult(&item))) {
+            PWSTR p = nullptr;
+            if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &p))) out = narrow(p);
+            CoTaskMemFree(p);
+            item->Release();
+        }
+        d->Release();
+    }
+    done(out);
+}
+
 void pickFolder(std::function<void(const std::string&)> done) {
     std::string out;
     IFileOpenDialog* d = nullptr;
@@ -941,7 +1020,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
             freopen("CONOUT$", "w", stdout);
             freopen("CONOUT$", "w", stderr);
         }
-        int status = patcher::cli(narrow(argv[1]), argc >= 3 ? narrow(argv[2]) : "");
+        std::vector<std::string> args;
+        for (int i = 1; i < argc; i++) args.push_back(narrow(argv[i]));
+        int status = patcher::cli(args);
         removeOnExit();
         return status;
     }

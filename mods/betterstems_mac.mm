@@ -2,6 +2,8 @@
 #import <CoreML/CoreML.h>
 #import <Foundation/Foundation.h>
 #include <sys/stat.h>
+#include <algorithm>
+#include <atomic>
 #include <string>
 #include <vector>
 #include "betterstems_backend.h"
@@ -30,31 +32,89 @@ MLMultiArray* array(void* data, NSArray<NSNumber*>* shape) {
 }
 
 // The values of an output as contiguous floats, whatever its type and (GPU-padded) strides.
+// Reuses out's existing capacity when pre-allocated by the caller.
 bool floats(MLMultiArray* a, size_t count, std::vector<float>& out) {
     if (!a || (size_t)a.count != count) return false;
     out.resize(count);
-    NSInteger dims = a.shape.count, last = a.shape[dims - 1].integerValue, rows = (NSInteger)count / last;
-    std::vector<NSInteger> shape(dims), strides(dims);
-    for (NSInteger d = 0; d < dims; d++) shape[d] = a.shape[d].integerValue, strides[d] = a.strides[d].integerValue;
+    NSInteger dims = a.shape.count;
+    if (dims <= 0 || dims > 8) return false;
+    NSInteger last = a.shape[dims - 1].integerValue;
+    if (last <= 0) return false;
+    NSInteger rows = (NSInteger)count / last;
+    NSInteger shape[8], strides[8];
+    bool contiguous = true;
+    NSInteger expectedStride = 1;
+    for (NSInteger d = dims - 1; d >= 0; d--) {
+        shape[d] = a.shape[d].integerValue;
+        strides[d] = a.strides[d].integerValue;
+        if (strides[d] != expectedStride) contiguous = false;
+        expectedStride *= shape[d];
+    }
     bool half = a.dataType == MLMultiArrayDataTypeFloat16;
     if (!half && a.dataType != MLMultiArrayDataTypeFloat32) return false;
-    __block bool ok = true;
+    NSInteger lastStride = strides[dims - 1];
+    float* dstBase = out.data();
+    const NSInteger* shapePtr = shape;
+    const NSInteger* stridesPtr = strides;
+    std::atomic<bool> ok{true};
+    std::atomic<bool>* okPtr = &ok;
     [a getBytesWithHandler:^(const void* bytes, NSInteger size) {
-        for (NSInteger row = 0; row < rows && ok; row++) {
-            NSInteger offset = 0, rest = row;  // the row's element offset: its index over all but the last dimension
-            for (NSInteger d = dims - 2; d >= 0; d--) offset += (rest % shape[d]) * strides[d], rest /= shape[d];
-            if ((offset + (last - 1) * strides[dims - 1] + 1) * (half ? 2 : 4) > size) {
-                ok = false;
-                break;
+        if (contiguous) {
+            if ((NSInteger)count * (half ? 2 : 4) > size) {
+                okPtr->store(false, std::memory_order_relaxed);
+                return;
             }
-            float* o = out.data() + (size_t)row * last;
-            if (half)
-                for (NSInteger i = 0; i < last; i++) o[i] = (float)((const _Float16*)bytes)[offset + i * strides[dims - 1]];
-            else
-                for (NSInteger i = 0; i < last; i++) o[i] = ((const float*)bytes)[offset + i * strides[dims - 1]];
+            if (!half) {
+                memcpy(dstBase, bytes, count * sizeof(float));
+            } else {
+                const _Float16* src = (const _Float16*)bytes;
+                const size_t kChunk = 262144;
+                size_t nb = (count + kChunk - 1) / kChunk;
+                plat::parallelFor(nb, [&](size_t bi) {
+                    size_t i0 = bi * kChunk, i1 = std::min(count, i0 + kChunk);
+                    for (size_t i = i0; i < i1; i++) dstBase[i] = (float)src[i];
+                });
+            }
+            return;
+        }
+        auto doRows = [&](NSInteger r0, NSInteger r1) {
+            for (NSInteger row = r0; row < r1; row++) {
+                NSInteger offset = 0, rest = row;  // the row's element offset: its index over all but the last dimension
+                for (NSInteger d = dims - 2; d >= 0; d--) offset += (rest % shapePtr[d]) * stridesPtr[d], rest /= shapePtr[d];
+                if ((offset + (last - 1) * lastStride + 1) * (half ? 2 : 4) > size) {
+                    okPtr->store(false, std::memory_order_relaxed);
+                    return;
+                }
+                float* o = dstBase + (size_t)row * last;
+                if (lastStride == 1) {
+                    if (!half) {
+                        memcpy(o, (const float*)bytes + offset, (size_t)last * sizeof(float));
+                    } else {
+                        const _Float16* src = (const _Float16*)bytes + offset;
+                        for (NSInteger i = 0; i < last; i++) o[i] = (float)src[i];
+                    }
+                } else if (half) {
+                    const _Float16* src = (const _Float16*)bytes + offset;
+                    for (NSInteger i = 0; i < last; i++) o[i] = (float)src[i * lastStride];
+                } else {
+                    const float* src = (const float*)bytes + offset;
+                    for (NSInteger i = 0; i < last; i++) o[i] = src[i * lastStride];
+                }
+            }
+        };
+        if (count >= 262144 && rows >= 64) {
+            const NSInteger kRowChunk = std::max<NSInteger>(64, rows / 8);
+            size_t nb = (size_t)((rows + kRowChunk - 1) / kRowChunk);
+            plat::parallelFor(nb, [&](size_t bi) {
+                NSInteger r0 = (NSInteger)bi * kRowChunk;
+                NSInteger r1 = std::min(rows, r0 + kRowChunk);
+                doRows(r0, r1);
+            });
+        } else {
+            doRows(0, rows);
         }
     }];
-    return ok;
+    return ok.load(std::memory_order_relaxed);
 }
 }  // namespace
 
