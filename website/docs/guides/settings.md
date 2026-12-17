@@ -174,7 +174,7 @@ HTDemucs stems: Separates stems with HTDemucs v4 instead of rekordbox's own engi
 
 ### bpmdelta
 
-BPM difference: A column showing each track's tempo distance (%) from the master deck, sorted closest first (including half/double time).
+BPM difference: A column showing each track's tempo distance (%) from the master deck, sorted closest first (including half/double time). [More →](/mods/bpmdelta)
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -184,7 +184,7 @@ BPM difference: A column showing each track's tempo distance (%) from the master
 
 ### cleanload
 
-Clean deck on load: Unmutes stems and resets Key Shift when a new track loads onto a deck (Instant Doubles keep their state).
+Clean deck on load: Unmutes stems and resets Key Shift when a new track loads onto a deck (Instant Doubles keep their state). [More →](/mods/cleanload)
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -447,7 +447,7 @@ Spotify log: Stops rekordbox from rewriting its Spotify log file several times a
 
 ### spotifymeta
 
-Spotify metadata overlay: Fills blank BPM, Key and Genre cells on Spotify Search and un-imported playlists from tracks Platendoos already knows.
+Spotify metadata overlay: Fills blank BPM, Key and Genre cells on Spotify Search and un-imported playlists from tracks Platendoos already knows. [More →](/mods/spotifymeta)
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -524,7 +524,7 @@ Tidy track menu: A calmer right-click menu on tracks. [More →](/mods/tidymenu)
 
 ### tidyui
 
-Calm header: Hides the Free Plus button, floating ad banner and trial upgrade pop-ups.
+Calm header: Hides the Free Plus button, floating ad banner and trial upgrade pop-ups. [More →](/mods/tidyui)
 
 | Option | Default | Meaning |
 |---|---|---|

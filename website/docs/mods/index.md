@@ -14,13 +14,14 @@ Windows only.
 | [spotifystart](./spotifystart) <span class="pd-tag">win</span> | Fixes Spotify hanging on "loading the library" (7.2.19 for Windows). |
 | [autocue](./autocue) | Sets intro, drop, breakdown and outro cues on a playlist's tracks. |
 | [genres](./genres) | Fills the Genre field from what the music sounds like. |
+| [spotifymeta](./spotifymeta) | Fills blank BPM, Key and Genre cells on Spotify Search and un-imported playlists. |
 | [spotifyaudio](./spotifyaudio) | Reads Spotify audio into memory for the auto cues and genres windows. |
 <!--@private mods-index-spotify-b-->
 <!--@public mods-index-artcache-->
 | [artcache](./artcache) | Remembers far more cover art, so covers aren't downloaded again. |
 <!--@/public-->
 | [spotifylog](./spotifylog) | Stops rekordbox rewriting its Spotify log several times a second. |
-| [spotifydl](./spotifydl) | Logs where a Spotify track's load time goes. |
+| [spotifydl](./spotifydl) | Speeds up Spotify downloads and polling, and logs where load time goes. |
 
 ## Analysis
 
@@ -48,9 +49,12 @@ Windows only.
 | [betterfx](./betterfx) | Better-sounding filter, EQ, isolator, reverb, echo and roll. |
 | [keepmaster](./keepmaster) | Changing the sync master never changes the tempo you hear. |
 | [syncrate](./syncrate) | A synced deck stuck at half or double tempo goes back by itself. |
+| [cleanload](./cleanload) <span class="pd-tag">mac</span> | Unmutes stems and resets Key Shift on fresh deck loads. |
 | [tidymenu](./tidymenu) | A track menu without greyed-out items, the mods' items in one submenu. |
+| [tidyui](./tidyui) <span class="pd-tag">mac</span> | Hides the Free Plus plan button, floating ad banner and trial upgrade pop-ups. |
 | [multisort](./multisort) | Sort the track list by several columns at once. |
 | [keycolumn](./keycolumn) | A **Key @ Master** column: each track's key at the master's tempo. |
+| [bpmdelta](./bpmdelta) | A sortable **BPM Δ** column: percentage tempo distance to the master deck. |
 | [xfadelock](./xfadelock) | A lock button that holds the crossfader in the middle. |
 | [usbphrases](./usbphrases) | Tracks from a USB stick show their phrases on the deck. |
 | [usbplayed](./usbplayed) | Tracks played from a USB stick get the played colour. |

@@ -61,7 +61,9 @@ You can also skip installing: start `platendoos.exe` straight from the unzipped 
 <!--@private install-options-->
 
 Your mod choices are saved in the [config file](/guides/settings), so you can change them later in the
-Preferences window too.
+Preferences window too. In the **Mods** chooser you can filter by name and reset everything with **Defaults**; while
+the patcher is working it blocks closing the window, and **Copy details** copies the step log if you need to report
+a problem.
 
 ## After a rekordbox update
 
@@ -84,8 +86,8 @@ removed; then it starts the newest).
 
 ## Uninstalling
 
-Run the patcher and click **Uninstall**. Your library and settings stay. To remove everything the mods kept too,
-delete these folders afterwards:
+Run the patcher, click **Uninstall**, and click again to confirm. Your library and settings stay. To remove
+everything the mods kept too, delete these folders afterwards:
 
 | | macOS | Windows |
 |---|---|---|

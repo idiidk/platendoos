@@ -27,6 +27,9 @@ as without the mod.
   quality option) and stores the result apart from rekordbox's own stems, so switching betterstems never mixes them.
 - macOS: Core ML, with the model built into the app (103 MB). Windows: the ONNX model through rekordbox's own ONNX
   Runtime.
+- Multi-segment separation runs a double-buffered pipeline with pooled segment buffers: the CPU computes the next
+  segment's STFT and the previous segment's inverse STFT + overlap-add while the GPU runs HTDemucs on the current
+  segment.
 - While a track is in beat detection its stems wait a few seconds, so the beat grid isn't later because of them.
 - The model loads once per launch, one model at a time, in the background. The model is MIT-licensed (Meta).
 :::

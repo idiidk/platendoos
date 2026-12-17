@@ -87,10 +87,11 @@ One line each; every mod has its own page on the [documentation site](https://pl
 | **spotifystart** | Fixes Spotify hanging on "loading the library" after a restart (Windows, rekordbox 7.2.19 only). |
 | **autocue** | Sets intro, build, drop, breakdown and outro cues on a playlist's tracks from their arrangement, as hot cues, memory cues or both. |
 | **genres** | Fills the Genre field from what the music sounds like, with a model that knows 400 Discogs styles. |
+| **spotifymeta** | Fills blank BPM, Key and Genre cells on Spotify Search and un-imported playlists from tracks platendoos already knows. |
 | **artcache** | Keeps far more cover art in memory, so scrolling doesn't download the same covers again. |
 | **spotifyaudio** | Reads a Spotify track from the stream into memory for the auto cues and genres windows, never to disk. |
 | **spotifylog** | Stops rekordbox from rewriting its Spotify log several times a second. |
-| **spotifydl** | Logs where a Spotify track's load time goes. |
+| **spotifydl** | Speeds up Spotify downloads and polling, and logs where a track's load time goes. |
 
 ### Analysis
 
@@ -116,9 +117,12 @@ One line each; every mod has its own page on the [documentation site](https://pl
 | **betterfx** | Better-sounding Filter, EQ, isolator, Reverb, Echo and Roll. |
 | **keepmaster** | Changing the sync master never changes the tempo of a deck you hear. |
 | **syncrate** | A synced deck stuck at half or double tempo goes back by itself. |
+| **cleanload** | Unmutes stems and resets Key Shift to 0 on fresh deck loads, preserving Instant Doubles (macOS). |
 | **tidymenu** | A calmer track menu: no greyed-out items, and the mods' windows in one submenu. |
+| **tidyui** | Hides the Free Plus plan button, floating ad banner and trial upgrade pop-ups (macOS). |
 | **multisort** | Sorts the track list by several columns at once. |
 | **keycolumn** | Adds a Key @ Master column: each track's key at the master deck's tempo. |
+| **bpmdelta** | Adds a sortable BPM Δ column: each track's percentage tempo distance from the master deck. |
 | **xfadelock** | Adds a lock button that holds the crossfader in the middle. |
 | **usbphrases** | Shows phrases for tracks loaded straight from a USB stick. |
 | **usbplayed** | Marks tracks played from a USB stick as played, as rekordbox does for collection tracks. |

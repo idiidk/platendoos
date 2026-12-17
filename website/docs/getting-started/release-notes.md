@@ -33,7 +33,7 @@ To update, run the new patcher: it updates platendoos in place.
   parallel, analyzer, betterstems, spotifydl, relayout, tfpool). `bettergrid` refines Beat This!'s tempo and beats
   with a 500 fps spectral flux transient fitter in parallel with batched Core ML inference; on fast Macs
   (`bettergrid_mode=replace`), rekordbox's own beat detector and unused key resampler no longer run. `streamio`
-  stream-decodes local lossless files (`.flac`, `.wav`, `.aif`, `.aiff`) and streams audio into Beat This! as it
+  stream-decodes local lossless files (WAV, AIFF and other lossless audio formats) and streams audio into Beat This! as it
   reads, pushing waveforms and grids onto live decks in ~1.5–1.8 s without the 500 ms importing pop-up. `parallel`
   runs `WaveCreator`'s biquads via 8-way NEON and parallelizes its four waveform builders across cores; `betterstems`
   pipelines CPU STFT/iSTFT alongside GPU HTDemucs; `spotifydl` removes rekordbox's per-chunk Ogg rescan and trims

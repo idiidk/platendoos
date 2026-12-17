@@ -35,5 +35,6 @@ runs OpenKeyScan 3 on it: the key network design of Korzeniowski & Widmer (ISMIR
 computed as OpenKeyScan's own analyzer does (its results match to a millionth). That takes about 0.3 s a track on
 an Apple Silicon Mac, next to rekordbox's own beat analysis. When rekordbox's key stage asks for the key, betterkey
 answers with the network's; rekordbox's own detection only runs if the network has no answer, or in `compare` mode.
-Results are kept in `rekordbox-betterkey.csv` next to the log.
+In unconditional `replace` mode (`betterkey_min_conf=0`), rekordbox's unused key resampler pass is skipped too
+(saving ~80–150 ms per track). Results are kept in `rekordbox-betterkey.csv` next to the log.
 :::
