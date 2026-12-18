@@ -20,7 +20,6 @@ struct Model::Impl {
     MLMultiArrayDataType inType = MLMultiArrayDataTypeFloat32;
     NSArray<NSNumber*>* inShape = nil;
     int chunk = kChunk;
-    std::mutex mu;   // serialises predict calls
     bool gpu = true;   // asked for the GPU (gpu=0: CPU only)
     double chunkTime = 0;   // s one chunk took when the model was loaded (Intel Macs, on the GPU; 0: not measured)
 };
@@ -84,59 +83,87 @@ bool Model::load(const std::string& path, std::string* err, ComputeUnits units) 
     }
 }
 
+static MLDictionaryFeatureProvider* makeChunkProvider(const Model::Impl& I, const float* mel, int len, NSError** err) {
+    MLMultiArray* in = [[MLMultiArray alloc] initWithShape:I.inShape dataType:I.inType error:err];
+    if (!in) return nil;
+    NSUInteger rank = I.inShape.count;
+    [in getMutableBytesWithHandler:^(void* ptr, NSInteger size, NSArray<NSNumber*>* strides) {
+        long st = strides[rank - 2].longValue, sf = strides[rank - 1].longValue;
+        if (I.inType == MLMultiArrayDataTypeFloat32) {
+            float* p = (float*)ptr;
+            memset(p, 0, size);
+            for (int t = 0; t < len; t++) {
+                if (sf == 1) memcpy(p + t * st, mel + (size_t)t * kMels, kMels * sizeof(float));
+                else for (int f = 0; f < kMels; f++) p[t * st + f * sf] = mel[(size_t)t * kMels + f];
+            }
+        } else {   // Float16
+            _Float16* p = (_Float16*)ptr;
+            memset(p, 0, size);
+            for (int t = 0; t < len; t++)
+                for (int f = 0; f < kMels; f++) p[t * st + f * sf] = (_Float16)mel[(size_t)t * kMels + f];
+        }
+    }];
+    return [[MLDictionaryFeatureProvider alloc]
+        initWithDictionary:@{I.inName: [MLFeatureValue featureValueWithMultiArray:in]} error:err];
+}
+
+static bool extractChunkOutputs(const Model::Impl& I, id<MLFeatureProvider> out, int len, float* beatOut, float* downOut) {
+    if (!out) return false;
+    auto grab = [&](NSString* name, float* dst) {
+        MLMultiArray* a = [out featureValueForName:name].multiArrayValue;
+        if (!a) return false;
+        long st = a.strides.lastObject.longValue;
+        NSInteger total = a.count;
+        if (total < len) return false;
+        [a getBytesWithHandler:^(const void* ptr, NSInteger size) {
+            if (a.dataType == MLMultiArrayDataTypeFloat16) {
+                const _Float16* p = (const _Float16*)ptr;
+                for (int t = 0; t < len; t++) dst[t] = (float)p[t * st];
+            } else if (a.dataType == MLMultiArrayDataTypeFloat32) {
+                const float* p = (const float*)ptr;
+                for (int t = 0; t < len; t++) dst[t] = p[t * st];
+            } else {
+                const double* p = (const double*)ptr;
+                for (int t = 0; t < len; t++) dst[t] = (float)p[t * st];
+            }
+        }];
+        return true;
+    };
+    return grab(I.beatName, beatOut) && grab(I.downName, downOut);
+}
+
 // Run the network on one chunk of `len` (<= chunk) frames, zero-extended to the model's fixed length.
-// Writes `len` beat / downbeat logits.
+// Writes `len` beat / downbeat logits. MLModel prediction is thread-safe, so no mutex is needed.
 bool predictChunk(Model::Impl& I, const float* mel, int len, float* beatOut, float* downOut) {
     @autoreleasepool {
         NSError* e = nil;
-        MLMultiArray* in = [[MLMultiArray alloc] initWithShape:I.inShape dataType:I.inType error:&e];
-        if (!in) return false;
-        NSUInteger rank = I.inShape.count;
-        [in getMutableBytesWithHandler:^(void* ptr, NSInteger size, NSArray<NSNumber*>* strides) {
-            long st = strides[rank - 2].longValue, sf = strides[rank - 1].longValue;
-            if (I.inType == MLMultiArrayDataTypeFloat32) {
-                float* p = (float*)ptr;
-                memset(p, 0, size);
-                for (int t = 0; t < len; t++) {
-                    if (sf == 1) memcpy(p + t * st, mel + (size_t)t * kMels, kMels * sizeof(float));
-                    else for (int f = 0; f < kMels; f++) p[t * st + f * sf] = mel[(size_t)t * kMels + f];
-                }
-            } else {   // Float16
-                _Float16* p = (_Float16*)ptr;
-                memset(p, 0, size);
-                for (int t = 0; t < len; t++)
-                    for (int f = 0; f < kMels; f++) p[t * st + f * sf] = (_Float16)mel[(size_t)t * kMels + f];
-            }
-        }];
-        MLDictionaryFeatureProvider* fp = [[MLDictionaryFeatureProvider alloc]
-            initWithDictionary:@{I.inName: [MLFeatureValue featureValueWithMultiArray:in]} error:&e];
-        id<MLFeatureProvider> out;
-        {
-            std::lock_guard<std::mutex> lk(I.mu);
-            out = [I.model predictionFromFeatures:fp error:&e];
+        MLDictionaryFeatureProvider* fp = makeChunkProvider(I, mel, len, &e);
+        if (!fp) return false;
+        id<MLFeatureProvider> out = [I.model predictionFromFeatures:fp error:&e];
+        return extractChunkOutputs(I, out, len, beatOut, downOut);
+    }
+}
+
+bool predictBatch(Model::Impl& I, int count, const float* const* mels, const int* lens,
+                  float* const* beatOuts, float* const* downOuts) {
+    if (count <= 0) return true;
+    if (count == 1) return predictChunk(I, mels[0], lens[0], beatOuts[0], downOuts[0]);
+    @autoreleasepool {
+        NSError* e = nil;
+        NSMutableArray<id<MLFeatureProvider>>* arr = [NSMutableArray arrayWithCapacity:(NSUInteger)count];
+        for (int i = 0; i < count; i++) {
+            MLDictionaryFeatureProvider* fp = makeChunkProvider(I, mels[i], lens[i], &e);
+            if (!fp) return false;
+            [arr addObject:fp];
         }
-        if (!out) return false;
-        auto grab = [&](NSString* name, float* dst) {
-            MLMultiArray* a = [out featureValueForName:name].multiArrayValue;
-            if (!a) return false;
-            long st = a.strides.lastObject.longValue;
-            NSInteger total = a.count;
-            if (total < len) return false;
-            [a getBytesWithHandler:^(const void* ptr, NSInteger size) {
-                if (a.dataType == MLMultiArrayDataTypeFloat16) {
-                    const _Float16* p = (const _Float16*)ptr;
-                    for (int t = 0; t < len; t++) dst[t] = (float)p[t * st];
-                } else if (a.dataType == MLMultiArrayDataTypeFloat32) {
-                    const float* p = (const float*)ptr;
-                    for (int t = 0; t < len; t++) dst[t] = p[t * st];
-                } else {
-                    const double* p = (const double*)ptr;
-                    for (int t = 0; t < len; t++) dst[t] = (float)p[t * st];
-                }
-            }];
-            return true;
-        };
-        return grab(I.beatName, beatOut) && grab(I.downName, downOut);
+        MLArrayBatchProvider* batch = [[MLArrayBatchProvider alloc] initWithFeatureProviderArray:arr];
+        id<MLBatchProvider> outs = [I.model predictionsFromBatch:batch error:&e];
+        if (!outs || outs.count < count) return false;
+        for (int i = 0; i < count; i++) {
+            if (!extractChunkOutputs(I, [outs featuresAtIndex:i], lens[i], beatOuts[i], downOuts[i]))
+                return false;
+        }
+        return true;
     }
 }
 

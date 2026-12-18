@@ -81,6 +81,36 @@ bool probe(const std::string& path, Info* out) {
     }
 }
 
+bool streamStereo16(const std::string& path, int* rate, long long* totalFrames,
+                    const std::function<bool(const int16_t*, size_t)>& onChunk) {
+    @autoreleasepool {
+        ExtAudioFileRef f = nullptr;
+        if (ExtAudioFileOpenURL((__bridge CFURLRef)urlFor(path), &f) != noErr) return false;
+        AudioStreamBasicDescription src = {};
+        SInt64 len = 0;
+        UInt32 sz = sizeof src, lsz = sizeof len;
+        bool ok = ExtAudioFileGetProperty(f, kExtAudioFileProperty_FileDataFormat, &sz, &src) == noErr && src.mSampleRate > 0;
+        if (ok) ExtAudioFileGetProperty(f, kExtAudioFileProperty_FileLengthFrames, &lsz, &len);
+        AudioStreamBasicDescription pcm = pcm16(src.mSampleRate);
+        ok = ok && ExtAudioFileSetProperty(f, kExtAudioFileProperty_ClientDataFormat, sizeof pcm, &pcm) == noErr;
+        bool reachedEof = false;
+        if (ok) {
+            if (rate) *rate = (int)src.mSampleRate;
+            if (totalFrames) *totalFrames = len;
+            static const UInt32 kChunk = 1 << 16;
+            std::vector<int16_t> x((size_t)kChunk * 2);
+            for (;;) {
+                UInt32 n = 0;
+                if (!readFrames(f, x.data(), kChunk, &n)) { ok = false; break; }
+                if (!n) { reachedEof = true; break; }
+                if (!onChunk(x.data(), (size_t)n)) { ok = false; break; }
+            }
+        }
+        ExtAudioFileDispose(f);
+        return ok && reachedEof;
+    }
+}
+
 bool readStereo16(const std::string& path, std::vector<int16_t>* out, int* rate) {
     @autoreleasepool {
         ExtAudioFileRef f = nullptr;

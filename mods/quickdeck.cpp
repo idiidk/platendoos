@@ -137,6 +137,7 @@ static thread_local std::string t_created;  // analysis thread: the ANLZ0000.DAT
 static thread_local double t_createdAt;
 static thread_local const char* t_reloadPath;  // main thread, during a reload: the file to read
 static std::mutex g_lock;
+static std::mutex g_notifyLock;  // serialises colourWavesNow and earlyGrid's notifyBeat on the analysis file
 static std::map<std::string, std::string> g_files;  // track URI -> its analysis file, while analysed
 static std::map<std::string, int> g_stage;  // track URI -> 1 waveforms handed over, 2 rekordbox's grid saved
 static std::map<std::string, double> g_started;  // track URI -> when its analysis started (for the log)
@@ -157,14 +158,33 @@ extern "C" void* rbm_hook_qd_anlzPath(void* self, const JStr* path, unsigned fla
     return RBM_ORIG(qd_anlzPath, void* (*)(void*, const JStr*, unsigned))(self, path, flags);
 }
 
-#ifdef _WIN32
-// Tracks whose waveforms wait for a grid's reload (see stage()), and when the wait began.
+// windows-optional: qd_importBridge qd_importWait
+// Loading an un-imported Spotify track onto a deck calls UiPlayer::importFile -> DatabaseIF::importBridgeTrack(...,
+// withoutProgress=false), which pops up a modal "Importing..." ThreadWithProgressWindow AND sleeps up to 500 ms inside
+// ImportManager::run so the popup stays visible. Passing withoutProgress=true runs DatabaseMediator::importWithoutProgress
+// directly (same DB insert, beat/analysis prep, and browser notification) with no modal dialog and no 500 ms wait.
+extern "C" int rbm_hook_qd_importBridge(void* dbif, int browseType, const void* tracks, bool flag, bool withoutProgress) {
+    if (g_on) {
+        double t0 = plat::monotonic();
+        int r = RBM_ORIG(qd_importBridge, int (*)(void*, int, const void*, bool, bool))(dbif, browseType, tracks, flag, true);
+        logf("quickdeck: imported deck track inline (%.0f ms, no popup)", (plat::monotonic() - t0) * 1000);
+        return r;
+    }
+    return RBM_ORIG(qd_importBridge, int (*)(void*, int, const void*, bool, bool))(dbif, browseType, tracks, flag, withoutProgress);
+}
+
+// ImportManager::run sleeps `500 - elapsed` ms at the end of fast imports solely so the progress popup doesn't flash.
+extern "C" bool rbm_hook_qd_importWait(const void* thread, double ms) {
+    if (g_on) return false;
+    return RBM_ORIG(qd_importWait, bool (*)(const void*, double))(thread, ms);
+}
+
+// Tracks whose waveforms wait briefly for the beat grid's reload so one redraw shows both together.
 static std::map<std::string, double> g_waveWaits;  // (g_lock)
 static bool takeWaveWait(const std::string& uri) {
     std::lock_guard<std::mutex> l(g_lock);
     return g_waveWaits.erase(uri) != 0;
 }
-#endif
 
 #ifndef _WIN32
 // ---- a reload that only brings a new grid -----------------------------------------------------------------------------
@@ -523,13 +543,16 @@ static void earlyReaderDone(const char* thread, const char* uri) {
     bool failed = reader[O_readerError], complete = reader[O_readerComplete];
     if (!failed && complete) return;
     void* analyzer = thread ? *(void* const*)(thread + O_listener) : nullptr;
-    CollectionTrack t;
-    bool known = collectionTrack(uri, &t);
-    logf("quickdeck: the stream of %s %s during its analysis: the analysis is cancelled%s", uri, failed ? "failed" : "wasn't complete",
-         analyzer && known && t.id ? "" : " (not found: could not)");
-    if (!analyzer || !known || !t.id) return;
-    long id = (long)t.id;
-    plat::onMain([analyzer, id] { at<void (*)(void*, long)>(A_cancelAnalysis)(analyzer, id); });
+    if (!analyzer) return;
+    std::string uriCopy = uri;
+    plat::onMain([analyzer, uriCopy, failed] {
+        CollectionTrack t;
+        bool known = collectionTrack(uriCopy.c_str(), &t);
+        logf("quickdeck: the stream of %s %s during its analysis: the analysis is cancelled%s", uriCopy.c_str(),
+             failed ? "failed" : "wasn't complete", known && t.id ? "" : " (not found: could not)");
+        if (!known || !t.id) return;
+        at<void (*)(void*, long)>(A_cancelAnalysis)(analyzer, (long)t.id);
+    });
 }
 static void installProgressive() {
     void** service = at<void**>(A_dataVt) + 2;  // (the object's vptr: the symbol + 0x10)
@@ -660,6 +683,7 @@ static void stage(const void* thread, const char* uri, const char* stage) {
         std::lock_guard<std::mutex> l(g_lock);
         for (auto it = g_started.begin(); it != g_started.end();) it = now() - it->second > 600 ? g_started.erase(it) : std::next(it);
         g_started[uri] = now();
+        g_stage[uri] = 0;  // audio pass started: provisional earlyGrid may arrive before waveforms
         return;
     }
     const char* why = !strcmp(stage, "beat job") ? "with the waveforms" : !strcmp(stage, "phrase") ? "with the beat grid" : nullptr;
@@ -684,13 +708,21 @@ static void stage(const void* thread, const char* uri, const char* stage) {
         }
         return;
     }
-    if (!strcmp(stage, "beat job") && thread) colourWavesNow((const char*)thread);
+    if (!strcmp(stage, "beat job") && thread) {
+        std::lock_guard<std::mutex> nl(g_notifyLock);
+        colourWavesNow((const char*)thread);
+    }
+    // When gridonly is disabled (or on Windows), wait briefly (quickdeck_merge) so one reload displays both waveforms
+    // and the real BPM grid. On macOS with gridonly=1, show waveforms right away (up to 250 ms sooner) since the beat
+    // grid redraws only the beat lines flicker-free when Beat This! finishes.
+    auto bgReplaces = service<bool (*)()>("bettergrid.replaces");
+    bool shouldMerge =
 #ifdef _WIN32
-    // Windows: rekordbox's own grid is saved a fraction of a second after the waveforms (bettergrid shows it while
-    // Beat This! still runs), and every reload keeps rekordbox's window busy for about 0.15 s: the two in a row were
-    // one freeze of 0.25-0.4 s where plain rekordbox has one of 0.15 s. So the waveforms wait a moment
-    // (quickdeck_merge seconds, 0: no wait) and are shown by the grid's reload when that comes first.
-    double wait = opt::merge.number();
+        true;
+#else
+        !opt::gridonly.integer() && bgReplaces && bgReplaces();
+#endif
+    double wait = shouldMerge ? opt::merge.number() : 0.0;
     if (!strcmp(stage, "beat job") && wait > 0) {
         {
             std::lock_guard<std::mutex> l(g_lock);
@@ -707,7 +739,6 @@ static void stage(const void* thread, const char* uri, const char* stage) {
         return;
     }
     if (takeWaveWait(u)) why = "with the waveforms and the beat grid";
-#endif
     for (int ch = 0; ch < deckCount(); ch++)
         if (deckPath(ch) == u) plat::onMain([=] { reload(ch, u, why); });
 }
@@ -723,16 +754,26 @@ static void earlyGrid(const void* thread, const char* uri, const void* beats, co
     {
         std::lock_guard<std::mutex> l(g_lock);
         auto it = g_stage.find(u);
-        if (it == g_stage.end() || it->second != 1) return;  // not waiting for rekordbox's grid (any more)
+        if (it == g_stage.end() || (it->second != 0 && it->second != 1)) return;  // not in audio pass or waiting for grid
     }
     bool onDeck = false;
     for (int ch = 0; ch < deckCount(); ch++) onDeck |= deckPath(ch) == u;
     if (!onDeck) return;
-    at<void (*)(const void*, const void*)>(A_notifyBeat)(thread, beats);
+    {
+        std::lock_guard<std::mutex> nl(g_notifyLock);
+        {
+            std::lock_guard<std::mutex> l(g_lock);
+            auto it = g_stage.find(u);
+            if (it == g_stage.end() || (it->second != 0 && it->second != 1)) return;
+        }
+        at<void (*)(const void*, const void*)>(A_notifyBeat)(thread, beats);
+        if (!t_created.empty() && now() - t_createdAt < 600) {
+            std::lock_guard<std::mutex> l(g_lock);
+            if (!g_files.count(u)) g_files[u] = t_created;
+        }
+    }
     std::string why = std::string("with ") + (what ? what : "a first") + " grid";
-#ifdef _WIN32
     if (takeWaveWait(u)) why = "with the waveforms and " + why.substr(5);
-#endif
     for (int ch = 0; ch < deckCount(); ch++)
         if (deckPath(ch) == u) plat::onMain([=] { reload(ch, u, why.c_str()); });
 }

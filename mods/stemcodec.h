@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace stemcodec {
@@ -140,9 +141,19 @@ bool unpack(const uint8_t* data, size_t len, int n, int samples, std::vector<int
     return true;
 }
 
+// The CRC of a checked chunk whose header is hdr bytes: header and payload, not the CRC's own 4 bytes.
+uint32_t chunkCrc(const std::string& s, size_t hdr) {
+    return crc32(crc32(0, s.data(), hdr), s.data() + hdr + 4, s.size() - hdr - 4);
+}
+// Patches the 4-byte CRC slot already reserved right after `hdr` (avoids a multi-MB memmove).
+void stampCrc(std::string& s, size_t hdr) {
+    uint32_t c = chunkCrc(s, hdr);
+    memcpy(&s[hdr], &c, 4);
+}
+
 std::string encodeLossless(int samples, const float* const* in, int n) {
     Hdr2 h = {};
-    memcpy(h.magic, "RBS2", 4);
+    memcpy(h.magic, "RBC2", 4);
     h.outputs = n, h.samples = samples;
     std::vector<int16_t> pcm((size_t)n * samples);
     for (int o = 0; o < n; o++) {
@@ -150,14 +161,19 @@ std::string encodeLossless(int samples, const float* const* in, int n) {
         for (int i = 0; i < samples; i++) peak = std::max(peak, std::fabs(in[o][i]));
         float scale = std::max(peak, 1e-9f) / 32767;
         h.scale[o] = scale;
+        float invScale = 1.f / scale;
         int16_t* p = pcm.data() + (size_t)o * samples;
-        for (int i = 0; i < samples; i++) p[i] = (int16_t)lrintf(in[o][i] / scale);
+        for (int i = 0; i < samples; i++) p[i] = (int16_t)lrintf(in[o][i] * invScale);
     }
     std::vector<uint8_t> packed = pack(pcm, n, samples);
     if (packed.empty()) return "";
     h.packed = (uint32_t)packed.size();
-    std::string s((const char*)&h, sizeof h);
+    std::string s;
+    s.reserve(sizeof h + 4 + packed.size());
+    s.append((const char*)&h, sizeof h);
+    s.append(4, '\0');
     s.append((const char*)packed.data(), packed.size());
+    stampCrc(s, sizeof h);
     return s;
 }
 
@@ -165,7 +181,7 @@ std::string encodeAac(int samples, const float* const* in, int n, int kbps) {
     int stems = n / 2;
     if (n % 2 || stems < 1 || stems > 4) return "";
     Hdr3 h = {};
-    memcpy(h.magic, "RBS3", 4);
+    memcpy(h.magic, "RBC3", 4);
     h.outputs = n, h.samples = samples, h.codec = 1, h.kbps = (uint16_t)kbps;
     std::vector<backend::AacStream> st(stems);
     std::vector<char> ok(stems, 0);
@@ -176,38 +192,41 @@ std::string encodeAac(int samples, const float* const* in, int n, int kbps) {
             for (int i = 0; i < samples; i++) peak = std::max(peak, std::fabs(in[2 * s + c][i]));
         h.scale[s] = peak > 0.99f ? peak / 0.99f : 1.f;
     }
-    auto work = [&](int s) {
-        std::vector<float> a(samples), b(samples);
-        for (int i = 0; i < samples; i++) a[i] = in[2 * s][i] / h.scale[s], b[i] = in[2 * s + 1][i] / h.scale[s];
-        ok[s] = backend::aacEncode(a.data(), b.data(), samples, kbps, st[s]);
+    auto work = [&](size_t s) {
+        if (h.scale[s] == 1.f) {
+            ok[s] = backend::aacEncode(in[2 * s], in[2 * s + 1], samples, kbps, st[s]);
+        } else {
+            float inv = 1.f / h.scale[s];
+            thread_local std::vector<float> a, b;
+            a.resize((size_t)samples);
+            b.resize((size_t)samples);
+            for (int i = 0; i < samples; i++) a[i] = in[2 * s][i] * inv, b[i] = in[2 * s + 1][i] * inv;
+            ok[s] = backend::aacEncode(a.data(), b.data(), samples, kbps, st[s]);
+        }
     };
-    for (int s = 0; s < stems; s++) work(s);
+    if (stems > 1) {
+        rbm::plat::parallelFor((size_t)stems, work);
+    } else {
+        work(0);
+    }
+    size_t bodyBytes = 0;
     for (int s = 0; s < stems; s++) {
         if (!ok[s] || st[s].cookieLen > sizeof h.cookie || st[s].prime != st[0].prime) return "";
         h.packets[s] = (uint32_t)st[s].sizes.size();
+        bodyBytes += st[s].sizes.size() * 2 + st[s].bytes.size();
     }
     h.prime = st[0].prime, h.cookieLen = st[0].cookieLen;
     memcpy(h.cookie, st[0].cookie, st[0].cookieLen);
-    std::string out((const char*)&h, sizeof h);
+    std::string out;
+    out.reserve(sizeof h + 4 + bodyBytes);
+    out.append((const char*)&h, sizeof h);
+    out.append(4, '\0');
     for (int s = 0; s < stems; s++) {
         out.append((const char*)st[s].sizes.data(), st[s].sizes.size() * 2);
         out.append((const char*)st[s].bytes.data(), st[s].bytes.size());
     }
+    stampCrc(out, sizeof h);
     return out;
-}
-
-// The CRC of a checked chunk whose header is hdr bytes: header and payload, not the CRC's own 4 bytes.
-uint32_t chunkCrc(const std::string& s, size_t hdr) {
-    return crc32(crc32(0, s.data(), hdr), s.data() + hdr + 4, s.size() - hdr - 4);
-}
-// An RBS2/RBS3 chunk made a checked one (RBC2/RBC3).
-std::string seal(std::string s, size_t hdr) {
-    if (s.size() < hdr) return "";
-    s[2] = 'C';
-    s.insert(hdr, 4, '\0');
-    uint32_t c = chunkCrc(s, hdr);
-    memcpy(&s[hdr], &c, 4);
-    return s;
 }
 
 }  // namespace
@@ -216,10 +235,9 @@ std::string seal(std::string s, size_t hdr) {
 inline std::string encode(int samples, const float* const* in, int n, int kbps) {
     if (kbps > 0) {  // (no AAC encoder, as on Windows for now: lossless instead)
         std::string s = encodeAac(samples, in, n, kbps);
-        if (!s.empty()) return seal(std::move(s), sizeof(Hdr3));
+        if (!s.empty()) return s;
     }
-    std::string s = encodeLossless(samples, in, n);
-    return s.empty() ? s : seal(std::move(s), sizeof(Hdr2));
+    return encodeLossless(samples, in, n);
 }
 
 // Fills out[0..n) (each `samples` floats) from a stored chunk; false if it isn't one, or doesn't fit n/samples.

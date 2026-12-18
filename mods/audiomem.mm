@@ -39,6 +39,7 @@
 #import <Foundation/Foundation.h>
 #include "../core/rbmod.h"
 #include <atomic>
+#include <condition_variable>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -63,6 +64,7 @@ namespace opt {
 const Setting decks{"audiomem_decks", true, {.label = "Keep a playing deck's audio ready", .restart = true}};
 const Setting ahead{"audiomem_ahead", 20, {.label = "Seconds kept ready ahead of the playhead", .unit = "s", .min = 2, .max = 120, .step = 1, .restart = true, .needs = "audiomem_decks"}};
 const Setting fx{"audiomem_fx", true, {.label = "Keep the FX buffers in memory", .restart = true}};
+const Setting fxMaxMb{"audiomem_fx_mb", 0, {.label = "Max memory pinned for FX buffers", .help = "0: automatic (192 MB on 16 GB Macs, unlimited on larger Macs).", .unit = "MB", .min = 0, .max = 1024, .step = 32, .restart = true, .advanced = true, .needs = "audiomem_fx"}};
 const Setting code{"audiomem_code", true, {.label = "Keep rekordbox's own code in memory", .restart = true}};
 const Setting lazy{"audiomem_lazy", true, {.label = "Prepare a deck's buffers off the main thread", .restart = true, .advanced = true}};
 }  // namespace opt
@@ -87,8 +89,8 @@ constexpr size_t kMaxPagesAtOnce = 512;
 
 enum RingState { kNew, kPinning, kPinned };
 // obj: the RingBuffer (null if it couldn't be told), maker: an address in the function that made it, pos: where it
-// wrote when last looked at.
-struct Ring { size_t bytes; RingState state; void* obj; void* maker; bool seen; int pos[2]; };
+// wrote when last looked at, movedAt: monotonic timestamp when pos last changed.
+struct Ring { size_t bytes; RingState state; void* obj; void* maker; bool seen; int pos[2]; double movedAt; };
 // One deck buffer: its chunks in track order, each chunkBytes long (8 bytes per frame: a Float4 is two stereo frames
 // of two floats, in both halves; on x86_64 only rekordbox's Float2, which read() copies them out to, is 16 bytes).
 struct Buf { uint64_t id; size_t chunkBytes; int alive; std::vector<char*> chunks; };
@@ -103,6 +105,8 @@ struct State {
     std::mutex lock;
     std::vector<Buf*> bufs;
     std::unordered_map<void*, std::pair<Buf*, int>> chunkOf;  // chunk -> its buffer and index
+    void* busyChunk = nullptr;       // chunk currently inspected by mincore/madvise outside lock
+    std::condition_variable busyCv;  // wakes pagebuf_free if it wants to free busyChunk
     uint64_t nextId = 1;
 };
 State& st() { static State* s = new State; return *s; }  // never destroyed: hooks run until the process is gone
@@ -112,9 +116,10 @@ thread_local void* t_fresh;        // its chunk that came from calloc: needs no 
 
 std::atomic<bool> g_fx{false}, g_decks{false}, g_lazy{false}, g_readCode{true};
 std::atomic<int> g_ahead{20};
+size_t g_fxBudgetBytes = 0;  // 0 = unlimited; auto-capped on <=16 GB Macs so wired FX RAM doesn't trigger swap
 struct Deck { std::atomic<bool> loaded{false}, playing{false}; std::atomic<int> ms{0}; };
 Deck g_deck[8];
-std::atomic<long> g_ringsPinned{0}, g_ringBytes{0}, g_ringsFailed{0}, g_broughtBack{0}, g_lazyChunks{0}, g_lazyBytes{0};
+std::atomic<long> g_ringsPinned{0}, g_ringBytes{0}, g_ringsFailed{0}, g_broughtBack{0}, g_playingBack{0}, g_lazyChunks{0}, g_lazyBytes{0};
 size_t g_codeBytes;
 
 // ---- FX history buffers ------------------------------------------------------------------------------------------
@@ -125,7 +130,7 @@ void ringMade(void* p, size_t n, void* obj, void* maker) {
     // looked at. Believed only if that object's buffer is this one (it is stored before the bzero).
     if (obj && ((uintptr_t)obj & 7 || (uintptr_t)obj < 0x100000000 || *(void**)((char*)obj + O_ringBuf) != p)) obj = nullptr;
     std::lock_guard<std::mutex> l(st().ringLock);
-    st().rings[p] = {n, kNew, obj, maker, false, {0, 0}};
+    st().rings[p] = {n, kNew, obj, maker, false, {0, 0}, 0};
 }
 
 void ringFreed(void* p) {
@@ -161,6 +166,7 @@ void findUsedRings() {
         for (auto& kv : st().rings)
             if (kv.second.state == kNew) fresh.push_back({kv.first, kv.second.obj, kv.second.maker, kv.second.seen, {kv.second.pos[0], kv.second.pos[1]}, false});
     }
+    double tNow = now();
     for (auto& f : fresh) {
         if (!f.obj) {
             Dl_info di;
@@ -177,11 +183,48 @@ void findUsedRings() {
         auto it = st().rings.find(f.p);
         if (it == st().rings.end() || it->second.state != kNew || it->second.obj != f.obj) continue;
         it->second.seen = true, it->second.pos[0] = f.pos[0], it->second.pos[1] = f.pos[1];
-        if (f.used) st().ringsNew.push_back(f.p);
+        if (f.used) {
+            it->second.movedAt = tNow;
+            st().ringsNew.push_back(f.p);
+        }
     }
 }
 
-// Pins the buffers found in use.
+// Unpins FX rings whose write position has stopped advancing for >30 s (FX turned off / idle).
+void unpinIdleRings() {
+    struct Check { void* p; void* obj; int pos[2]; double movedAt; size_t bytes; };
+    std::vector<Check> pinned;
+    {
+        std::lock_guard<std::mutex> l(st().ringLock);
+        for (auto& kv : st().rings)
+            if (kv.second.state == kPinned && kv.second.obj)
+                pinned.push_back({kv.first, kv.second.obj, {kv.second.pos[0], kv.second.pos[1]}, kv.second.movedAt, kv.second.bytes});
+    }
+    if (pinned.empty()) return;
+    double tNow = now();
+    std::vector<std::pair<void*, size_t>> drop;
+    for (auto& c : pinned) {
+        int pos[2] = {0, 0}; mach_vm_size_t got = 0;
+        if (mach_vm_read_overwrite(mach_task_self(), (mach_vm_address_t)c.obj + O_ringWritePos, sizeof pos, (mach_vm_address_t)pos, &got) != KERN_SUCCESS) continue;
+        bool moved = (pos[0] != c.pos[0] || pos[1] != c.pos[1]);
+        std::lock_guard<std::mutex> l(st().ringLock);
+        auto it = st().rings.find(c.p);
+        if (it == st().rings.end() || it->second.state != kPinned || it->second.obj != c.obj) continue;
+        it->second.pos[0] = pos[0], it->second.pos[1] = pos[1];
+        if (moved) it->second.movedAt = tNow;
+        else if (it->second.movedAt > 0 && tNow - it->second.movedAt > 30.0) {
+            it->second.state = kNew;
+            it->second.seen = true;
+            drop.push_back({c.p, it->second.bytes});
+        }
+    }
+    for (auto& d : drop) {
+        munlock(d.first, d.second);
+        g_ringsPinned--, g_ringBytes -= (long)d.second;
+    }
+}
+
+// Pins the buffers found in use, respecting the wired-RAM budget on 16 GB Macs.
 void pinRings() {
     for (;;) {
         void* p = nullptr; size_t bytes = 0;
@@ -191,7 +234,9 @@ void pinRings() {
                 void* q = st().ringsNew.back();
                 st().ringsNew.pop_back();
                 auto it = st().rings.find(q);
-                if (it != st().rings.end() && it->second.state == kNew) p = q, bytes = it->second.bytes, it->second.state = kPinning;
+                if (it == st().rings.end() || it->second.state != kNew) continue;
+                if (g_fxBudgetBytes > 0 && (size_t)std::max(0L, g_ringBytes.load()) + it->second.bytes > g_fxBudgetBytes) continue;
+                p = q, bytes = it->second.bytes, it->second.state = kPinning;
             }
         }
         if (!p) return;
@@ -243,62 +288,103 @@ void* bufCtor(void* (*orig)(void*, int, int), void* self, int pageSize, int numP
     return r;
 }
 
-// Brings back what the decks will read next. A page is only read while the lock is held and its chunk is still
-// the buffer's (a buffer is freed from other threads); pages that are in memory cost one mincore per chunk.
-void keepDecks() {
+// Brings back what the decks will read next. Paged-out pages are prefetched outside st().lock with
+// madvise(MADV_WILLNEED) so decompression/swap-in doesn't stall audio/main threads, then touched under one
+// lock per chunk so macOS maps the PTEs (MINCORE_INCORE becomes 1) and keeps them hot in LRU.
+void keepDecks(bool touchNear) {
+    struct ChunkSnap { uint64_t id; size_t chunkBytes; size_t c; char* p; };
+    std::vector<ChunkSnap> snaps;
     int ahead = g_ahead.load();
     for (Deck& d : g_deck) {
         if (!d.loaded.load()) continue;
-        long ms = d.ms.load(), from = ms - 1000, to = ms + (d.playing.load() ? ahead * 1000L : 4000);
+        bool playing = d.playing.load();
+        long ms = d.ms.load(), from = ms - 1000, to = ms + (playing ? ahead * 1000L : 4000);
         if (from < 0) from = 0;
-        // Which buffers are this deck's isn't known: every buffer gets every deck's window (a few MB each), at both
-        // usual sample rates.
-        for (int rate : {44100, 48000}) {
-            long f0 = from * rate / 1000, f1 = to * rate / 1000;
-            for (size_t bi = 0;; bi++) {
-                uint64_t id; size_t chunkBytes, count;
+        // Which buffers are this deck's isn't known: cover both 44.1 and 48 kHz windows, merged when they overlap.
+        struct Win { long f0, f1; long nearEnd; };
+        Win wins[2];
+        int nWins = 0;
+        long f0a = from * 44100 / 1000, f1a = to * 44100 / 1000, na = (ms + 3000) * 44100 / 1000;
+        long f0b = from * 48000 / 1000, f1b = to * 48000 / 1000, nb = (ms + 3000) * 48000 / 1000;
+        if (f0b <= f1a) {
+            wins[nWins++] = {f0a, f1b, nb};
+        } else {
+            wins[nWins++] = {f0a, f1a, na};
+            wins[nWins++] = {f0b, f1b, nb};
+        }
+        for (int wi = 0; wi < nWins; wi++) {
+            size_t b0 = (size_t)wins[wi].f0 * 8, b1 = (size_t)wins[wi].f1 * 8;
+            size_t nearB = (size_t)wins[wi].nearEnd * 8;
+            // Snapshot all matching chunks under one lock so concurrent pagebuf_free never causes index-shift skips.
+            snaps.clear();
+            {
+                std::lock_guard<std::mutex> l(st().lock);
+                for (Buf* b : st().bufs) {
+                    size_t chunkBytes = b->chunkBytes, count = b->chunks.size();
+                    if (chunkBytes < kPage) continue;
+                    for (size_t c = b0 / chunkBytes; c <= b1 / chunkBytes && c < count; c++)
+                        if (b->chunks[c]) snaps.push_back({b->id, chunkBytes, c, b->chunks[c]});
+                }
+            }
+            for (const ChunkSnap& s : snaps) {
+                size_t lo = s.c * s.chunkBytes < b0 ? b0 - s.c * s.chunkBytes : 0;
+                size_t hi = (s.c + 1) * s.chunkBytes > b1 ? b1 - s.c * s.chunkBytes : s.chunkBytes;
+                uintptr_t a0 = ((uintptr_t)s.p + lo) & ~(kPage - 1), a1 = ((uintptr_t)s.p + hi + kPage - 1) & ~(kPage - 1);
+                if (a1 <= a0) continue;
+                uintptr_t near1 = (uintptr_t)s.p + (nearB > s.c * s.chunkBytes ? nearB - s.c * s.chunkBytes : 0);
+                size_t n = (a1 - a0) / kPage;
+                if (n > kMaxPagesAtOnce) n = kMaxPagesAtOnce;
+                // Re-verify chunk membership and pin it against concurrent free while mincore/madvise run unlocked.
                 {
                     std::lock_guard<std::mutex> l(st().lock);
-                    if (bi >= st().bufs.size()) break;
-                    Buf* b = st().bufs[bi];
-                    id = b->id, chunkBytes = b->chunkBytes, count = b->chunks.size();
+                    auto it = st().chunkOf.find(s.p);
+                    if (it == st().chunkOf.end() || it->second.first->id != s.id || it->second.second != (int)s.c) continue;
+                    st().busyChunk = s.p;
                 }
-                if (chunkBytes < kPage) continue;
-                size_t b0 = (size_t)f0 * 8, b1 = (size_t)f1 * 8;  // byte positions in the track
-                for (size_t c = b0 / chunkBytes; c <= b1 / chunkBytes && c < count; c++) {
-                    char* p;
-                    {
-                        std::lock_guard<std::mutex> l(st().lock);
-                        if (bi >= st().bufs.size() || st().bufs[bi]->id != id || c >= st().bufs[bi]->chunks.size()) break;
-                        p = st().bufs[bi]->chunks[c];
-                    }
-                    if (!p) continue;
-                    size_t lo = c * chunkBytes < b0 ? b0 - c * chunkBytes : 0;
-                    size_t hi = (c + 1) * chunkBytes > b1 ? b1 - c * chunkBytes : chunkBytes;
-                    // The pages that hold bytes lo..hi of the chunk (its first and last page may be shared with a
-                    // neighbour: they are mapped all the same, and what is read is always a byte of the chunk).
-                    uintptr_t a0 = ((uintptr_t)p + lo) & ~(kPage - 1), a1 = ((uintptr_t)p + hi + kPage - 1) & ~(kPage - 1);
-                    if (a1 <= a0) continue;
-                    // The next 3 s are read every time, in memory or not: pages in use are the last ones macOS takes.
-                    uintptr_t near1 = (uintptr_t)p + ((size_t)(ms + 3000) * rate / 1000 * 8 > c * chunkBytes ? (size_t)(ms + 3000) * rate / 1000 * 8 - c * chunkBytes : 0);
-                    char in[kMaxPagesAtOnce];
-                    size_t n = (a1 - a0) / kPage;
-                    if (n > sizeof in) n = sizeof in;
-                    if (mincore((void*)a0, n * kPage, in) != 0) continue;  // freed meanwhile
+                char in[kMaxPagesAtOnce];
+                uintptr_t touchAddrs[kMaxPagesAtOnce];
+                size_t nTouch = 0, nAway = 0;
+                if (mincore((void*)a0, n * kPage, in) == 0) {
+                    uintptr_t runStart = 0;
+                    size_t runLen = 0;
                     for (size_t i = 0; i < n; i++) {
-                        // Only what macOS took away: a page that was never written (a part of the track that isn't
-                        // buffered, a stem that doesn't exist) has no flag, and reading it would make it real.
-                        bool near = a0 + i * kPage < near1 && (in[i] & (MINCORE_INCORE | MINCORE_PAGED_OUT));
-                        if (!near && ((in[i] & MINCORE_INCORE) || !(in[i] & MINCORE_PAGED_OUT))) continue;
-                        bool away = !(in[i] & MINCORE_INCORE);
-                        std::lock_guard<std::mutex> l(st().lock);
-                        if (bi >= st().bufs.size() || st().bufs[bi]->id != id || c >= st().bufs[bi]->chunks.size() || st().bufs[bi]->chunks[c] != p) break;
+                        // Only what macOS took away (or already-resident near pages under pressure): never materialize untouched pages.
+                        bool inCore = (in[i] & MINCORE_INCORE) != 0;
+                        bool pagedOut = (in[i] & MINCORE_PAGED_OUT) != 0;
                         uintptr_t a = a0 + i * kPage;
-                        volatile char v = *(volatile char*)(a < (uintptr_t)p ? (uintptr_t)p : a);
-                        (void)v;
-                        if (away) g_broughtBack++;
+                        uintptr_t addr = a < (uintptr_t)s.p ? (uintptr_t)s.p : a;
+                        if (!inCore && pagedOut) {
+                            touchAddrs[nTouch++] = addr;
+                            nAway++;
+                            if (runLen == 0) runStart = a, runLen = kPage;
+                            else if (runStart + runLen == a) runLen += kPage;
+                            else {
+                                madvise((void*)runStart, runLen, MADV_WILLNEED);
+                                runStart = a, runLen = kPage;
+                            }
+                        } else if (touchNear && inCore && a < near1) {
+                            touchAddrs[nTouch++] = addr;
+                        }
                     }
+                    if (runLen > 0) madvise((void*)runStart, runLen, MADV_WILLNEED);
                 }
+                // Fault prefetched pages into pmap + touch near pages under lock, then release busyChunk.
+                {
+                    std::lock_guard<std::mutex> l(st().lock);
+                    if (nTouch > 0) {
+                        auto it = st().chunkOf.find(s.p);
+                        if (it != st().chunkOf.end() && it->second.first->id == s.id && it->second.second == (int)s.c) {
+                            for (size_t i = 0; i < nTouch; i++) {
+                                volatile char v = *(volatile char*)touchAddrs[i];
+                                (void)v;
+                            }
+                            g_broughtBack += (long)nAway;
+                            if (playing) g_playingBack += (long)nAway;
+                        }
+                    }
+                    st().busyChunk = nullptr;
+                }
+                st().busyCv.notify_all();
             }
         }
     }
@@ -373,46 +459,74 @@ void summary(const char* when) {
 void keeper() {
     pthread_setname_np("rbmods audiomem");
     if (opt::code.integer()) pinCode();
-    long lastPinned = -1, lastBack = 0;
-    double pinnedAt = 0, backAt = now(), codeAt = 0, swapAt = 0, takenAt = -1e9;
+    long lastPinned = -1, lastBack = 0, lastPlayBack = 0;
+    double pinnedAt = 0, backAt = now(), codeAt = 0, swapAt = 0, takenAt = -1e9, idleCheckAt = now();
     unsigned round = 0;
+    int pressure = 1;
+    bool underPressure = false;
     for (;;) {
         usleep(250000);
         parkIfQuitting();
         if (!g_on) continue;
-        if (!g_code.empty() && g_readCode && now() - codeAt >= 4) codeAt = now(), readCode();
-        if (g_fx && ++round % 4 == 0) findUsedRings(), pinRings();
-        if (g_decks) keepDecks();
+        bool secTick = (round++ % 4 == 0);
+        bool anyPlaying = false;
+        for (Deck& d : g_deck) if (d.playing.load(std::memory_order_relaxed)) { anyPlaying = true; break; }
+        if (secTick) {
+            pressure = pressureLevel();
+            underPressure = pressure >= 2;  // live macOS pressure only; stale swap from hours ago doesn't count
+        }
+        if (!g_code.empty() && g_readCode && underPressure && anyPlaying && now() - codeAt >= 4) codeAt = now(), readCode();
+        if (g_fx && secTick) {
+            if (pressure >= 4) {
+                if (g_ringsPinned.load() > 0) unpinRings();  // Critical pressure: release wired FX memory
+            } else {
+                findUsedRings(), pinRings();
+                if (now() - idleCheckAt >= 10) idleCheckAt = now(), unpinIdleRings();
+            }
+        }
+        if (g_decks && ((underPressure && anyPlaying) || secTick)) keepDecks(pressure >= 2 && anyPlaying);
         // One line once the FX buffers have been the same for 5 s (rekordbox makes them at launch), and again
-        // whenever their number changes; one a minute while deck audio has to be brought back.
+        // whenever their number changes; one a minute while a playing deck's audio has to be brought back.
         long p = g_ringsPinned.load();
         if (p != lastPinned) lastPinned = p, pinnedAt = now();
         else if (pinnedAt && now() - pinnedAt > 5) pinnedAt = 0, summary("");
         long b = g_broughtBack.load();
-        if (b - lastBack >= 64 && now() - backAt > 60) {
-            logf("audiomem: brought %ld pages (%.1f MB) of deck audio back into memory in the last %.0f s: macOS is taking memory away "
-                 "(swap in use %.1f GB)", b - lastBack, (b - lastBack) * kPage / 1048576.0, now() - backAt, swapUsedGb());
-            lastBack = b, backAt = now(), takenAt = now();
-        } else if (now() - backAt > 60) lastBack = b, backAt = now();
+        long pb = g_playingBack.load();
+        if (now() - backAt > 60) {
+            long playPages = pb - lastPlayBack;
+            long allPages = b - lastBack;
+            // Only raise "deck audio taken" when an actively playing deck lost >= 8 MB in the last minute.
+            if (playPages >= (long)((8u << 20) / kPage)) {
+                logf("audiomem: brought %ld pages (%.1f MB) of playing deck audio back into memory in the last %.0f s: macOS is taking memory away "
+                     "(swap in use %.1f GB)", playPages, playPages * kPage / 1048576.0, now() - backAt, swapUsedGb());
+                takenAt = now();
+            } else if (allPages >= (long)((16u << 20) / kPage) && pressure >= 2) {
+                logf("audiomem: prefetched %ld pages (%.1f MB) of deck audio in the last %.0f s (swap in use %.1f GB)",
+                     allPages, allPages * kPage / 1048576.0, now() - backAt, swapUsedGb());
+            }
+            lastBack = b, lastPlayBack = pb, backAt = now();
+        }
         if (now() - swapAt >= 30) {  // (a sysctl: cheap, but there is no need for it more often)
-            // Swap in use alone says little: macOS leaves swapped pages where they are until they are needed, so
-            // after a heavy hour the number stays up long after the shortage ended (12-03: 3.7 GB with pressure
-            // normal). Short of memory now = macOS says so (pressure warning or critical), or it writes memory out to
-            // swap (over 8 MB in the last 30 s), or deck audio was taken. Pages read back alone are old swap being
-            // paid back as apps touch it (12-03: 7 MB in 30 s read back, nothing written out, pressure normal).
+            // Swap in use alone says little: macOS leaves swapped pages where they are until they are needed.
+            // Alert only on real active shortage: playing deck audio evicted (Problem), Critical pressure (Problem),
+            // or Yellow pressure combined with active swap-outs (>32 MB in 30 s) (Warn).
             static uint64_t lastOuts = swapOuts();
             uint64_t outs = swapOuts();
-            bool swapping = outs - lastOuts > (8u << 20) / kPage;
+            bool swapping = outs - lastOuts > (32u << 20) / kPage;
             lastOuts = outs;
             swapAt = now();
             double swap = swapUsedGb();
+            int curPressure = pressureLevel();
             char text[96];
             snprintf(text, sizeof text, "%.1f GB of swap in use: this Mac is short of memory", swap);
             bool taken = now() - takenAt < 120;
-            if (swap >= 2 && (taken || swapping || pressureLevel() >= 2))
-                attention::raise("audiomem.swap", taken ? attention::Problem : attention::Warn, text,
-                                 taken ? "macOS took deck audio out of memory: close other apps, or set a larger audio buffer (256 or 512) in rekordbox."
-                                       : "Close other apps before a set: audio is the first thing to notice.",
+            if (curPressure >= 4 || (taken && curPressure >= 2))
+                attention::raise("audiomem.swap", attention::Problem, text,
+                                 "macOS took playing deck audio out of memory: close other apps, or set a larger audio buffer (256 or 512) in rekordbox.",
+                                 90);
+            else if (curPressure >= 2 && swapping && swap >= 2)
+                attention::raise("audiomem.swap", attention::Warn, text,
+                                 "Close other apps before a set: audio is the first thing to notice.",
                                  90);
             else attention::clear("audiomem.swap");
         }
@@ -421,6 +535,14 @@ void keeper() {
 
 void init() {
     g_fx = opt::fx.integer() != 0;
+    int maxMb = opt::fxMaxMb.integer();
+    if (maxMb > 0) {
+        g_fxBudgetBytes = (size_t)maxMb << 20;
+    } else {
+        uint64_t mem = 0; size_t n = sizeof mem;
+        if (sysctlbyname("hw.memsize", &mem, &n, nullptr, 0) == 0 && mem <= (16ULL << 30))
+            g_fxBudgetBytes = 192ULL << 20;  // <=16 GB Mac: don't wire 654 MB of FX rings and push macOS into swap
+    }
     g_decks = opt::decks.integer() != 0;
     g_lazy = opt::lazy.integer() != 0;
     int a = opt::ahead.integer();
@@ -551,7 +673,7 @@ extern "C" void rbm_hook_pagebuf_zero(void* p, size_t n) {
 // ~PageBuffer: delete[] of each chunk (x86_64: free).
 extern "C" void rbm_hook_pagebuf_free(void* p) {
     if (p) {
-        std::lock_guard<std::mutex> l(st().lock);
+        std::unique_lock<std::mutex> l(st().lock);
         auto it = st().chunkOf.find(p);
         if (it != st().chunkOf.end()) {
             Buf* b = it->second.first;
@@ -562,6 +684,7 @@ extern "C" void rbm_hook_pagebuf_free(void* p) {
                     if (st().bufs[i] == b) { st().bufs.erase(st().bufs.begin() + i); break; }
                 delete b;
             }
+            while (st().busyChunk == p) st().busyCv.wait(l);
         }
     }
     RBM_ORIG(pagebuf_free, void (*)(void*))(p);

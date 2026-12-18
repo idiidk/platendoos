@@ -2,6 +2,7 @@
 //   rbm.send(obj)         -> the mod's onMessage (as JSON)
 //   rbm.onState = fn(obj) <- what the mod posts
 //   rbm.esc(text)         -> HTML-escaped text; always use it (or textContent) for anything from tracks/files
+//   rbm.key(text)         -> formats macOS shortcut symbols (⌘ ⇧ ⌫ ↵) for Windows (Ctrl+ Shift+ Del Enter) when on Windows
 //   rbm.syncRows(box, items, htmlOf, keyOf) -> fills a tbody (or any container) with one element per item, reusing the
 //                            elements of an earlier call: htmlOf(item, i) is the row's markup (escape with rbm.esc), keyOf(item, i)
 //                            its identity (default: the position, keys must be unique). A row whose markup is unchanged is left
@@ -33,6 +34,18 @@
       return String(t == null ? '' : t).replace(/[&<>"']/g, function (c) {
         return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
       });
+    },
+    isWin: /Win/i.test(navigator.platform || navigator.userAgent || ''),
+    key: function (s) {
+      if (!rbm.isWin) return s;
+      return String(s == null ? '' : s)
+        .replace(/⇧⌘/g, 'Ctrl+Shift+')
+        .replace(/⌘⇧/g, 'Ctrl+Shift+')
+        .replace(/⌘/g, 'Ctrl+')
+        .replace(/⇧(?=\S)/g, 'Shift+')
+        .replace(/⇧/g, 'Shift')
+        .replace(/⌫/g, 'Del')
+        .replace(/↵/g, 'Enter');
     }
   };
   rbm.syncRows = function (box, items, htmlOf, keyOf) {

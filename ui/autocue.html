@@ -35,7 +35,11 @@
   .note { color: var(--fg3); font-size: 11px; margin-top: 3px; }
   #main { flex: 1; min-height: 0; display: flex; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
   #list { width: 310px; flex: none; display: flex; flex-direction: column; border-right: 1px solid var(--line); background: var(--bg2); }
-  #listHead { display: flex; align-items: center; gap: 8px; padding: 6px 10px; color: var(--fg2); border-bottom: 1px solid var(--line); }
+  #listHead { display: flex; flex-direction: column; gap: 6px; padding: 6px 10px; color: var(--fg2); border-bottom: 1px solid var(--line); }
+  .lh-row { display: flex; align-items: center; gap: 8px; }
+  #rowFilter { display: flex; width: 100%; }
+  #rowFilter button { flex: 1; padding: 2px 4px; font-size: 11px; white-space: nowrap; }
+  #rowsEmpty { display: none; padding: 14px 10px; color: var(--fg3); font-size: 11.5px; text-align: center; }
   #rows { flex: 1; overflow-y: auto; }
   .tr { display: flex; align-items: center; gap: 8px; padding: 5px 10px; border-bottom: 1px solid rgba(255,255,255,.04); }
   .tr.sel { background: #094771; } .tr.off .tt { color: var(--fg3); }
@@ -135,8 +139,12 @@
   <div id="bar"><div></div></div>
   <div id="main">
     <div id="list">
-      <div id="listHead"><input type="checkbox" id="all" title="Tick or untick every track"><span id="listInfo"></span></div>
+      <div id="listHead">
+        <div class="lh-row"><input type="checkbox" id="all" title="Tick or untick every track"><span id="listInfo"></span></div>
+        <div class="seg" id="rowFilter"><button data-f="all" class="on">All</button><button data-f="write">To write</button><button data-f="conflict">Conflicts</button><button data-f="edited">Edited</button></div>
+      </div>
       <div id="rows"></div>
+      <div id="rowsEmpty"></div>
     </div>
     <div id="detail">
       <div id="empty"></div>
@@ -146,7 +154,7 @@
             <button class="ghost" id="reanalyse" title="Read this track’s audio and analyse it again (also asks the model again)">Analyse again</button>
             <button class="ghost" id="showSheet" title="What the model reads: this track’s arrangement as text">Sheet</button></div></div>
         <canvas id="cv"></canvas>
-        <div id="hint"><span title="Click the waveform to listen from there · drag a cue to move it · double-click a cue to play it · click an empty spot in the cue lane to put the selected pad there · ⌘Z / Ctrl+Z undoes">Click to listen · drag cues · double-click a cue to play it · ⌘Z undoes</span><span class="sp"></span>
+        <div id="hint"><span id="hintText" title="Click the waveform to listen from there · drag a cue to move it · double-click a cue to play it · click an empty spot in the cue lane to put the selected pad there · ⌘Z undoes">Click to listen · drag cues · double-click a cue to play it · ⌘Z undoes</span><span class="sp"></span>
           <span id="hover"></span><span class="lbl">Snap to</span><div class="seg" id="snap" title="What dragging, placing and the arrow buttons (← →) move cues by; ⇧ moves four times as far">
           <button data-v="1">Bar</button><button data-v="0.25">Beat</button><button data-v="0.125">½ beat</button></div></div>
         <div id="pads"></div>
@@ -178,7 +186,11 @@
   var snap = 1;        // what cues move by, in bars (1, a beat .25, half a beat .125)
   try { var sv = +localStorage.getItem('autocueSnap'); if (sv === 1 || sv === .25 || sv === .125) snap = sv; } catch (e) {}
   var undos = [], redos = [];  // your cue edits: {u, before, after} (slot -> position)
-  var drag = null, hoverBar = 0, rowsHtml = '', steerSent = null, modelsKey = '', keyEdit = false;
+  var drag = null, hoverBar = 0, hoverEx = null, rowFilter = 'all', steerSent = null, modelsKey = '', keyEdit = false;
+  $('steerGo').title = rbm.key($('steerGo').title);
+  $('hintText').textContent = rbm.key($('hintText').textContent);
+  $('hintText').title = rbm.key($('hintText').title);
+  $('snap').title = rbm.key($('snap').title);
   // The layout: per cue (A Intro … H Fake drop, as the model names them) its hot cue pad ('-': none) and whether it is a memory cue too.
   var L = { pads: 'ABCDEFGH', mem: '00000000', build: 0, intro: 'sound', outro: 0 }, layoutKey = '';
   // The rulesets: sets of the rules for placing the cues (the intro cue, build cues, the outro cue).
@@ -198,32 +210,85 @@
   function send(cmd, more) { var o = more || {}; o.cmd = cmd; rbm.send(o); }
 
   // ---- the list ----
+  function rowHasWrite(r) {
+    if (!r.usable || !r.cues) return false;
+    for (var k = 0; k < r.cues.length; k++) {
+      var c = r.cues[k];
+      if (c >= 'A' && c <= 'H' && ((S && S.replace) || r.cues[k + 1] !== '!')) return true;
+    }
+    return false;
+  }
+  function rowHasConflict(r) { return !!(r.cues && r.cues.indexOf('!') >= 0); }
+  function rowIsEdited(r) {
+    if (D && D.u === r.u && D.an) {
+      var hasModel = D.ai.status === 'done' && D.ai.cues.length;
+      return !(hasModel && same(draft, cuesOf(D.ai.cues))) && !same(draft, cuesOf(D.rules));
+    }
+    return r.st === 'Edited';
+  }
+  function rowMatches(r, f) {
+    if (f === 'write') return rowHasWrite(r);
+    if (f === 'conflict') return rowHasConflict(r);
+    if (f === 'edited') return rowIsEdited(r);
+    return true;
+  }
+  function visibleRows() {
+    var out = [];
+    if (!S) return out;
+    S.rows.forEach(function (r, i) { if (rowMatches(r, rowFilter)) out.push({ r: r, i: i }); });
+    return out;
+  }
   function renderRows() {
-    var h = '', ticked = 0, usable = 0;
-    S.rows.forEach(function (r, i) {
-      var chips = '';
+    var ticked = 0, usable = 0, nWrite = 0, nConflict = 0, nEdited = 0;
+    S.rows.forEach(function (r) {
+      usable += r.usable; ticked += r.usable && r.tick;
+      if (rowHasWrite(r)) nWrite++;
+      if (rowHasConflict(r)) nConflict++;
+      if (rowIsEdited(r)) nEdited++;
+    });
+    var tips = { all: 'All tracks (' + S.rows.length + ')', write: 'Tracks with cues to write (' + nWrite + ')',
+      conflict: 'Tracks with a pad conflict (' + nConflict + ')', edited: 'Tracks edited by you (' + nEdited + ')' };
+    Array.prototype.forEach.call($('rowFilter').children, function (b) { b.title = tips[b.dataset.f] || ''; });
+    var vis = visibleRows();
+    rbm.syncRows($('rows'), vis, function (item) {
+      var r = item.r, i = item.i, chips = '';
       for (var k = 0; k < r.cues.length; k++) {
         var c = r.cues[k]; if (c === '!') continue;
         var up = c.toUpperCase();
         chips += '<i class="chip' + (c !== up ? ' set' : '') + (r.cues[k + 1] === '!' ? ' taken' : '') + '" style="background:' + COL[up] + '"></i>';
       }
-      usable += r.usable; ticked += r.usable && r.tick;
-      h += '<div class="tr' + (r.u === S.sel ? ' sel' : '') + (r.usable ? '' : ' off') + '" data-i="' + i + '">' +
+      var sub = r.st || r.a || '';
+      return '<div class="tr' + (r.u === S.sel ? ' sel' : '') + (r.usable ? '' : ' off') + '" data-i="' + i + '">' +
         '<input type="checkbox"' + (r.tick ? ' checked' : '') + (r.usable ? '' : ' disabled') + '>' +
-        '<span class="dot ' + r.dot + '"></span><div class="tx"><div class="tt">' + esc(r.t) + '</div><div class="ts">' + esc(r.st || r.a || '') + '</div></div>' +
+        '<span class="dot ' + r.dot + '"></span><div class="tx"><div class="tt" title="' + esc(r.t) + '">' + esc(r.t) + '</div><div class="ts" title="' + esc(sub) + '">' + esc(sub) + '</div></div>' +
         '<div class="chips">' + chips + '</div></div>';
-    });
-    if (h !== rowsHtml) { $('rows').innerHTML = rowsHtml = h; }
+    }, function (item) { return item.r.u; });
+    for (var n = 0, el = $('rows').firstElementChild; el && n < vis.length; el = el.nextElementSibling, n++) {
+      var box = el.firstElementChild, r = vis[n].r;
+      if (box && box.tagName === 'INPUT') {
+        if (box.checked !== !!r.tick) box.checked = !!r.tick;
+        if (box.disabled !== !r.usable) box.disabled = !r.usable;
+      }
+    }
+    var emptyFiltered = S.rows.length > 0 && vis.length === 0;
+    $('rowsEmpty').style.display = emptyFiltered ? 'block' : 'none';
+    if (emptyFiltered) $('rowsEmpty').textContent = 'No matching tracks.';
     $('all').checked = usable > 0 && ticked === usable; $('all').indeterminate = ticked > 0 && ticked < usable;
     $('listInfo').textContent = S.rows.length ? ticked + ' of ' + S.rows.length + ' tracks ticked' : '';
   }
   function select(i, scroll) {
     if (!S || i < 0 || i >= S.rows.length || S.rows[i].u === S.sel) return;
     stop();
-    S.sel = S.rows[i].u; rowsHtml = ''; renderRows();
+    S.sel = S.rows[i].u; renderRows();
     send('select', { u: S.sel });
-    if (scroll) { var el = $('rows').children[i]; if (el) el.scrollIntoView({ block: 'nearest' }); }
+    if (scroll) { var el = $('rows').querySelector('.tr[data-i="' + i + '"]'); if (el) el.scrollIntoView({ block: 'nearest' }); }
   }
+  $('rowFilter').onclick = function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    rowFilter = b.dataset.f;
+    Array.prototype.forEach.call($('rowFilter').children, function (x) { x.className = x === b ? 'on' : ''; });
+    if (S) renderRows();
+  };
   $('rows').addEventListener('click', function (e) {
     var tr = e.target.closest('.tr'); if (!tr) return;
     var i = +tr.dataset.i;
@@ -297,9 +362,18 @@
       var hh = h * (.25 + .45 * a.hi[c]); g.fillRect(x, mid - hh, Math.max(1, cw - .3), hh * 2);
     }
     // what rekordbox holds now: small flags along the top
+    var conflict = conflictSlot();
     D.existing.forEach(function (e) {
       var x = Math.round(xOf(e.ms / 1000)) + .5;
-      g.fillStyle = 'rgba(255,255,255,.55)'; g.beginPath(); g.moveTo(x - 4, top); g.lineTo(x + 4, top); g.lineTo(x, top + 6); g.fill();
+      var isConf = conflict && e.s === conflict, isHov = hoverEx === e;
+      if (isConf) {
+        g.strokeStyle = 'rgba(255,159,10,.38)'; g.setLineDash([3, 3]);
+        g.beginPath(); g.moveTo(x, top + 7); g.lineTo(x, top + WAVE); g.stroke();
+        g.setLineDash([]);
+      }
+      var hw = isConf || isHov ? 5 : 4, hh = isConf ? 8 : isHov ? 7 : 6;
+      g.fillStyle = isConf ? '#ff9f0a' : isHov ? '#fff' : 'rgba(255,255,255,.55)';
+      g.beginPath(); g.moveTo(x - hw, top); g.lineTo(x + hw, top); g.lineTo(x, top + hh); g.fill();
     });
     // the cues: a line through everything, a badge in the cue lane
     var cy = top + WAVE + 4, ly = top + WAVE + CUE;
@@ -353,8 +427,8 @@
         (memOf(s) && padOf(s) ? '<span class="k m also" style="background:' + COL[s] + '" title="And a memory cue' + (m === 1 ? ' (in rekordbox already)' : '') + '">M</span>' : '') +
         '<span class="n">' + NAMES[i] + '</span>' +
         '<div class="b">' + (P && P.pad === s ? '<button data-a="play" class="on" title="Stop (space)">' + ICON.pause : '<button data-a="play" title="Listen from this cue (space, or double-click the cue)">' + ICON.play) + '</button>' +
-        '<button data-a="-1" title="One ' + unit + ' earlier (←; ⇧ ' + four + ')">' + ICON.prev + '</button><button data-a="1" title="One ' + unit + ' later (→; ⇧ ' + four + ')">' + ICON.next + '</button>' +
-        '<button data-a="del" title="Remove this cue (⌫)">' + ICON.del + '</button></div></div>' +
+        '<button data-a="-1" title="' + esc(rbm.key('One ' + unit + ' earlier (←; ⇧ ' + four + ')')) + '">' + ICON.prev + '</button><button data-a="1" title="' + esc(rbm.key('One ' + unit + ' later (→; ⇧ ' + four + ')')) + '">' + ICON.next + '</button>' +
+        '<button data-a="del" title="' + esc(rbm.key('Remove this cue (⌫)')) + '">' + ICON.del + '</button></div></div>' +
         '<div class="w">' + (!on ? 'Not written: give it a pad or a memory cue under Layout' : bar ? '<b>' + posName(bar) + ' · ' + fmtAt(bar) + '</b>' + tags + ' ' + esc(whyOf(s, bar)) : s === pad ? 'Click the cue lane to place it' : 'Not set') + '</div></div>';
     }
     $('pads').innerHTML = h;
@@ -382,7 +456,7 @@
     (back ? redos : undos).push(e);
     if (!D || D.u !== e.u) S.rows.forEach(function (r, i) { if (r.u === e.u) select(i, true); });
     sendDiff(e.u, back ? e.after : e.before, back ? e.before : e.after);
-    $('status').textContent = back ? 'Undid a cue edit (⇧⌘Z to redo).' : 'Redid a cue edit.';
+    $('status').textContent = back ? rbm.key('Undid a cue edit (⇧⌘Z to redo).') : 'Redid a cue edit.';
   }
   rbm.undoKey = function (redo) {  // ⌘Z from the window (macOS): false when a text field should get it
     var t = document.activeElement && document.activeElement.tagName;
@@ -406,7 +480,7 @@
     pad = s;
     if (a === 'play') { if (P && P.pad === s) stop(); else play(draft[s], s); }
     else if (a === 'del') setCue(s, 0);
-    else if (a) nudge(s, +a);
+    else if (a) nudge(s, (+a) * (e.shiftKey ? 4 : 1));
     else { renderPads(); draw(); }
   });
 
@@ -444,9 +518,9 @@
     var hasModel = D.ai.status === 'done' && D.ai.cues.length, isModel = hasModel && same(draft, cuesOf(D.ai.cues)), isRules = !isModel && same(draft, cuesOf(D.rules));
     var b = $('srcSeg').children;
     b[0].className = isModel ? 'on' : ''; b[0].disabled = !hasModel;
-    b[0].title = hasModel ? (isModel ? 'These are the model’s cues' : 'Replace these cues with the model’s (⌘Z takes it back)') : D.ai.status === 'asking' || D.ai.status === 'queued' ? 'The model is still working on it' : 'The model has no cues for this track';
+    b[0].title = hasModel ? (isModel ? 'These are the model’s cues' : rbm.key('Replace these cues with the model’s (⌘Z takes it back)')) : D.ai.status === 'asking' || D.ai.status === 'queued' ? 'The model is still working on it' : 'The model has no cues for this track';
     b[1].className = isRules ? 'on' : '';
-    b[1].title = isRules ? 'These are the built-in rules’ cues' : 'Replace these cues with the built-in rules’ (⌘Z takes it back)';
+    b[1].title = isRules ? 'These are the built-in rules’ cues' : rbm.key('Replace these cues with the built-in rules’ (⌘Z takes it back)');
     $('srcState').innerHTML = !isModel && !isRules ? '<span class="ed">● Edited by you</span>' + (hasModel ? ' · click The model to go back to its cues' : '') : '';
   }
   $('srcSeg').onclick = function (e) {
@@ -466,6 +540,23 @@
 
   // the pointer on the canvas
   function pos(e) { var r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
+  function conflictSlot() {
+    if (!D || !D.an || !draft[pad] || !padOf(pad)) return '';
+    return D.draft.some(function (d) { return d.s === pad && d.b === draft[pad] && d.p === 2; }) ? padOf(pad) : '';
+  }
+  function existingAt(p) {
+    if (!D || !D.existing || !D.existing.length || p.y < RUL - 6 || p.y > RUL + 14) return null;
+    var best = null, bestD = 9;
+    D.existing.forEach(function (e) {
+      var d = Math.abs(p.x - xOf(e.ms / 1000));
+      if (d < bestD) best = e, bestD = d;
+    });
+    return best;
+  }
+  function existingText(e) {
+    var slot = e.s === 'M' ? 'M' : 'Cue ' + e.s;
+    return slot + (e.c ? ' · ' + e.c : '') + ' · ' + fmt(e.ms / 1000);
+  }
   function badgeAt(p) {
     var cy = RUL + WAVE + 4, b = badges();
     if (p.y < cy - 2 || p.y > cy + 24) return null;
@@ -488,9 +579,13 @@
       $('hover').textContent = posName(b) + ' · ' + fmtAt(b);
       return;
     }
-    var inside = e.target === cv && p.x >= GUT - 2, hb = inside ? posAt(p.x) : 0;
+    var inside = e.target === cv && p.x >= GUT - 2, hb = inside ? posAt(p.x) : 0, ex = inside ? existingAt(p) : null;
     cv.style.cursor = inside && badgeAt(p) ? 'grab' : 'default';
-    if (hb !== hoverBar) { hoverBar = hb; $('hover').textContent = hb ? posName(hb) + ' · ' + fmtAt(hb) : ''; draw(); }
+    if (hb !== hoverBar || ex !== hoverEx) {
+      hoverBar = hb; hoverEx = ex;
+      $('hover').textContent = ex ? existingText(ex) : hb ? posName(hb) + ' · ' + fmtAt(hb) : '';
+      draw();
+    }
   });
   window.addEventListener('mouseup', function () {
     if (!drag) return;
@@ -500,7 +595,7 @@
     if (pendingDetail) { var x = pendingDetail; pendingDetail = null; takeDetail(x); }
   });
   cv.addEventListener('dblclick', function (e) { var b = D && D.an && badgeAt(pos(e)); if (b) { pad = b.s; play(draft[b.s], b.s); } });
-  cv.addEventListener('mouseleave', function () { if (hoverBar && !drag) { hoverBar = 0; $('hover').textContent = ''; draw(); } });
+  cv.addEventListener('mouseleave', function () { if ((hoverBar || hoverEx) && !drag) { hoverBar = 0; hoverEx = null; $('hover').textContent = ''; draw(); } });
   window.addEventListener('resize', draw);
 
   // ---- listening: the mod sends 20 s stretches as WAV, played back to back ----
@@ -551,12 +646,13 @@
       return;
     }
     if (!S) return;
-    var i = -1; S.rows.forEach(function (r, k) { if (r.u === S.sel) i = k; });
+    var vis = visibleRows(), vi = -1;
+    vis.forEach(function (item, k) { if (item.r.u === S.sel) vi = k; });
     var k = e.key, up = k.length === 1 ? k.toUpperCase() : '';
     if ((e.metaKey || e.ctrlKey) && !e.altKey && (up === 'Z' || (up === 'Y' && e.ctrlKey))) { undo(up === 'Z' && !e.shiftKey); e.preventDefault(); return; }
     if (e.metaKey || e.ctrlKey) return;
-    if (k === 'ArrowDown') select(i + 1, true);
-    else if (k === 'ArrowUp') select(i - 1, true);
+    if (k === 'ArrowDown') { if (vis.length) select(vis[Math.min(vis.length - 1, vi + 1)].i, true); }
+    else if (k === 'ArrowUp') { if (vis.length) select(vis[Math.max(0, vi < 0 ? 0 : vi - 1)].i, true); }
     else if (k === 'Escape') { if ($('settings').classList.contains('open') || $('layout').classList.contains('open')) { $('settings').classList.remove('open'); $('layout').classList.remove('open'); } else stop(); }
     else if (!D || !D.an) return;
     else if (up >= 'A' && up <= 'H' && up.length === 1) { var ix = L.pads.indexOf(up); if (ix < 0) return; pad = 'ABCDEFGH'[ix]; renderPads(); draw(); }
@@ -705,7 +801,7 @@
     var other = !D || D.u !== d.u;
     D = d; draft = {};
     d.draft.forEach(function (c) { draft[c.s] = c.b; });
-    if (other) { $('sheet').classList.remove('open'); hoverBar = 0; if (!draft[pad] || !used(pad)) pad = Object.keys(draft).filter(used)[0] || 'C'; }
+    if (other) { $('sheet').classList.remove('open'); hoverBar = 0; hoverEx = null; if (!draft[pad] || !used(pad)) pad = Object.keys(draft).filter(used)[0] || 'C'; }
     renderDetail();
   }
   rbm.onState = function (s) {

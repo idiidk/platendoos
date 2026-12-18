@@ -19,7 +19,8 @@ bool load() {
             return false;
         }
         MLModelConfiguration* cfg = [MLModelConfiguration new];
-        cfg.computeUnits = setting("gpu").integer() ? MLComputeUnitsCPUAndGPU : MLComputeUnitsCPUOnly;
+        // ANE (All) gives bit-identical activations, avoids the ~2.4 s cold Metal shader compile, and leaves the GPU free.
+        cfg.computeUnits = setting("gpu").integer() ? MLComputeUnitsAll : MLComputeUnitsCPUOnly;
         NSError* err = nil;
         double t = now();
         g_model = [MLModel modelWithContentsOfURL:[NSURL fileURLWithPath:path] configuration:cfg error:&err];
@@ -47,12 +48,23 @@ bool predict(const float* mel, int batch, std::vector<float>& out, std::string* 
         out.resize((size_t)batch * 400);
         long s0 = a.strides[0].longValue, s1 = a.strides[1].longValue;
         bool half = a.dataType == MLMultiArrayDataTypeFloat16;
+        float* dst = out.data();
+        size_t total = (size_t)batch * 400;
         [a getBytesWithHandler:^(const void* bytes, NSInteger) {
-            for (int b = 0; b < batch; b++)
-                for (int c = 0; c < 400; c++) {
-                    long i = b * s0 + c * s1;
-                    out[(size_t)b * 400 + c] = half ? (float)((const _Float16*)bytes)[i] : ((const float*)bytes)[i];
+            if (s1 == 1 && s0 == 400) {
+                if (!half) {
+                    memcpy(dst, bytes, total * sizeof(float));
+                } else {
+                    const _Float16* src = (const _Float16*)bytes;
+                    for (size_t i = 0; i < total; i++) dst[i] = (float)src[i];
                 }
+            } else {
+                for (int b = 0; b < batch; b++)
+                    for (int c = 0; c < 400; c++) {
+                        long i = b * s0 + c * s1;
+                        dst[(size_t)b * 400 + c] = half ? (float)((const _Float16*)bytes)[i] : ((const float*)bytes)[i];
+                    }
+            }
         }];
         return true;
     }

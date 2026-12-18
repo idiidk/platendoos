@@ -48,7 +48,7 @@ gh release view "$tag" >/dev/null 2>&1 && { echo "release $tag exists already"; 
 
 # the inputs every package needs
 missing=()
-for f in models/beatthis.mlmodelc models/htdemucs.mlmodelc models/effnet.mlmodelc models/keycnn.bin \
+for f in models/beatthis.mlmodelc models/htdemucs.mlmodelc models/effnet.mlmodelc models/openkeyscan.bin \
          models/beatthis.onnx models/htdemucs.onnx models/effnet.onnx; do
     [[ -e $f ]] || missing+=("$f")
 done
@@ -109,7 +109,7 @@ prev=$(git describe --tags --abbrev=0 --match 'v*' "$sha^" 2>/dev/null || true)
     fi
     printf '%s\n' "## Licence"
     echo
-    printf '%s\n' "CC BY-NC-SA 4.0: non-commercial use only. The models keep their own licences (madmom's key CNN and Discogs-EffNet are CC BY-NC-SA 4.0 as well, Beat This! and HTDemucs MIT): see NOTICE.md, also in the packages."
+    printf '%s\n' "CC BY-NC-SA 4.0: non-commercial use only. The models keep their own licences (Discogs-EffNet is CC BY-NC-SA 4.0 as well; Beat This!, HTDemucs and OpenKeyScan's key model MIT): see NOTICE.md, also in the packages."
 } > "$dist/notes.md"
 
 echo "== release $tag"

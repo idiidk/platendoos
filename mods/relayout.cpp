@@ -41,6 +41,7 @@
 #include "../core/rbmod.h"
 #include <stdio.h>
 #include <string.h>
+#include <atomic>
 #include <mutex>
 #include <unordered_map>
 #include <unordered_set>
@@ -52,6 +53,7 @@ using namespace rbm;
 // Its settings (core/settings.h): what the settings window and the config file's list show of them.
 namespace opt {
 const Setting hidden{"relayout_hidden", true, {.label = "Skip panels that aren't showing"}};
+const Setting deckLaf{"relayout_deck_laf", true, {.label = "Repaint decks instead of rebuilding their theme on track updates"}};
 const Setting check{"relayout_check", false, {.label = "Check every button image that was kept", .debug = true}};
 const Setting log{"relayout_log", false, {.label = "Log each layout pass", .debug = true}};
 }  // namespace opt
@@ -175,7 +177,32 @@ extern "C" void rbm_hook_ctb_position(void* button, const void* drawable, const 
     RBM_ORIG(ctb_position, void (*)(void*, const void*, const void*))(button, drawable, drawableOn);
 }
 #endif  // !_WIN32
-// windows-optional: ctb_position ctb_images   (part 2 is macOS only)
+// windows-optional: ctb_position ctb_images relayout_lafAnalyze relayout_lafDbList   (parts 2 and 4 are macOS only)
+
+// ---- 4: UiPlayer DB/analysis updates calling PlayerComponent::sendLookAndFeelChange -----------------------------------
+// handleDBMessageTrackStatusWhenAnalyzeCompleted and handleDBMessageList both call sendLookAndFeelChange() on the
+// whole PlayerComponent (~10,000 children), stalling the main thread 50-251 ms on quickdeck reloads, analysis completion,
+// and mid-set genre writes. PlayerComponent::lookAndFeelChanged() is a no-op; a plain repaint() updates the deck cleanly.
+static const Addr A_compRepaint{"__ZN4juce9Component7repaintEv"};
+static std::atomic<int> g_deckLafSkipped{0};
+
+extern "C" void rbm_hook_relayout_lafAnalyze(void* comp) {
+    if (g_on && opt::deckLaf.integer() && comp) {
+        g_deckLafSkipped.fetch_add(1, std::memory_order_relaxed);
+        at<void (*)(void*)>(A_compRepaint)(comp);
+        return;
+    }
+    RBM_ORIG(relayout_lafAnalyze, void (*)(void*))(comp);
+}
+
+extern "C" void rbm_hook_relayout_lafDbList(void* comp) {
+    if (g_on && opt::deckLaf.integer() && comp) {
+        g_deckLafSkipped.fetch_add(1, std::memory_order_relaxed);
+        at<void (*)(void*)>(A_compRepaint)(comp);
+        return;
+    }
+    RBM_ORIG(relayout_lafDbList, void (*)(void*))(comp);
+}
 
 // ---- 3: hidden panels ------------------------------------------------------------------------------------------------
 
@@ -201,10 +228,12 @@ struct LazyClass {
 // A component with something left to do, and how the tick finds it again without touching freed memory: the way to it
 // from the desktop (child indexes), walked through live components; it is used only if that way still ends at this
 // address and at an object of the same class.
+static const int kMaxPath = 44;
 struct Waiting {
     int bits = 0, cls = 0;
     void* vptr = nullptr;
-    std::vector<int> path;
+    int path[kMaxPath];
+    uint8_t pathLen = 0;
     bool located = false, lost = false;
 };
 }  // namespace
@@ -252,18 +281,22 @@ static const Offset V_resizedPlayCue{0x140, "__ZTVN6djplay12PlayCuePanelE", "vt:
 //   sampler panel, lighting panel, user pad views (32, with 512 pads): resized lays out everything inside
 //   hot cue pads, grid and cue editors: lookAndFeelChanged sets colours, translates tooltips, reloads the colour theme
 static LazyClass g_lazy[] = {
-    LAZY(SamplerSlot, kLookAndFeel), LAZY(SamplerPanel, kResized), LAZY(Lighting, kResized), LAZY(UserPads, kResized),
+    LAZY(SamplerSlot, kLookAndFeel), LAZY(SamplerPanel, kResized | kLookAndFeel),
+    LAZY(Lighting, kResized | kLookAndFeel), LAZY(UserPads, kResized | kLookAndFeel),
     LAZY(HotCue, kLookAndFeel),      LAZY(GridView, kLookAndFeel), LAZY(PlayCue, kLookAndFeel),
 };
 static const int kLazyClasses = sizeof g_lazy / sizeof *g_lazy;
 static std::mutex g_waitLock;                    // (a paint may come on rekordbox's raster thread)
 static std::unordered_map<void*, Waiting> g_waiting;
+static std::atomic<size_t> g_waitingCount{0};
 static volatile bool g_deferHidden = true;       // relayout_hidden, read in the tick
 
 static bool showing(void* c) { return at<bool (*)(void*)>(A_isShowing)(c); }
+static void catchUpShowing();
 
 // Does what `self` put off, if anything (self: a live object of class c).
 static void catchUp(void* self, int c) {
+    if (g_waitingCount.load(std::memory_order_relaxed) == 0) return;
     int bits = 0;
     {
         std::lock_guard<std::mutex> l(g_waitLock);
@@ -271,6 +304,7 @@ static void catchUp(void* self, int c) {
         if (it == g_waiting.end()) return;
         if (it->second.cls == c) bits = it->second.bits;  // (another class: an object long gone had this address)
         g_waiting.erase(it);
+        g_waitingCount.store(g_waiting.size(), std::memory_order_relaxed);
     }
     LazyClass& k = g_lazy[c];
     if (bits) k.caughtUp++;
@@ -285,6 +319,7 @@ static bool putOff(void* self, int c, int what) {
     Waiting& w = g_waiting[self];
     if (w.cls != c || w.vptr != *(void**)self) w = Waiting{};
     w.cls = c, w.vptr = *(void**)self, w.bits |= what;
+    g_waitingCount.store(g_waiting.size(), std::memory_order_relaxed);
     g_lazy[c].deferred++;
     return true;
 }
@@ -299,7 +334,18 @@ template <int C> static void lazyLookAndFeel(void* self) {
     catchUp(self, C);
 }
 template <int C> static void lazyPaint(void* self, void* graphics) {
-    catchUp(self, C);
+    if (g_waitingCount.load(std::memory_order_relaxed) != 0) {
+        if (plat::isMainThread()) {
+            catchUp(self, C);
+        } else {
+            bool pending = false;
+            {
+                std::lock_guard<std::mutex> l(g_waitLock);
+                pending = g_waiting.find(self) != g_waiting.end();
+            }
+            if (pending) plat::onMain([] { catchUpShowing(); });
+        }
+    }
     g_lazy[C].origPaint(self, graphics);
 }
 template <int C> static void lazyVisibility(void* self) {
@@ -368,9 +414,9 @@ template <int... C> static int installCheckedLazy(std::integer_sequence<int, C..
 }
 #endif
 
-static void* componentAt(const std::vector<int>& path) {
+static void* componentAt(const int* path, uint8_t len) {
     void* c = nullptr;
-    for (size_t i = 0; i < path.size(); i++) {
+    for (uint8_t i = 0; i < len; i++) {
         if (i == 0) c = at<void* (*)(void*, int)>(A_desktopComponent)(at<void* (*)()>(A_desktop)(), path[0]);
         else c = path[i] < at<int (*)(void*)>(A_numChildren)(c) ? at<void* (*)(void*, int)>(A_child)(c, path[i]) : nullptr;
         if (!c) return nullptr;
@@ -381,7 +427,11 @@ static void locate(void* c, std::vector<int>& path, std::unordered_set<void*>& w
     if (wanted.erase(c)) {
         std::lock_guard<std::mutex> l(g_waitLock);
         auto it = g_waiting.find(c);
-        if (it != g_waiting.end()) it->second.path = path, it->second.located = true;
+        if (it != g_waiting.end() && path.size() <= kMaxPath) {
+            memcpy(it->second.path, path.data(), path.size() * sizeof(int));
+            it->second.pathLen = (uint8_t)path.size();
+            it->second.located = true;
+        }
     }
     if (depth > 40 || wanted.empty()) return;
     for (int i = 0, n = at<int (*)(void*)>(A_numChildren)(c); i < n; i++) {
@@ -393,21 +443,29 @@ static void locate(void* c, std::vector<int>& path, std::unordered_set<void*>& w
         if (wanted.empty()) return;
     }
 }
-// The net under the three ways above: every tick, the waiting components that show by now. Main thread.
+// The net under the three ways above: catches any waiting components that show by now. Main thread.
 static void catchUpShowing() {
-    struct Seen { void* obj; int cls; void* vptr; std::vector<int> path; };
-    std::vector<Seen> known;
-    std::unordered_set<void*> unknown;
+    if (g_waitingCount.load(std::memory_order_relaxed) == 0) return;
+    struct Seen { void* obj; int cls; void* vptr; int path[kMaxPath]; uint8_t pathLen; };
+    static std::vector<Seen> known;
+    static std::unordered_set<void*> unknown;
+    known.clear();
+    unknown.clear();
     {
         std::lock_guard<std::mutex> l(g_waitLock);
         if (g_waiting.empty()) return;
         for (auto& [obj, w] : g_waiting) {
-            if (w.located) known.push_back({obj, w.cls, w.vptr, w.path});
-            else if (!w.lost) unknown.insert(obj);
+            if (w.located) {
+                Seen s{obj, w.cls, w.vptr, {}, w.pathLen};
+                memcpy(s.path, w.path, w.pathLen * sizeof(int));
+                known.push_back(s);
+            } else if (!w.lost) {
+                unknown.insert(obj);
+            }
         }
     }
     for (Seen& s : known) {
-        void* c = componentAt(s.path);
+        void* c = componentAt(s.path, s.pathLen);
         if (c == s.obj && *(void**)c == s.vptr) {
             if (showing(c)) catchUp(c, s.cls);
             continue;
@@ -420,10 +478,12 @@ static void catchUpShowing() {
     if (unknown.empty() || now() - walkedAt < 1) return;
     walkedAt = now();  // one walk of every window (16,700 components: about a millisecond), at most once a second
     void* desktop = at<void* (*)()>(A_desktop)();
+    std::vector<int> path;
+    path.reserve(kMaxPath);
     for (int i = 0;; i++) {
         void* top = at<void* (*)(void*, int)>(A_desktopComponent)(desktop, i);
         if (!top || unknown.empty()) break;
-        std::vector<int> path{i};
+        path.assign(1, i);
         locate(top, path, unknown, 0);
     }
     std::lock_guard<std::mutex> l(g_waitLock);
@@ -435,8 +495,9 @@ static void catchUpShowing() {
 
 static void tick() {  // main thread, every 0.1 s
     g_deferHidden = opt::hidden.integer() != 0;
-    catchUpShowing();
     static int ticks, kept, rendered;
+    // visibilityChanged and paint already catch components the instant they show; this safety net runs every 0.5 s.
+    if (ticks % 5 == 0) catchUpShowing();
     if (++ticks % 10) return;
     bool log = opt::log.integer();
     static int deferred[kLazyClasses], caught[kLazyClasses];

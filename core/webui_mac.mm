@@ -20,6 +20,10 @@ struct Window;
         NSString* k = e.charactersIgnoringModifiers.lowercaseString;
         SEL s = nil;
         bool shift = m & NSEventModifierFlagShift;
+        if ([k isEqualToString:@"w"] && !shift) {
+            [self.window performClose:nil];
+            return YES;
+        }
         if ([k isEqualToString:@"v"]) s = @selector(paste:);
         else if ([k isEqualToString:@"c"]) s = @selector(copy:);
         else if ([k isEqualToString:@"x"]) s = @selector(cut:);
@@ -40,7 +44,7 @@ struct Window;
 }
 @end
 
-@interface RBMWebHost : NSObject <WKScriptMessageHandler, WKNavigationDelegate>
+@interface RBMWebHost : NSObject <WKScriptMessageHandler, WKNavigationDelegate, NSWindowDelegate>
 @property(assign) rbm::webui::Window* win;
 @end
 
@@ -57,6 +61,7 @@ struct Window {
     double reloadedAt = -1e9;        // after its web content process went (seconds; the patcher links this file without core, so no rbm::now)
     bool stale = false;              // went again right after: reloaded by the next open()
     bool floats = true;              // (setFloating)
+    bool canClose = true;            // (setCanClose)
 };
 
 namespace {
@@ -130,6 +135,7 @@ Window* open(const char* id, const char* page, const char* title, int width, int
 
     RBMWebHost* host = [RBMWebHost new];
     host.win = w;
+    p.delegate = host;
     WKWebViewConfiguration* cfg = [WKWebViewConfiguration new];
     [cfg.userContentController addScriptMessageHandler:host name:@"rbm"];
     WKWebView* web = [[RBMWebView alloc] initWithFrame:p.contentView.bounds configuration:cfg];
@@ -163,6 +169,12 @@ void setFloating(Window* w, bool floats) {
     w->panel.level = levelOf(w);
 }
 
+void setCanClose(Window* w, bool canClose) {
+    if (!w || w->canClose == canClose) return;
+    w->canClose = canClose;
+    [w->panel standardWindowButton:NSWindowCloseButton].enabled = canClose;
+}
+
 bool onScreen(Window* w) {
     return visible(w) && !w->panel.miniaturized && (w->panel.occlusionState & NSWindowOcclusionStateVisible);
 }
@@ -180,6 +192,9 @@ bool ownsWindow(void* nsWindow) {
 }  // namespace rbm::webui
 
 @implementation RBMWebHost
+- (BOOL)windowShouldClose:(NSWindow*)sender {
+    return !_win || _win->canClose;
+}
 - (void)userContentController:(WKUserContentController*)c didReceiveScriptMessage:(WKScriptMessage*)m {
     if (!_win || !_win->onMessage || ![m.body isKindOfClass:[NSString class]]) return;
     _win->onMessage([(NSString*)m.body UTF8String]);

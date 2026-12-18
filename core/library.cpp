@@ -91,10 +91,13 @@ static bool migrate() {
 static sqlite3* db() {
     if (g_tried) return g_db;
     g_tried = true;
-    std::string path;
-    if (const char* o = getenv("RBMODS_LIBRARY_DB")) path = o;  // for tests
+    std::string path, dir;
+    if (const char* o = getenv("RBMODS_LIBRARY_DB")) {
+        path = o;  // for tests
+        dir = plat::utf8(plat::fsPath(path).parent_path());
+    }
     if (path.empty()) {
-        std::string dir = plat::configDir();
+        dir = plat::configDir();
         std::error_code ec;
         std::filesystem::create_directories(plat::fsPath(dir), ec);
         path = dir + "/library.sqlite";
@@ -106,12 +109,30 @@ static sqlite3* db() {
         return nullptr;
     }
     sqlite3_busy_timeout(g_db, 5000);
-    sqlite3_exec(g_db, "PRAGMA journal_mode = WAL", nullptr, nullptr, nullptr);
-    sqlite3_exec(g_db, "PRAGMA synchronous = NORMAL", nullptr, nullptr, nullptr);
+    // Portable / external USB volumes avoid WAL (-wal/-shm sidecars can be left uncheckpointed across OS switches or unplugs).
+    bool removable = !plat::portableDir().empty() || (!dir.empty() && plat::externalVolume(dir));
+    if (removable) {
+        sqlite3_exec(g_db, "PRAGMA journal_mode = DELETE", nullptr, nullptr, nullptr);
+        sqlite3_exec(g_db, "PRAGMA synchronous = FULL", nullptr, nullptr, nullptr);
+    } else {
+        sqlite3_exec(g_db, "PRAGMA journal_mode = WAL", nullptr, nullptr, nullptr);
+        sqlite3_exec(g_db, "PRAGMA synchronous = NORMAL", nullptr, nullptr, nullptr);
+    }
     if (!migrate()) {
         sqlite3_close(g_db);
         g_db = nullptr;
+        return nullptr;
     }
+    static std::once_flag quitRegistered;
+    std::call_once(quitRegistered, [] {
+        plat::onQuit([] {
+            std::lock_guard<std::mutex> l(g_mu);
+            if (!g_db) return;
+            sqlite3_exec(g_db, "PRAGMA wal_checkpoint(TRUNCATE)", nullptr, nullptr, nullptr);
+            sqlite3_close(g_db);
+            g_db = nullptr;
+        });
+    });
     return g_db;
 }
 
@@ -331,6 +352,15 @@ bool genre(const std::string& uri, TrackGenre* out) {
         out->detectedAt = q.dbl(9);
     }
     return true;
+}
+
+std::vector<std::string> genreUris() {
+    std::lock_guard<std::mutex> l(g_mu);
+    std::vector<std::string> out;
+    if (!db()) return out;
+    Stmt q("SELECT uri FROM genres");
+    while (q && q.row()) out.push_back(q.str(0));
+    return out;
 }
 
 }  // namespace rbm::library

@@ -16,8 +16,11 @@
 #include "plat.h"
 #include <stdint.h>
 #include <stddef.h>
+#include <atomic>
+#include <condition_variable>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -231,6 +234,7 @@ struct Mod {
     const char* name;
     void (*init)() = nullptr;                         // main thread, once after launch
     void (*tick)() = nullptr;                         // main thread, every 0.1 s (only while enabled)
+    void (*onDisable)() = nullptr;                    // main thread, called from tick when disabled (should be idempotent)
     void (*playlistMenu)(Menu*, void* treeItem) = nullptr;  // append items to a playlist's context menu
     // append items to the track list's context menu; uris: the selected tracks (paths / streaming URIs), selection:
     // the same tracks as a playlist id (selectionPlaylist below), for the windows that open on a playlist
@@ -576,11 +580,29 @@ inline std::string analysisTiming(const std::string& uri, double since, double l
     return f ? f(uri, since, loadedAt) : "";
 }
 
+// Shared in-memory stereo 16-bit PCM being decoded live by a deck player, handed directly
+// to streamio in RAM so audio+waveform avoids re-decoding or waiting for disk fsync/rename.
+struct LivePcm {
+    int rate = 0;
+    int totalFrames = 0;
+    std::vector<int16_t> l, r;
+    std::atomic<int> ready{0};     // contiguous prefix [0..ready) valid in l, r
+    std::atomic<bool> done{false};
+    std::atomic<bool> failed{false};
+    double createdAt = 0;
+    std::mutex mu;
+    std::condition_variable cv;
+};
+
 // A track's whole audio (mono, its own sample rate), decoded once with rekordbox's reader (or taken from the audio
 // pass, "streamio.passAudio") and shared by the mods that analyse it (bettergrid at the beat stage, betterkey at the
 // key stage). Blocks until decoded; any thread. Null if this rekordbox build lacks the reader.
 // Kept for a few minutes or until analysisAudioDone(uri).
 std::shared_ptr<const std::vector<float>> analysisAudio(const std::string& uri, int* rate);
+// Publishes already-decoded mono audio ([-1, 1]) for `uri` so analysisAudio returns it without decoding again.
+void analysisAudioPublish(const std::string& uri, std::shared_ptr<const std::vector<float>> mono, int rate);
+// Queries a rekordbox PcmReaderTemplate<Float2>'s sample rate and frame length.
+bool analysisReaderInfo(const void* reader, int* rate, int* length);
 void analysisAudioDone(const std::string& uri);
 // An analysis is at its beat stage right now (any thread): what a deck waits for to show the track's beat grid. Heavy
 // work that can wait a few seconds (stem separation) holds back while it is true.

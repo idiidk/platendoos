@@ -20,13 +20,13 @@ packages carry them.
 |---|---|---|---|
 | Beat This! | [bettergrid](/mods/bettergrid) | CPJKU, Foscarini et al., "Beat This! Accurate Beat Tracking Without DBN Postprocessing", ISMIR 2024, [github.com/CPJKU/beat_this](https://github.com/CPJKU/beat_this) | MIT |
 | HTDemucs v4 | [betterstems](/mods/betterstems) | Meta, Rouard, Massa & Défossez, "Hybrid Transformers for Music Source Separation", ICASSP 2023, [github.com/facebookresearch/demucs](https://github.com/facebookresearch/demucs) | MIT |
-| Key CNN (madmom 0.16.1) | [betterkey](/mods/betterkey) | Korzeniowski & Widmer, "Genre-Agnostic Key Classification with Convolutional Neural Networks", ISMIR 2018, [github.com/CPJKU/madmom](https://github.com/CPJKU/madmom) | **CC BY-NC-SA 4.0** |
+| OpenKeyScan 3 | [betterkey](/mods/betterkey) | Alexander Sommer, [github.com/rekordcloud/openkeyscan-analyzer](https://github.com/rekordcloud/openkeyscan-analyzer); the network design of Korzeniowski & Widmer, "Genre-Agnostic Key Classification with Convolutional Neural Networks", ISMIR 2018 | MIT |
 | Discogs-EffNet (`discogs-effnet-bsdynamic-1`) | [genres](/mods/genres) | Music Technology Group, Universitat Pompeu Fabra (Essentia), Alonso-Jiménez et al., [essentia.upf.edu/models.html](https://essentia.upf.edu/models.html) | **CC BY-NC-SA 4.0** |
 
 Changes made: the models are converted to Core ML (macOS) or ONNX (Windows), or their weights exported to a flat file
-(the key CNN), by the scripts in `tools/models/`. The networks and their weights are not otherwise changed.
+(the key CNN, with the constant-Q filters computed by [librosa](https://github.com/librosa/librosa), ISC), by the scripts in `tools/models/`. The networks and their weights are not otherwise changed.
 
-madmom's key CNN and Discogs-EffNet are non-commercial, like platendoos itself.
+Discogs-EffNet is non-commercial, like platendoos itself.
 
 ## Code
 

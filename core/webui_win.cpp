@@ -6,6 +6,7 @@
 #include <winsock2.h>  // (before windows.h: the local server of webui_browser_win.inc)
 #include <windows.h>
 #include <objbase.h>
+#include <algorithm>
 #include <map>
 #include <mutex>
 #include <thread>
@@ -30,8 +31,12 @@ struct Window {
     bool browser = false;
     SOCKET stream = INVALID_SOCKET;  // its page's event stream (`loaded` while it has one)
     std::string title;
-    int width = 0, height = 0;
+    int width = 0, height = 0;       // default logical client size (96-DPI px)
     ULONGLONG askedAt = 0;           // when the browser was last asked to show it (GetTickCount64)
+    bool canClose = true;            // (setCanClose)
+    bool hasBounds = false;
+    RECT bounds{};                   // last non-minimized, non-maximized window rect
+    RECT savedBounds{};              // last bounds written to (or loaded from) windows.txt
 };
 
 namespace {
@@ -289,14 +294,168 @@ void withEnvironment(Window* w) {
     }
 }
 
+// Per-window bounds (x, y, w, h in screen pixels) kept in <configDir>/windows.txt, clamped inside the nearest
+// monitor's work area on open so a window never comes back off-screen after a display is unplugged.
+bool persistableId(const std::string& id) {
+    if (id.empty() || id == "patcher") return false;
+    for (char c : id)
+        if (c <= ' ') return false;
+    return true;
+}
+
+std::wstring boundsFile() {
+    std::string dir = plat::configDir();
+    if (dir.empty()) return L"";
+    std::wstring p = wide(dir + "/windows.txt");
+    for (wchar_t& c : p) if (c == L'/') c = L'\\';
+    return p;
+}
+
+std::map<std::string, RECT> readAllBounds(const std::wstring& path) {
+    std::map<std::string, RECT> out;
+    if (path.empty()) return out;
+    FILE* f = _wfopen(path.c_str(), L"rb");
+    if (!f) return out;
+    char line[256];
+    while (fgets(line, sizeof line, f)) {
+        char key[128];
+        long x = 0, y = 0, w = 0, h = 0;
+        if (sscanf(line, "%127s %ld %ld %ld %ld", key, &x, &y, &w, &h) == 5 && w > 0 && h > 0)
+            out[key] = RECT{x, y, x + w, y + h};
+    }
+    fclose(f);
+    return out;
+}
+
+bool loadBounds(const std::string& id, RECT* out) {
+    if (!persistableId(id)) return false;
+    auto all = readAllBounds(boundsFile());
+    auto it = all.find(id);
+    if (it == all.end()) return false;
+    *out = it->second;
+    return true;
+}
+
+void recordBounds(Window* w) {
+    if (!w || !w->hwnd || IsIconic(w->hwnd) || IsZoomed(w->hwnd) || !IsWindowVisible(w->hwnd)) return;
+    RECT r{};
+    if (GetWindowRect(w->hwnd, &r) && r.right > r.left && r.bottom > r.top) {
+        w->bounds = r;
+        w->hasBounds = true;
+    }
+}
+
+void saveBounds(Window* w) {
+    if (!w || !w->hasBounds || !persistableId(w->id)) return;
+    if (EqualRect(&w->bounds, &w->savedBounds)) return;
+    std::wstring path = boundsFile();
+    if (path.empty()) return;
+    auto all = readAllBounds(path);
+    all[w->id] = w->bounds;
+    std::wstring tmp = path + L".tmp" + std::to_wstring(GetCurrentProcessId());
+    FILE* f = _wfopen(tmp.c_str(), L"wb");
+    if (!f) return;
+    bool ok = true;
+    for (const auto& [k, r] : all) {
+        if (fprintf(f, "%s %ld %ld %ld %ld\n", k.c_str(), (long)r.left, (long)r.top,
+                    (long)(r.right - r.left), (long)(r.bottom - r.top)) < 0)
+            ok = false;
+    }
+    ok = fclose(f) == 0 && ok;
+    if (ok && MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        w->savedBounds = w->bounds;
+    } else {
+        DeleteFileW(tmp.c_str());
+    }
+}
+
+void minTrackSize(const Window* w, DWORD style, DWORD exStyle, UINT dpi, int* minW, int* minH) {
+    if (!dpi) dpi = 96;
+    int cw = std::min(w->width, 600);
+    int ch = std::min(w->height, 360);
+    RECT mr{0, 0, MulDiv(cw, (int)dpi, 96), MulDiv(ch, (int)dpi, 96)};
+    AdjustWindowRectExForDpi(&mr, style ? style : WS_OVERLAPPEDWINDOW, FALSE, exStyle, dpi);
+    *minW = mr.right - mr.left;
+    *minH = mr.bottom - mr.top;
+}
+
+void clampToWorkArea(RECT* r, int minW, int minH) {
+    HMONITOR mon = MonitorFromRect(r, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi{sizeof mi};
+    if (!mon || !GetMonitorInfoW(mon, &mi)) return;
+    const RECT& wa = mi.rcWork;
+    int waW = wa.right - wa.left;
+    int waH = wa.bottom - wa.top;
+    int w = std::max(minW, (int)(r->right - r->left));
+    int h = std::max(minH, (int)(r->bottom - r->top));
+    if (waW > 0 && w > waW) w = waW;
+    if (waH > 0 && h > waH) h = waH;
+    int x = std::clamp((int)r->left, (int)wa.left, std::max((int)wa.left, (int)wa.right - w));
+    int y = std::clamp((int)r->top, (int)wa.top, std::max((int)wa.top, (int)wa.bottom - h));
+    r->left = x;
+    r->top = y;
+    r->right = x + w;
+    r->bottom = y + h;
+}
+
 LRESULT CALLBACK wndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    if (m == WM_NCCREATE) {
+        auto* cs = (CREATESTRUCTW*)lp;
+        if (cs && cs->lpCreateParams) SetWindowLongPtrW(h, GWLP_USERDATA, (LONG_PTR)cs->lpCreateParams);
+    }
     Window* w = (Window*)GetWindowLongPtrW(h, GWLP_USERDATA);
     switch (m) {
-        case WM_SIZE:
-            if (w) resize(w);
+        case WM_GETMINMAXINFO:
+            if (w && w->width > 0 && w->height > 0) {
+                UINT dpi = GetDpiForWindow(h);
+                DWORD style = (DWORD)GetWindowLongPtrW(h, GWL_STYLE);
+                DWORD exStyle = (DWORD)GetWindowLongPtrW(h, GWL_EXSTYLE);
+                int minW = 0, minH = 0;
+                minTrackSize(w, style, exStyle, dpi, &minW, &minH);
+                MINMAXINFO* mmi = (MINMAXINFO*)lp;
+                mmi->ptMinTrackSize.x = minW;
+                mmi->ptMinTrackSize.y = minH;
+                return 0;
+            }
+            break;
+        case WM_DPICHANGED:
+            if (const RECT* r = (const RECT*)lp) {
+                SetWindowPos(h, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top,
+                             SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+            if (w) {
+                resize(w);
+                recordBounds(w);
+            }
             return 0;
-        case WM_CLOSE:   // hide; open() shows it again
+        case WM_SIZE:
+            if (w) {
+                resize(w);
+                if (wp == SIZE_RESTORED) recordBounds(w);
+            }
+            return 0;
+        case WM_MOVE:
+            if (w) recordBounds(w);
+            return 0;
+        case WM_EXITSIZEMOVE:
+            if (w) {
+                recordBounds(w);
+                saveBounds(w);
+            }
+            return 0;
+        case WM_CLOSE:   // hide; open() shows it again (vetoed while canClose is false)
+            if (w && !w->canClose) {
+                MessageBeep(MB_OK);
+                return 0;
+            }
+            if (w) {
+                recordBounds(w);
+                saveBounds(w);
+            }
             ShowWindow(h, SW_HIDE);
+            return 0;
+        case WM_DESTROY:
+            if (w) saveBounds(w);
             return 0;
         case WM_ERASEBKGND:
             return 1;
@@ -347,11 +506,12 @@ Window* open(const char* id, const char* page, const char* title, int width, int
     Window* w = new Window;
     w->id = id;
     w->page = page;
+    w->width = width;
+    w->height = height;
     w->onMessage = std::move(onMessage);
     if (browser::enabled() && browser::start()) {
         w->browser = true;
         w->title = title;
-        w->width = width, w->height = height;
         w->askedAt = GetTickCount64();
         windows()[id] = w;
         browser::run(L"open", w->id, w->page, width, height, w->title);
@@ -365,17 +525,35 @@ Window* open(const char* id, const char* page, const char* title, int width, int
     if (!dpi) dpi = 96;
     RECT r{0, 0, MulDiv(width, dpi, 96), MulDiv(height, dpi, 96)};
     DWORD style = WS_OVERLAPPEDWINDOW;
-    AdjustWindowRectEx(&r, style, FALSE, 0);
+    AdjustWindowRectExForDpi(&r, style, FALSE, 0, dpi);
     int ww = r.right - r.left, wh = r.bottom - r.top, x = CW_USEDEFAULT, y = CW_USEDEFAULT;
-    RECT o;
-    if (owner && GetWindowRect(owner, &o)) {
-        x = o.left + ((o.right - o.left) - ww) / 2;
-        y = o.top + ((o.bottom - o.top) - wh) / 2;
-        if (x < o.left) x = o.left;
-        if (y < o.top) y = o.top;
+    RECT saved{};
+    if (loadBounds(w->id, &saved)) {
+        int minW = 0, minH = 0;
+        minTrackSize(w, style, 0, dpi, &minW, &minH);
+        clampToWorkArea(&saved, minW, minH);
+        x = saved.left;
+        y = saved.top;
+        ww = saved.right - saved.left;
+        wh = saved.bottom - saved.top;
+        w->savedBounds = saved;
+    } else {
+        RECT o;
+        if (owner && GetWindowRect(owner, &o)) {
+            x = o.left + ((o.right - o.left) - ww) / 2;
+            y = o.top + ((o.bottom - o.top) - wh) / 2;
+            RECT def{x, y, x + ww, y + wh};
+            int minW = 0, minH = 0;
+            minTrackSize(w, style, 0, dpi, &minW, &minH);
+            clampToWorkArea(&def, minW, minH);
+            x = def.left;
+            y = def.top;
+            ww = def.right - def.left;
+            wh = def.bottom - def.top;
+        }
     }
     w->hwnd = CreateWindowExW(0, L"PlatendoosToolWindow", wide(title).c_str(), style, x, y, ww, wh, owner, nullptr,
-                              GetModuleHandleW(nullptr), nullptr);
+                              GetModuleHandleW(nullptr), w);
     if (!w->hwnd) {
         rbm::logf("webui: CreateWindow failed (%lu)", GetLastError());
         delete w;
@@ -401,6 +579,7 @@ Window* open(const char* id, const char* page, const char* title, int width, int
     }
     windows()[id] = w;
     ShowWindow(w->hwnd, SW_SHOW);
+    recordBounds(w);
     SetForegroundWindow(w->hwnd);
     withEnvironment(w);
     RECT wr{};
@@ -439,6 +618,15 @@ void setFloating(Window* w, bool floats) {
     SetWindowPos(w->hwnd, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
 }
 
+void setCanClose(Window* w, bool canClose) {
+    if (!w || w->canClose == canClose) return;
+    w->canClose = canClose;
+    if (w->hwnd) {
+        if (HMENU sys = GetSystemMenu(w->hwnd, FALSE))
+            EnableMenuItem(sys, SC_CLOSE, MF_BYCOMMAND | (canClose ? MF_ENABLED : MF_GRAYED));
+    }
+}
+
 // Windows has no cheap occlusion query; minimised is the case that matters.
 bool onScreen(Window* w) { return visible(w) && (w->browser || !IsIconic(w->hwnd)); }
 
@@ -450,7 +638,11 @@ void close(Window* w) {
         browser::run(L"close", w->id, w->page, w->width, w->height, w->title);
         return;
     }
-    if (w) ShowWindow(w->hwnd, SW_HIDE);
+    if (w && w->hwnd) {
+        recordBounds(w);
+        saveBounds(w);
+        ShowWindow(w->hwnd, SW_HIDE);
+    }
 }
 
 }  // namespace rbm::webui

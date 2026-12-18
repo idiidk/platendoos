@@ -14,6 +14,7 @@
 #include "settings.h"
 #include <atomic>
 #include <condition_variable>
+#include <cstdlib>
 #include <deque>
 #include <map>
 #include <mutex>
@@ -69,8 +70,47 @@ static void addTimer(double seconds, std::function<void()> fn, bool repeat) {  /
     SetTimer(g_wnd, id, (UINT)std::max(1.0, seconds * 1000), nullptr);
 }
 
+struct QuitStore {
+    std::mutex mx;
+    std::vector<std::function<void()>> fns;
+    std::atomic<bool> ran{false};
+};
+static QuitStore& quitStore() {
+    static QuitStore* s = new QuitStore;  // never destroyed: safe across static teardown / DLL_PROCESS_DETACH
+    return *s;
+}
+static void runQuitHandlers() {
+    QuitStore& qs = quitStore();
+    if (qs.ran.exchange(true)) return;
+    std::vector<std::function<void()>> fns;
+    {
+        std::lock_guard<std::mutex> l(qs.mx);
+        fns.swap(qs.fns);
+    }
+    for (auto& fn : fns)
+        if (fn) fn();
+}
+static HHOOK g_quitHook;
+static LRESULT CALLBACK getMsgHook(int code, WPARAM wp, LPARAM lp) {
+    if (code == HC_ACTION && wp == PM_REMOVE && lp) {
+        const MSG* m = (const MSG*)lp;
+        if (m->message == WM_QUIT) {
+            if (g_quitHook) {
+                UnhookWindowsHookEx(g_quitHook);
+                g_quitHook = nullptr;
+            }
+            runQuitHandlers();
+        }
+    }
+    return CallNextHookEx(g_quitHook, code, wp, lp);
+}
+
 static LRESULT CALLBACK wndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_RBM_RUN) { drainMain(); return 0; }
+    if (msg == WM_CLOSE || (msg == WM_ENDSESSION && wp)) {
+        runQuitHandlers();
+        return DefWindowProcW(h, msg, wp, lp);
+    }
     if (msg == WM_TIMER) {
         auto it = g_timers.find(wp);
         if (it == g_timers.end()) return 0;
@@ -96,6 +136,7 @@ void startMainThread() {
     wc.lpszClassName = L"platendoos.main";
     RegisterClassW(&wc);
     g_wnd = CreateWindowExW(0, wc.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, wc.hInstance, nullptr);
+    g_quitHook = SetWindowsHookExW(WH_GETMESSAGE, getMsgHook, nullptr, g_mainTid);
     std::vector<std::pair<double, std::function<void()>>> once, rep;
     {
         std::lock_guard<std::mutex> l(g_mainMx);
@@ -130,8 +171,14 @@ void onMainAfter(double seconds, std::function<void()> fn) {
     onMain([seconds, box] { addTimer(seconds, std::move(*box), false); });
 }
 
-// (ExitProcess ends every thread before the DLL's statics are destroyed: nothing to stop first)
-void onQuit(std::function<void()>) {}
+void onQuit(std::function<void()> fn) {
+    static std::once_flag atexitReg;
+    std::call_once(atexitReg, [] { std::atexit(runQuitHandlers); });
+    QuitStore& qs = quitStore();
+    if (qs.ran.load()) return;
+    std::lock_guard<std::mutex> l(qs.mx);
+    if (!qs.ran.load()) qs.fns.push_back(std::move(fn));
+}
 void everyOnMain(double seconds, std::function<void()> fn) {
     if (!g_wnd) {
         std::lock_guard<std::mutex> l(g_mainMx);
@@ -452,13 +499,20 @@ bool restartApp() {
         for (size_t i = 0; (i = s.find(L'\'', i)) != std::wstring::npos; i += 2) s.insert(i, 1, L'\'');
         return L"'" + s + L"'";
     };
-    // A hidden PowerShell waits for this process to end (a minute at most: rekordbox may ask something first), and
-    // starts platendoos again only when it has.
+    // A hidden PowerShell waits for this process to end (a minute at most: rekordbox may ask something first),
+    // then waits for this copy's rekordboxAgent.exe to exit (up to 10 s, then stops it so the restarted rekordbox
+    // doesn't hit "Communication with rekordboxAgent failed"), and starts platendoos again only when rekordbox exited.
     std::wstring pid = std::to_wstring(GetCurrentProcessId());
+    std::wstring exeStr(exe, n);
+    std::wstring agentPrefix = std::filesystem::path(exeStr).parent_path().wstring();
+    if (!agentPrefix.empty() && agentPrefix.back() != L'\\') agentPrefix += L'\\';
     std::wstring cmd = L"powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command \"Wait-Process -Id " + pid +
                        L" -Timeout 60 -ErrorAction SilentlyContinue; if (-not (Get-Process -Id " + pid +
-                       L" -ErrorAction SilentlyContinue)) { Start-Process -FilePath " + quoted(launcher) +
-                       L" -ArgumentList '--rekordbox', ([char]34 + " + quoted(std::wstring(exe, n)) + L" + [char]34) }\"";
+                       L" -ErrorAction SilentlyContinue)) { $d = " + quoted(agentPrefix) +
+                       L"; for ($i = 0; $i -lt 100; $i++) { $a = @(Get-Process -Name rekordboxAgent -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($d, [System.StringComparison]::OrdinalIgnoreCase) }); if (-not $a) { break }; Start-Sleep -Milliseconds 100 }; "
+                       L"$a = @(Get-Process -Name rekordboxAgent -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($d, [System.StringComparison]::OrdinalIgnoreCase) }); if ($a) { $a | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 1 }; "
+                       L"Start-Process -FilePath " + quoted(launcher) +
+                       L" -ArgumentList '--rekordbox', ([char]34 + " + quoted(exeStr) + L" + [char]34) }\"";
     STARTUPINFOW si{};
     si.cb = sizeof si;
     PROCESS_INFORMATION pi{};

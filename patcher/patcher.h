@@ -51,13 +51,27 @@ struct Options {
     bool flx4 = true;     // the DDJ-FLX4 mapping for four decks and stems
     bool desktop = false; // Windows: a desktop shortcut too
     bool takeData = true; // a portable copy starts with this computer's rekordbox library and settings (false: fresh)
+    bool takeLogin = true; // a portable copy starts with this computer's rekordbox login (false: rekordbox asks for it)
+    bool slim = false;    // Mac: a portable copy for Macs of this one's kind only (thin_mac.h: about 1 GB smaller); on by default on Apple Silicon
 };
 
 // A progress line for the window and how far the whole job is (0..1); any thread.
 using Step = std::function<void(const std::string& line, double progress)>;
 
+// A rekordbox platendoos can be made from.
+struct Rekordbox {
+    std::string app;      // as Target::app
+    std::string version;
+};
+
 // Platform parts.
-Target find();
+std::vector<Rekordbox> rekordboxes();  // the installed ones, newest first (PLATENDOOS_SOURCE: that one instead)
+std::string rekordboxVersion(const std::string& app);  // "" when app isn't a rekordbox
+// What can be done with a rekordbox: app, or "" for the newest installed one. The window lets the user choose
+// (another installed version, or a rekordbox elsewhere, such as one unpacked from its installer): an install and a
+// portable copy are both made from the one chosen.
+Target find(const std::string& app = "");
+void pickRekordbox(std::function<void(const std::string&)> done);  // the system's chooser for a rekordbox elsewhere (main thread; "" cancelled)
 std::string install(const Target& t, const Options& o, const Step& step);  // "" or what went wrong (background thread)
 std::string uninstall(const Target& t, const Step& step);
 // A portable copy in folder (its "platendoos" subfolder, or folder itself when that is a portable copy already,
@@ -82,6 +96,7 @@ void onMain(std::function<void()> fn);
 void background(std::function<void()> fn);
 void quit();
 std::string platformName();  // "macOS" / "Windows"
+std::string slimFor();       // Mac: the kind of Mac a slim portable copy runs on ("Apple Silicon" / "Intel"); "" where there is no such choice
 std::string payloadDir();    // the files platendoos is made from
 std::string patcherVersion();
 std::string configFile();    // platendoos's config (core/core.cpp): mac ~/Library/Application Support/rekordbox-mods/config.txt,
@@ -95,13 +110,25 @@ std::string humanSize(double bytes);
 // Shared: a portable copy (made: its folder) that starts with this computer's rekordbox library and settings
 // (Options::takeData). They are copied into its data folder: the library (database and analysis files; from where
 // rekordbox's settings say it is), rekordbox's settings, the sampler's sounds, the mods' config and data. Left here:
-// the logins (rekordbox's account and the streaming services': the copy asks for them, so the two never share one),
-// the mods' caches, and the music itself (tracks keep the paths they have on this computer). The full paths in the
-// settings are changed to the copy's own folders, so that it reads and writes nothing of this computer's. A copy
-// that has a library of its own already (it was started, or took one before) keeps it: nothing is copied over it.
+// the streaming services' logins, the mods' caches, and the music itself (tracks keep the paths they have on this
+// computer). The full paths in the settings are changed to the copy's own folders, so that it reads and writes
+// nothing of this computer's. A copy that has a library of its own already (it was started, or took one before)
+// keeps it: nothing is copied over it.
+// rekordbox's own login (Options::takeLogin; core/portable_paths.h "Login") goes along when asked for, with the
+// library or without (takeLogin: a fresh copy, or one that keeps its library); a copy that has a login keeps it.
+// Without it, nothing of the login is in the copy: one it had is taken out (leaveLogin; that is how a login is
+// removed from a stick before it is given away), in the copy for the other system in the same folder too.
 std::string takeProblem(const std::string& made);  // "" or why it can't be done now (rekordbox is open: checked before anything is made)
-uint64_t takeSize(const std::string& made);        // how much would be copied (0: nothing)
-std::string takeData(const std::string& made, const Step& step, double from, double to);  // "" or what went wrong; progress from..to
+uint64_t takeSize(const std::string& made, uint64_t block = 0);  // how much would be copied (0: nothing); block: as install_mac's treeSize
+std::string takeData(const std::string& made, bool withLogin, const Step& step, double from, double to);  // "" or what went wrong; progress from..to
+std::string takeLogin(const std::string& made, const Step& step, double at);  // the login alone; "" or what went wrong
+void leaveLogin(const std::string& made, const Step& step, double at);        // no login in the copy (takeData without it does this itself)
+bool portableLoggedIn(const std::string& made);  // whether a copy holds a login (for either system: they share it)
+// Whether a folder without portable.txt holds nothing but what a portable copy is made of (one that failed halfway,
+// or was made by an earlier patcher for the other system): it can be made there again. payload: a folder whose
+// files a copy has too ("" for none).
+bool portableLeftovers(const std::string& folder, const std::string& payload = "");
+std::string portableNote();  // portable.txt's text (the same from both platforms' patchers: one folder can hold both copies)
 
 // Shared: opens the window and looks for rekordbox (patcher.cpp).
 void start();
@@ -111,7 +138,9 @@ bool busy();
 // makes a portable copy there and --portable-fresh <folder> one that starts without this computer's library and
 // settings (for testing and scripts; PLATENDOOS_DEST=<path> installs elsewhere,
 // PLATENDOOS_SOURCE=<rekordbox.app, on Windows rekordbox.exe> takes that rekordbox instead of the installed one,
-// PLATENDOOS_FLX4=0 leaves the FLX4 mapping out). The exit status.
-int cli(const std::string& cmd, const std::string& arg);
+// PLATENDOOS_FLX4=0 leaves the FLX4 mapping out, PLATENDOOS_LOGIN=0 the rekordbox login). The exit status.
+// The command line: --check | --install | --uninstall | --portable <folder> | --portable-fresh <folder>, each with
+// an optional --rekordbox <app> (the rekordbox to use instead of the newest installed, as the window's choice).
+int cli(const std::vector<std::string>& args);
 
 }  // namespace patcher

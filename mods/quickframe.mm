@@ -80,9 +80,7 @@ static void restore() {
     g_touched = false;
 }
 
-RBM_MOD({.name = "quickframe", .init = [] {
-             plat::everyOnMain(0.1, [] { modEnabled("quickframe") ? tick() : restore(); });
-         },
+RBM_MOD({.name = "quickframe", .tick = tick, .onDisable = restore,
          .title = "Quicker clicks",
          .about = "What you click shows on screen sooner: a shorter queue of frames.",
          .area = "speed", .order = 20});

@@ -28,7 +28,7 @@ Your own rekordbox is never changed: platendoos runs next to it, and both share 
 ## Highlights
 
 - **Better beat grids and keys.** Every track also goes through the *Beat This!* beat tracker, and a neural key
-  detector gets 67.5 % of the GiantSteps dataset right (rekordbox: 56.8 %).
+  detector gets 71.4 % of the GiantSteps dataset right (rekordbox: 56.8 %).
 - **Stems that stay.** Separated stems are kept, so a track you've played before has them at once. HTDemucs v4
   separates cleaner stems on the GPU. Spotify tracks get stems on the deck too.
 - **Auto cues.** Intro, build, drop, breakdown and outro cues placed from each track's arrangement, then
@@ -56,8 +56,9 @@ Your own rekordbox is never changed: platendoos runs next to it, and both share 
 
 <p align="center"><img src="website/docs/public/img/patcher-ready.webp" alt="The platendoos patcher, ready to install" width="420"></p>
 
-Run the patcher again after a rekordbox update, or to uninstall. It can also make a **portable copy** to take
-along on a USB stick. Step by step: [Installation](https://platendoos.idiidk.nl/getting-started/installation.html).
+Run the patcher again after a rekordbox update, or to uninstall. It can also make a **portable copy** for the
+USB stick your music is on (exFAT or FAT32, Mac and Windows), logged in and ready to play. Step by step:
+[Installation](https://platendoos.idiidk.nl/getting-started/installation.html).
 
 **Needs:** rekordbox 7.2.19, 7.2.20 or 7.3.0 (later versions mostly work: a mod that can't find its way is
 switched off). macOS 13+ on Apple Silicon (Intel Macs in beta), or Windows x64.
@@ -86,10 +87,11 @@ One line each; every mod has its own page on the [documentation site](https://pl
 | **spotifystart** | Fixes Spotify hanging on "loading the library" after a restart (Windows, rekordbox 7.2.19 only). |
 | **autocue** | Sets intro, build, drop, breakdown and outro cues on a playlist's tracks from their arrangement, as hot cues, memory cues or both. |
 | **genres** | Fills the Genre field from what the music sounds like, with a model that knows 400 Discogs styles. |
+| **spotifymeta** | Fills blank BPM, Key and Genre cells on Spotify Search and un-imported playlists from tracks platendoos already knows. |
 | **artcache** | Keeps far more cover art in memory, so scrolling doesn't download the same covers again. |
 | **spotifyaudio** | Reads a Spotify track from the stream into memory for the auto cues and genres windows, never to disk. |
 | **spotifylog** | Stops rekordbox from rewriting its Spotify log several times a second. |
-| **spotifydl** | Logs where a Spotify track's load time goes. |
+| **spotifydl** | Speeds up Spotify downloads and polling, and logs where a track's load time goes. |
 
 ### Analysis
 
@@ -115,9 +117,12 @@ One line each; every mod has its own page on the [documentation site](https://pl
 | **betterfx** | Better-sounding Filter, EQ, isolator, Reverb, Echo and Roll. |
 | **keepmaster** | Changing the sync master never changes the tempo of a deck you hear. |
 | **syncrate** | A synced deck stuck at half or double tempo goes back by itself. |
+| **cleanload** | Unmutes stems and resets Key Shift to 0 on fresh deck loads, preserving Instant Doubles (macOS). |
 | **tidymenu** | A calmer track menu: no greyed-out items, and the mods' windows in one submenu. |
+| **tidyui** | Hides the Free Plus plan button, floating ad banner and trial upgrade pop-ups (macOS). |
 | **multisort** | Sorts the track list by several columns at once. |
 | **keycolumn** | Adds a Key @ Master column: each track's key at the master deck's tempo. |
+| **bpmdelta** | Adds a sortable BPM Δ column: each track's percentage tempo distance from the master deck. |
 | **xfadelock** | Adds a lock button that holds the crossfader in the middle. |
 | **usbphrases** | Shows phrases for tracks loaded straight from a USB stick. |
 | **usbplayed** | Marks tracks played from a USB stick as played, as rekordbox does for collection tracks. |
@@ -175,5 +180,5 @@ tools/build/fetch_inputs.sh     # the models and Windows tables (kept in a relea
 ## Licence
 
 [CC BY-NC-SA 4.0](LICENSE): share and change it, with credit, for non-commercial use, under the same licence. The
-models and third-party code keep their own licences ([NOTICE.md](NOTICE.md)); the key and genre models are
-non-commercial too.
+models and third-party code keep their own licences ([NOTICE.md](NOTICE.md)); the genre model is non-commercial
+too.

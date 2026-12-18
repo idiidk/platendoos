@@ -8,4 +8,4 @@ licences); the build scripts copy whatever is here into the app or the patcher.
   - macOS (Core ML): `export_beatthis.py` → `beatthis.mlmodelc`, `htdemucs_coreml.sh` → `htdemucs.mlmodelc`,
     `effnet_coreml.py` → `effnet.mlmodelc`
   - Windows (ONNX): `make_onnx.sh` → `beatthis.onnx`, `htdemucs.onnx`, `effnet.onnx`
-  - both: `export_keycnn.py` → `keycnn.bin`
+  - both: `export_openkeyscan.py` → `openkeyscan.bin` (betterkey)

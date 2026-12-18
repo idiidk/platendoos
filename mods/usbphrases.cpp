@@ -20,6 +20,15 @@
 // Visibility switched off clears the deck's phrases (rekordbox's own changeListenerCallback); switched on again they
 // are fed again. A deck that loads another track gets that track's phrases (rekordbox's own load, or this again).
 //   config: usbphrases=0 for rekordbox's own behaviour (at the next start)
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
 #include "../core/rbmod.h"
 #include "../core/plat.h"
 #include <atomic>
@@ -173,7 +182,48 @@ struct Deck {
 };
 Deck g_decks[kDecks];
 
-std::string copyBase(int deck) { return plat::configDir() + "/usbphrases/deck" + std::to_string(deck + 1); }
+// In portable mode, keep the temporary unmasked .EXT copies on the host's internal temp drive rather than writing
+// them back onto the same USB stick we're reading from.
+const std::string& copyDir() {
+    static const std::string dir = [] {
+        if (plat::portableDir().empty()) return plat::configDir() + "/usbphrases";
+        std::string tmp;
+#ifdef _WIN32
+        // rbportable.dll redirects TEMP/TMP into data\Temp on the USB stick; probe the host's unredirected temp.
+        wchar_t drive[16] = L"", home[MAX_PATH * 2] = L"";
+        DWORD dLen = GetEnvironmentVariableW(L"HOMEDRIVE", drive, (DWORD)std::size(drive));
+        DWORD hLen = GetEnvironmentVariableW(L"HOMEPATH", home, (DWORD)std::size(home));
+        std::error_code ec;
+        if (dLen && dLen < std::size(drive) && hLen && hLen < std::size(home)) {
+            std::filesystem::path p = std::filesystem::path(std::wstring(drive, dLen) + std::wstring(home, hLen)) / L"AppData" / L"Local" / L"Temp";
+            std::string u = plat::utf8(p);
+            if (std::filesystem::is_directory(p, ec) && !plat::externalVolume(u))
+                tmp = u + "/platendoos-usbphrases-" + std::to_string((unsigned)GetCurrentProcessId());
+        }
+        if (tmp.empty()) {
+            wchar_t win[MAX_PATH] = L"";
+            UINT wLen = GetWindowsDirectoryW(win, MAX_PATH);
+            if (wLen && wLen < MAX_PATH) {
+                std::filesystem::path p = std::filesystem::path(std::wstring(win, wLen)) / L"Temp";
+                std::string u = plat::utf8(p);
+                if (std::filesystem::is_directory(p, ec) && !plat::externalVolume(u))
+                    tmp = u + "/platendoos-usbphrases-" + std::to_string((unsigned)GetCurrentProcessId());
+            }
+        }
+#else
+        tmp = "/tmp/platendoos-usbphrases-" + std::to_string((unsigned)getpid());
+#endif
+        if (tmp.empty()) return plat::configDir() + "/usbphrases";
+        plat::onQuit([tmp] {
+            std::error_code ec;
+            std::filesystem::remove_all(plat::fsPath(tmp), ec);
+        });
+        return tmp;
+    }();
+    return dir;
+}
+
+std::string copyBase(int deck) { return copyDir() + "/deck" + std::to_string(deck + 1); }
 
 // The device row's analysis file (main thread), "" if none.
 std::string analysisPath(int dev, unsigned id) {
@@ -215,14 +265,14 @@ void start(int deck, int dev, unsigned id) {
         return;
     }
     d.reading = true;
-    std::string ext = dat.substr(0, dot) + ".EXT", copy = copyBase(deck) + ".EXT";
-    plat::background([deck, dev, id, ext, copy] {
+    std::string ext = dat.substr(0, dot) + ".EXT", dir = copyDir(), copy = copyBase(deck) + ".EXT";
+    plat::background([deck, dev, id, ext, dir, copy] {
         std::string f;
         int n = plat::readFile(ext, &f) ? unmaskPssi(f) : -2;
         bool ok = n > 0;
         if (ok) {
             std::error_code ec;
-            std::filesystem::create_directories(plat::fsPath(plat::configDir() + "/usbphrases"), ec);
+            std::filesystem::create_directories(plat::fsPath(dir), ec);
             ok = plat::writeFileAtomic(copy, f.data(), f.size());
         }
         plat::onMain([deck, dev, id, n, ok, ext] {

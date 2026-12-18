@@ -156,7 +156,7 @@ if (( ${#tbls[@]} )); then cp "${tbls[@]}" "$pkg/rbmods/"; else echo "note: no t
 rm -rf "$pkg/rbmods/sigs"; mkdir -p "$pkg/rbmods/sigs"
 sigs=("$inputs"/sigs/*.sig)
 if (( ${#sigs[@]} )); then cp "${sigs[@]}" "$pkg/rbmods/sigs/"; else echo "note: no signatures in ${inputs#"$root"/}/sigs (build/makesigs: docs/windows.md)"; fi
-cp "$root/models/keycnn.bin" "$pkg/rbmods/" 2>/dev/null || echo "note: no models/keycnn.bin (tools/models/export_keycnn.py)"
+cp "$root/models/openkeyscan.bin" "$pkg/rbmods/" 2>/dev/null || echo "note: no models/openkeyscan.bin (tools/models/export_openkeyscan.py)"
 onnx=("$root"/models/*.onnx)
 if (( ${#onnx[@]} )); then cp "${onnx[@]}" "$pkg/rbmods/"; else echo "note: no models/*.onnx yet (tools/models/make_onnx.sh)"; fi
 edition_ui "$pkg/rbmods"

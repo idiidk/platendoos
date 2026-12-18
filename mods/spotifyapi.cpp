@@ -18,7 +18,7 @@ const Setting slots{"spotifyapi_slots", 3, {.label = "Lists loaded at once", .mi
 }  // namespace opt
 
 static volatile bool g_on = true;
-static thread_local bool t_slot;  // this thread holds a slot rather than the lock
+static thread_local int t_slotDepth;  // > 0: this thread holds a slot rather than the lock (re-entrant depth)
 
 // A counting semaphore: this many requests at once.
 namespace {
@@ -44,14 +44,17 @@ static Slots& slots() {
 
 typedef void (*LockFn)(const void*);
 static void enter(const void* lock, LockFn orig) {
+    if (t_slotDepth > 0) {
+        t_slotDepth++;
+        return;
+    }
     if (!g_on) return orig(lock);
     slots().wait();
-    t_slot = true;
+    t_slotDepth = 1;
 }
 static void leave(const void* lock, LockFn orig) {
-    if (!t_slot) return orig(lock);
-    t_slot = false;
-    slots().signal();
+    if (t_slotDepth <= 0) return orig(lock);
+    if (--t_slotDepth == 0) slots().signal();
 }
 
 extern "C" void rbm_hook_sp_tracks_enter(const void* l) { enter(l, RBM_ORIG(sp_tracks_enter, LockFn)); }

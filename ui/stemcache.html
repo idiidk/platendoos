@@ -4,18 +4,26 @@
 <style>
   #app { display: flex; flex-direction: column; height: 100%; padding: 14px 20px 12px; }
   #top { display: flex; align-items: center; gap: 10px; }
-  #headline { flex: 1; font-size: 17px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #headline { flex: 1; min-width: 0; font-size: 17px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #detail { color: var(--fg2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 3px; }
   #prog { margin: 8px 0 2px; }
-  #note { color: var(--orange); margin: 6px 0 2px; }
-  #wrap { flex: 1; min-height: 0; overflow: auto; margin-top: 8px; }
+  #noteBar { display: flex; align-items: center; gap: 10px; margin: 6px 0 2px; }
+  #note { flex: 1; min-width: 0; color: var(--orange); }
+  #openStems { padding: 3px 10px; font-size: 11px; min-width: 0; white-space: nowrap; flex: none; background: transparent; border-color: rgba(255,159,10,.45); color: var(--orange); }
+  #openStems:hover:not(:disabled) { background: rgba(255,159,10,.12); border-color: var(--orange); }
+  #bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
+  #filter button { font-variant-numeric: tabular-nums; }
+  #wrap { flex: 1; min-height: 0; overflow: auto; margin-top: 6px; }
   table { width: 100%; border-collapse: collapse; table-layout: fixed; }
-  th { position: sticky; top: 0; background: var(--bg); text-align: left; font-weight: 500; color: var(--fg2); padding: 3px 6px; border-bottom: 1px solid var(--line); }
-  td { padding: 0 6px; height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  th { position: sticky; top: 0; background: var(--bg); text-align: left; font-weight: 500; color: var(--fg2); padding: 3px 6px; border-bottom: 1px solid var(--line); z-index: 1; }
+  td { padding: 0 6px; height: 21px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   tr:nth-child(even) td { background: rgba(255,255,255,.035); }
-  .waiting { color: var(--fg3); } .separating { color: var(--orange); } .done { color: var(--green); }
-  .fromdisk { color: rgba(48,209,88,.45); } .separated { color: rgba(48,209,88,.7); } .unsupported { color: var(--fg2); }
-  .needsfile { color: var(--yellow); } .gaveup { color: var(--red); }
+  tr.active td { background: rgba(10,132,255,.22) !important; }
+  tr.active td:first-child { box-shadow: inset 3px 0 0 #0a84ff; }
+  .r { text-align: right; } .num { font-variant-numeric: tabular-nums; }
+  .dot.separated { background: rgba(48,209,88,.7); }
+  .dot.unsupported { background: transparent; box-shadow: inset 0 0 0 1px var(--fg3); }
+  td.st.quiet { color: var(--fg2); }
   #opts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
   #opts .sp { flex: 1; }
   #hint { color: var(--fg3); font-size: 11px; padding-top: 6px; min-height: 2.7em; }
@@ -27,10 +35,14 @@
   <div id="top"><div id="headline"></div><button id="fetch" style="display:none"></button><button id="separate" class="primary">Separate stems</button></div>
   <div id="detail"></div>
   <div id="prog" class="progress"><div></div></div>
-  <div id="note"></div>
+  <div id="noteBar" style="display:none"><span id="note"></span><button id="openStems" style="display:none">Open STEMS settings</button></div>
+  <div id="bar" style="display:none">
+    <div class="seg" id="filter"><button data-f="all" class="on">All</button><button data-f="todo">To do</button><button data-f="done">Separated</button><button data-f="other">Other</button></div>
+    <label class="check"><input type="checkbox" id="follow" checked> Follow active</label>
+  </div>
   <div id="wrap"><table>
-    <colgroup><col style="width:44px"><col style="width:42%"><col><col style="width:150px"><col style="width:64px"></colgroup>
-    <thead><tr><th>#</th><th>Track</th><th>Artist</th><th>Status</th><th>Time</th></tr></thead>
+    <colgroup><col style="width:44px"><col style="width:41%"><col><col style="width:162px"><col style="width:62px"></colgroup>
+    <thead><tr><th class="r">#</th><th>Track</th><th>Artist</th><th>Status</th><th class="r">Time</th></tr></thead>
     <tbody id="rows"></tbody></table></div>
   <div id="opts">
     <span class="muted">Save stems to disk</span>
@@ -43,12 +55,48 @@
 </div>
 <script src="common.js"></script>
 <script>
-  var $ = function (id) { return document.getElementById(id); }, lastActive = -1;
+  var $ = function (id) { return document.getElementById(id); }, esc = rbm.esc;
+  var last = null, filter = 'all', lastActive = -1;
+  function bucket(t) {
+    if (t.cls === 'waiting' || t.cls === 'separating') return 'todo';
+    if (t.cls === 'done' || t.cls === 'fromdisk' || t.cls === 'separated') return 'done';
+    return 'other';
+  }
+  function dotOf(cls) {
+    if (cls === 'separating') return 'analysing';
+    if (cls === 'done') return 'done';
+    if (cls === 'fromdisk') return 'skipped';
+    if (cls === 'separated') return 'separated';
+    if (cls === 'needsfile') return 'retry';
+    if (cls === 'gaveup') return 'failed';
+    if (cls === 'unsupported') return 'unsupported';
+    return '';
+  }
+  function renderRows(s) {
+    var vis = filter === 'all' ? s.tracks : s.tracks.filter(function (t) { return bucket(t) === filter; });
+    var activeIdx = -1, activeRow = -1;
+    vis.forEach(function (t, i) { if (activeIdx < 0 && t.cls === 'separating') { activeIdx = i; activeRow = t.row; } });
+    rbm.syncRows($('rows'), vis, function (t) {  // rows are reused: only the cells that changed are touched
+      var quiet = t.cls === 'waiting' || t.cls === 'unsupported' ? ' quiet' : '';
+      return '<tr' + (t.cls === 'separating' ? ' class="active"' : '') + '><td class="r num muted">' + t.row + '</td>' +
+        '<td title="' + esc(t.title) + '">' + esc(t.title) + '</td><td class="muted" title="' + esc(t.artist) + '">' + esc(t.artist) + '</td>' +
+        '<td class="st' + quiet + '" title="' + esc(t.state) + '"><span class="dot ' + dotOf(t.cls) + '"></span>' + esc(t.state) + '</td>' +
+        '<td class="r num muted">' + esc(t.time) + '</td></tr>';
+    }, function (t) { return t.row; });
+    if (!s.running) lastActive = -1;
+    if ($('follow').checked && s.running && activeIdx >= 0 && activeRow !== lastActive) {  // bring the track in progress into view, once per track
+      lastActive = activeRow;                                                              // (on every update the list couldn't be scrolled)
+      var row = $('rows').children[activeIdx];
+      if (row) row.scrollIntoView({ block: 'center' });
+    }
+  }
   rbm.onState = function (s) {
-    $('headline').textContent = s.headline;
-    $('detail').textContent = s.detail;
+    last = s;
+    $('headline').textContent = $('headline').title = s.headline;
+    $('detail').textContent = $('detail').title = s.detail;
     $('note').textContent = s.note;
-    $('note').style.display = s.note ? '' : 'none';
+    $('openStems').style.display = s.openStemsShown ? '' : 'none';
+    $('noteBar').style.display = s.note || s.openStemsShown ? '' : 'none';
     $('prog').style.display = s.progressShown ? '' : 'none';
     $('prog').firstChild.style.width = (100 * s.progressValue / s.progressMax) + '%';
     $('stop').disabled = !s.stopEnabled;
@@ -59,25 +107,32 @@
     $('ondemandBox').style.display = s.onDemandShown ? '' : 'none';
     $('ondemand').checked = !!s.onDemand;
     $('hint').textContent = s.keepHint || '';
-    var active = -1;
-    s.tracks.forEach(function (t, i) { if (active < 0 && t.cls === 'separating') active = i; });
-    rbm.syncRows($('rows'), s.tracks, function (t) {  // rows are reused: only the cells that changed are touched
-      return '<tr><td class="muted">' + t.row + '</td><td>' + rbm.esc(t.title) + '</td><td>' + rbm.esc(t.artist) + '</td>' +
-        '<td class="' + t.cls + '">' + rbm.esc(t.state) + '</td><td class="muted">' + rbm.esc(t.time) + '</td></tr>';
-    });
-    if (!s.running) lastActive = -1;
-    if (s.running && active >= 0 && active !== lastActive) {  // bring the track in progress into view, once per track
-      lastActive = active;                                    // (on every update the list couldn't be scrolled)
-      var row = $('rows').children[Math.min(active + 3, s.tracks.length - 1)];
-      if (row) row.scrollIntoView({ block: 'nearest' });
+    $('bar').style.display = s.tracks.length ? '' : 'none';
+    if (s.tracks.length) {
+      var nTodo = 0, nDone = 0, nOther = 0;
+      s.tracks.forEach(function (t) { var k = bucket(t); if (k === 'todo') nTodo++; else if (k === 'done') nDone++; else nOther++; });
+      var counts = { all: 'All (' + s.tracks.length + ')', todo: 'To do (' + nTodo + ')', done: 'Separated (' + nDone + ')', other: 'Other (' + nOther + ')' };
+      [].forEach.call($('filter').children, function (b) { b.textContent = counts[b.dataset.f]; });
     }
+    renderRows(s);
   };
+  function setFilter(f) {
+    filter = f; lastActive = -1;
+    [].forEach.call($('filter').children, function (b) { b.classList.toggle('on', b.dataset.f === f); });
+    if (last) renderRows(last);
+  }
+  $('filter').onclick = function (e) { var b = e.target.closest('button'); if (b) setFilter(b.dataset.f); };
+  $('follow').onchange = function () { lastActive = -1; if (this.checked && last) renderRows(last); };
   [].forEach.call($('keep').children, function (b) { b.onclick = function () { rbm.send({ cmd: 'keep', value: b.dataset.v }); }; });
   $('ondemand').onchange = function () { rbm.send({ cmd: 'ondemand', value: this.checked }); };
-  ['stop', 'separate', 'fetch', 'close'].forEach(function (id) {
+  ['stop', 'separate', 'fetch', 'openStems', 'close'].forEach(function (id) {
     $(id).onclick = function () { rbm.send({ cmd: id }); };
   });
-  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') rbm.send({ cmd: 'close' }); });
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape') return;
+    if (filter !== 'all') { setFilter('all'); return; }
+    rbm.send({ cmd: 'close' });
+  });
   rbm.ready();
 </script>
 </body></html>

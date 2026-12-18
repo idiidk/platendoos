@@ -54,7 +54,7 @@
   <div class="wait hidden" id="wait"><span id="waitText"></span><button id="restart" class="primary">Restart rekordbox</button></div>
   <div class="grow"></div>
   <button id="prefs" class="primary">Preferences…</button>
-  <div class="links"><a data-cmd="log">Open log</a><a data-cmd="config">Open config file</a></div>
+  <div class="links"><a tabindex="0" role="button" data-cmd="log">Open log</a><a tabindex="0" role="button" data-cmd="config">Open config file</a></div>
 </div>
 <script src="common.js"></script>
 <script>
@@ -67,7 +67,7 @@
     state = s;
     $('pd').textContent = s.platendoos; $('rb').textContent = s.rekordbox; $('ed').textContent = s.edition;
     $('sum').textContent = s.summary;
-    $('dot').className = 'dot ' + (s.on ? 'done' : '');
+    $('dot').className = 'dot ' + (s.status === 'problem' ? 'failed' : s.status === 'warn' ? 'warn' : s.on ? 'done' : '');
     $('warn').textContent = s.warn || ''; $('warn').classList.toggle('hidden', !s.warn);
     var attn = s.attention || [];  // what needs attention: one line each, with what to do
     rbm.syncRows($('attn'), attn, function (a) {
@@ -90,7 +90,13 @@
   document.addEventListener('click', function (e) { var c = e.target.dataset && e.target.dataset.cmd; if (c) rbm.send({ cmd: c }); });
   document.addEventListener('keydown', function (e) {
     if (e.key === 'Escape') rbm.send({ cmd: 'close' });
-    if (e.key === 'Enter' || (e.key === ',' && (e.metaKey || e.ctrlKey))) rbm.send({ cmd: 'prefs' });
+    else if (e.key === ',' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); rbm.send({ cmd: 'prefs' }); }
+    else if (e.key === 'Enter' || e.key === ' ') {
+      var a = document.activeElement;
+      if (a && a.tagName === 'BUTTON') return;
+      if (a && a.dataset && a.dataset.cmd) { e.preventDefault(); rbm.send({ cmd: a.dataset.cmd }); return; }
+      if (e.key === 'Enter') rbm.send({ cmd: 'prefs' });
+    }
   });
   rbm.ready();
 </script>

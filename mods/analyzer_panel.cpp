@@ -141,6 +141,10 @@ void sendState() {
         if (v.skipped) parts.push_back(fmt("%d already analysed", v.skipped));
         if (v.failed) parts.push_back(fmt("%d failed", v.failed));
         if (v.waiting && v.exists) parts.push_back(fmt("%d to go", v.waiting));
+        if (v.running && v.done >= 3 && v.elapsed > 1.0) {
+            double rate = v.done * 60.0 / v.elapsed;
+            parts.push_back(rate >= 10.0 ? fmt("%.0f tracks/min", rate) : fmt("%.1f tracks/min", rate));
+        }
         if (v.eta >= 0) parts.push_back("about " + duration(v.eta) + " left");
         if (v.exists) parts.push_back(duration(v.elapsed) + " elapsed");
         for (size_t i = 0; i < parts.size(); i++) detailText += (i ? "  \xC2\xB7  " : "") + parts[i];
@@ -161,7 +165,16 @@ void sendState() {
     j += fmt(",\"detailWarn\":%s", v.isRun && !v.stopWhy.empty() && (v.stopping || !v.running) ? "true" : "false");
     j += fmt(",\"none\":%s,\"empty\":%s", none ? "true" : "false", empty ? "true" : "false");
     j += ",\"emptyText\":" + jsonStr(emptyText);
-    j += fmt(",\"progressMax\":%g,\"progressValue\":%g", pMax, pVal);
+    const char* progressTone = "";
+    if (v.isRun) {
+        if (v.running && (v.userPaused || v.paused || v.limitLeft > 0)) progressTone = "warn";
+        else if (!v.running && v.finishedWhy == "done" && v.failed == 0) progressTone = "done";
+    } else if (v.known && total > 0 && v.analysed >= total) {
+        progressTone = "done";
+    }
+    int analysedCount = std::max(v.analysed, v.done + v.skipped);
+
+    j += fmt(",\"progressMax\":%g,\"progressValue\":%g,\"progressTone\":\"%s\",\"analysed\":%d", pMax, pVal, progressTone, analysedCount);
     j += ",\"pauseLabel\":" + jsonStr(v.userPaused ? "Resume" : "Pause");
     j += fmt(",\"pauseEnabled\":%s,\"stopEnabled\":%s,\"retryEnabled\":%s", (run && v.running && !v.stopping) ? "true" : "false",
              (run && v.running && !v.stopping) ? "true" : "false", (run && v.failed > 0 && !v.stopping) ? "true" : "false");
