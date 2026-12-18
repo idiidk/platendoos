@@ -39,8 +39,11 @@ static const Offset O_panel{0x148, "__ZN6djplay8UiPlayer17getWaveRatioValueEv", 
 static const Offset O_mpl{0x638, "__ZN6djplay8UiPlayer17getWaveRatioValueEv", "ldr x8", 2};
 static bool mixPointLink(void* player) {
     const char* p = (const char*)player;
-    for (size_t o : {(size_t)O_manager, (size_t)O_component, (size_t)O_panel}) p = *(const char* const*)(p + o);
-    return p[O_mpl] != 0;
+    for (size_t o : {(size_t)O_manager, (size_t)O_component, (size_t)O_panel}) {
+        if (!p) return false;
+        p = *(const char* const*)(p + o);
+    }
+    return p && p[O_mpl] != 0;
 }
 static const Addr A_getUiPlayer{"__ZN6browse14PlayerAccessor11getUiPlayerEN6djplay9ePlayerIDE"};
 
@@ -104,10 +107,24 @@ static const size_t kPoint = 12;
 using ReadFn = int (*)(void*, unsigned long, unsigned long, bool, bool, bool, void*);
 using SourceFn = int (*)(void*, const void*);
 
+static void (*o_deleteWave)(void*);
+static bool g_deletePatched = false;
+
+static void destroyOwn(void* own) {
+    if (!own) return;
+    // Call the original WaveZoom::~WaveZoom() directly: deleteObject(own) would re-enter our patched deleteWave()
+    // and lock g_farLock while far->lock is held (lock-order inversion vs closeFiles()).
+    if (o_deleteWave) o_deleteWave(own);
+    else deleteObject(own);
+}
+
 namespace {
 // A deck's WaveZoom and the mod's own for the same track (null until needed).
 struct Far {
-    ~Far() { if (own) deleteObject(own); }  // (closes the file: waits for its reading thread, so not on the main thread)
+    ~Far() {
+        // Never invoke JUCE/engine destructors after rekordbox's shutdown has begun.
+        if (own && !quitting()) destroyOwn(own);
+    }  // (closes the file: waits for its reading thread, so not on the main thread)
     std::mutex lock;
     std::string path;
     void* own = nullptr;
@@ -119,11 +136,15 @@ struct Far {
     std::vector<bool> done;
     int bands = -1;
 };
+struct FarState {
+    std::mutex lock;
+    std::map<void*, std::shared_ptr<Far>> map;
+};
 }  // namespace
-static std::mutex g_farLock;
-static std::map<void*, std::shared_ptr<Far>> g_far;
-static std::atomic<bool> g_wanted;       // a deck is on a level past rekordbox's (tick)
-static std::atomic<bool> g_loading;      // a deck is loading: the drive is its (tick)
+// Heap-allocated so exit() never destroys a live mutex/map while a WaveView or background thread still runs.
+static FarState& farState() { static auto* s = new FarState(); return *s; }
+static std::atomic<bool> g_wanted{false};       // a deck is on a level past rekordbox's (tick)
+static std::atomic<bool> g_loading{false};      // a deck is loading: the drive is its (tick)
 static thread_local bool t_noWait;       // rekordbox's 100 ms pause after a refused piece isn't needed: the file is next
 
 // As rekordbox makes one where it has no deck to read from (editapp::PaletteWaveForm::initializePalette).
@@ -137,7 +158,7 @@ static void* makeWaveZoom(const std::string& path) {
     JStr file(path.c_str());  // (a juce::File is its path)
     if (int e = RBM_ORIG(zoom_source, SourceFn)(w, &file)) {
         logf("zoomout: %s can't be read for its waveform (%d)", path.c_str(), e);
-        deleteObject(w);
+        destroyOwn(w);
         return nullptr;
     }
     return w;
@@ -145,25 +166,29 @@ static void* makeWaveZoom(const std::string& path) {
 
 // The track of a deck's WaveZoom (WidgetWaveView::initializeWave; main thread).
 extern "C" int rbm_hook_zoom_source(void* wave, const void* file) {
-    if (g_on && O_size == 0x760 && !RBM_MAC_X86) {  // (laid out as the mod makes it; Intel: not checked)
-        std::string path = *(const char* const*)file;
+    if (g_on && g_deletePatched && O_size == 0x760 && !RBM_MAC_X86 && !quitting()) {  // (laid out as the mod makes it; Intel: not checked)
+        const char* raw = file ? *(const char* const*)file : nullptr;
+        std::string path = raw ? raw : "";
         int r = RBM_ORIG(zoom_source, SourceFn)(wave, file);  // (0: set up now; it answers 4 when it was already)
         std::shared_ptr<Far> old;
         {
-            std::lock_guard<std::mutex> l(g_farLock);
-            auto& far = g_far[wave];
+            auto& st = farState();
+            std::lock_guard<std::mutex> l(st.lock);
+            auto& far = st.map[wave];
             if (!far || r == 0 || far->path != path) old = std::move(far), far = std::make_shared<Far>(), far->path = path;
         }
-        if (old) plat::background([old = std::move(old)]() mutable { old.reset(); });
+        if (old && !quitting()) plat::background([old = std::move(old)]() mutable { old.reset(); });
         return r;
     }
     return RBM_ORIG(zoom_source, SourceFn)(wave, file);
 }
 
 static std::shared_ptr<Far> farOf(void* wave) {
-    std::lock_guard<std::mutex> l(g_farLock);
-    auto it = g_far.find(wave);
-    return it == g_far.end() ? nullptr : it->second;
+    if (quitting()) return nullptr;
+    auto& st = farState();
+    std::lock_guard<std::mutex> l(st.lock);
+    auto it = st.map.find(wave);
+    return it == st.map.end() ? nullptr : it->second;
 }
 // The points of a read that count: it starts early, to settle its filters. 300 points for 3Band (WaveView::create3BandsWaveInfo, the
 // only one that sets c), 12 for the other waveform colours (createWaveInfo).
@@ -179,8 +204,13 @@ static bool isDone(const Far& f, size_t start, size_t end, int bands) {
 }
 
 static bool readFar(Far* far, void* wave, unsigned long from, unsigned long n, bool a, bool b, bool c, void* parts) {
+    if (quitting()) return false;
+    const size_t start = firstOf(from, c);
+    char* to0 = *(char**)((char*)wave + O_points);
+    const size_t waveCount0 = *(size_t*)((char*)wave + O_count);
+    if (!to0 || start >= std::min((size_t)(from + n), waveCount0)) return false;  // (avoid opening/decoding when target buffer isn't ready)
     std::lock_guard<std::mutex> l(far->lock);
-    if (far->failed || far->path.empty() || far->path[0] != '/') return false;  // (a streaming URI)
+    if (quitting() || far->failed || far->path.empty() || far->path[0] != '/') return false;  // (a streaming URI)
     const double began = now();
     if (began < far->notBefore) return false;
     if (!far->own) {
@@ -197,7 +227,6 @@ static bool readFar(Far* far, void* wave, unsigned long from, unsigned long n, b
     }
     char *to = *(char**)((char*)wave + O_points), *src = *(char**)((char*)far->own + O_points);
     size_t end = std::min({(size_t)(from + n), *(size_t*)((char*)wave + O_count), *(size_t*)((char*)far->own + O_count)});
-    size_t start = firstOf(from, c);
     if (!to || !src || start >= end) return false;
     memcpy(to + start * kPoint, src + start * kPoint, (end - start) * kPoint);
     setDone(*far, start, end, bandsOf(a, b, c));
@@ -207,9 +236,9 @@ static bool readFar(Far* far, void* wave, unsigned long from, unsigned long n, b
 // WaveDataZoom::readWaveData, on the waveform view's own thread: < 0, the piece isn't there.
 extern "C" int rbm_hook_zoom_read(void* wave, unsigned long from, unsigned long n, bool a, bool b, bool c, void* parts) {
     auto orig = RBM_ORIG(zoom_read, ReadFn);
-    auto far = g_on ? farOf(wave) : nullptr;
+    auto far = (g_on && !quitting()) ? farOf(wave) : nullptr;
     if (!far) return orig(wave, from, n, a, b, c, parts);
-    const bool muted = *(const int*)((const char*)parts + 0xc) != 0;  // (parts: a juce::Array<int>, the muted stems)
+    const bool muted = parts && *(const int*)((const char*)parts + 0xc) != 0;  // (parts: a juce::Array<int>, the muted stems)
     const size_t start = firstOf(from, c), end = std::min((size_t)(from + n), *(size_t*)((char*)wave + O_count));
     {
         std::lock_guard<std::mutex> l(far->lock);
@@ -217,12 +246,12 @@ extern "C" int rbm_hook_zoom_read(void* wave, unsigned long from, unsigned long 
         if (muted || far->bands != bandsOf(a, b, c)) far->done.clear(), far->bands = bandsOf(a, b, c);
         else if (g_wanted && isDone(*far, start, end, bandsOf(a, b, c))) return 0;
     }
-    const bool file = g_wanted && !g_loading && !muted;
+    const bool file = g_wanted && !g_loading && !muted && !quitting();
     t_noWait = file;
     int r = orig(wave, from, n, a, b, c, parts);
     t_noWait = false;
     if (r >= 0) {
-        if (!g_wanted || muted || start >= end) return r;  // (rekordbox's own levels: nothing to remember)
+        if (!g_wanted || muted || start >= end || quitting()) return r;  // (rekordbox's own levels: nothing to remember)
         std::lock_guard<std::mutex> l(far->lock);
         setDone(*far, start, end, bandsOf(a, b, c));
         return r;
@@ -252,25 +281,45 @@ static void loadWaveInfo(void* view) {
     do {
         t_placed = false;
         o_loadWaveInfo(view);
-    } while (t_placed && now() < until);
+    } while (until > 0 && t_placed && now() < until);
 }
 // rekordbox deletes a track's WaveZoom (another track on the deck, or none): what the mod has for it goes too.
 static const Offset V_delete{0x8, "__ZTVN6djplay8WaveZoomE", "vt:__ZN6djplay8WaveZoomD0Ev", 0};
-static void (*o_deleteWave)(void*);
 static void deleteWave(void* wave) {
     std::shared_ptr<Far> far;
-    {
-        std::lock_guard<std::mutex> l(g_farLock);
-        if (auto it = g_far.find(wave); it != g_far.end()) far = std::move(it->second), g_far.erase(it);
+    if (!quitting()) {
+        auto& st = farState();
+        std::lock_guard<std::mutex> l(st.lock);
+        if (auto it = st.map.find(wave); it != st.map.end()) far = std::move(it->second), st.map.erase(it);
     }
     o_deleteWave(wave);
-    if (far) plat::background([far = std::move(far)]() mutable { far.reset(); });
+    if (far && !quitting()) plat::background([far = std::move(far)]() mutable { far.reset(); });
+}
+// Synchronously close our own WaveZoom instances before rekordbox's own shutdown tears down JUCE.
+static void onQuit() {
+    std::map<void*, std::shared_ptr<Far>> drained;
+    {
+        auto& st = farState();
+        std::lock_guard<std::mutex> l(st.lock);
+        drained.swap(st.map);
+    }
+    for (auto& [wave, far] : drained) {
+        std::lock_guard<std::mutex> l(far->lock);
+        far->failed = true;
+        if (far->own) destroyOwn(far->own), far->own = nullptr;
+    }
 }
 static void init() {
+    atQuit(onQuit);
     if (!RBM_MAC_X86) {
-        void** del = (void**)(A_waveZoomVt + g_slide + V_delete);
-        o_deleteWave = (void (*)(void*))*del;
-        patchSlot(del, (void*)deleteWave);
+        if (O_size != 0x760) {
+            logf("zoomout: far-level file reading off: WaveZoom size is 0x%zx (expected 0x760)", (size_t)O_size);
+        } else {
+            void** del = (void**)(A_waveZoomVt + g_slide + V_delete);
+            o_deleteWave = (void (*)(void*))*del;
+            g_deletePatched = patchSlot(del, (void*)deleteWave);
+            if (!g_deletePatched) logf("zoomout: far-level file reading off: WaveZoom destructor slot can't be patched");
+        }
     }
     void** slot = (void**)(A_viewVt + g_slide + V_loadWaveInfo);
     o_loadWaveInfo = (void (*)(void*))*slot;  // (before the swap: the views draw on their own thread)
@@ -279,10 +328,12 @@ static void init() {
 
 // Closes the files a moment after they were last needed (a USB stick can be taken out).
 static void closeFiles() {
+    if (quitting()) return;
     std::vector<std::shared_ptr<Far>> idle;
     {
-        std::lock_guard<std::mutex> l(g_farLock);
-        for (auto& [wave, far] : g_far)
+        auto& st = farState();
+        std::lock_guard<std::mutex> l(st.lock);
+        for (auto& [wave, far] : st.map)
             if (far->lock.try_lock()) {
                 if (far->own && now() - far->used > 3) idle.push_back(far);
                 far->lock.unlock();
@@ -290,8 +341,9 @@ static void closeFiles() {
     }
     for (auto& far : idle)
         plat::background([far] {
+            if (quitting()) return;
             std::lock_guard<std::mutex> l(far->lock);
-            if (far->own && now() - far->used > 3) deleteObject(far->own), far->own = nullptr;
+            if (!quitting() && far->own && now() - far->used > 3) destroyOwn(far->own), far->own = nullptr;
         });
 }
 
