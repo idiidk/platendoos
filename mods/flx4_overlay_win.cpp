@@ -173,8 +173,8 @@ void roundedRect(Gdiplus::GraphicsPath& p, float x, float y, float w, float h, f
     p.CloseFigure();
 }
 
-Layer g_toast[2];
-int g_toastShown[2];  // counts showings, so a toast shown again isn't faded out by the one before
+Layer g_toast[4];
+int g_toastShown[4];  // counts showings, so a toast shown again isn't faded out by the one before
 
 void fade(int side, int shown, int step) {
     if (g_toastShown[side] != shown) return;
@@ -221,7 +221,7 @@ void drawMarks(Gdiplus::Graphics& g) {
         SolidBrush white(Color(255, 255, 255, 255));
         g.DrawString(L"CFX", -1, &font, RectF((float)lr.x, lr.y - 1.5f, (float)lr.w, lr.h + 3.f), &center, &white);
     }
-    for (int side = 0; side < 2; side++) {
+    for (int side = 0; side < 4; side++) {
         Rect col = g_marks.column[side];
         if (col.w > 0) {
             GraphicsPath p;
@@ -254,11 +254,11 @@ void drawMarks(Gdiplus::Graphics& g) {
 // The tempo gauge (flx4_overlay.h), in its own 150 x 220 logical pixels with y down; as the mac's RBMFlx4Gauge draws it.
 constexpr float kGaugeW = 150, kGaugeH = 220;
 constexpr float kTrackX = 44, kTrackTop = 56, kTrackLen = 100;
-Layer g_gauge[2];
+Layer g_gauge[4];
 Layer g_loop[4];              // the decks' loop labels
 std::string g_loopDrawn[4];   // as drawn, "" hidden
-flx4ui::TempoGauge g_gaugeDrawn[2];  // as drawn, and where (the layer's own position)
-bool g_gaugeUp[2];
+flx4ui::TempoGauge g_gaugeDrawn[4];  // as drawn, and where (the layer's own position)
+bool g_gaugeUp[4];
 
 // Up to two lines: the first bold.
 void gaugeText(Gdiplus::Graphics& g, const std::string& text, float x, float y, const Gdiplus::Color& color) {
@@ -344,7 +344,7 @@ static flx4ui::Rect g_decks[4];  // where the decks are (setMixerMarks), for the
 void toast(int side, const std::string& titleText, const std::string& detailText, int deck) {
     using namespace Gdiplus;
     HWND host = mainWindow();
-    if (!host || hiddenNow(host) || side < 0 || side > 1) return;
+    if (!host || hiddenNow(host) || side < 0 || side > 3) return;
     Layer& t = g_toast[side];
     if (!t.ensure(host)) return;
     double s = scaleOf(host);
@@ -381,7 +381,7 @@ void toast(int side, const std::string& titleText, const std::string& detailText
     GetClientRect(host, &cr);
     POINT o{0, 0};
     ClientToScreen(host, &o);
-    int x = o.x + (int)lround(cr.right * (side ? 0.75 : 0.25)) - w / 2;
+    int x = o.x + (int)lround(cr.right * (side & 1 ? 0.75 : 0.25)) - w / 2;
     int y = o.y + (int)lround(cr.bottom * 0.6 * 0.6) - h / 2;
     if (deck >= 0 && deck < 4 && g_decks[deck].w > 0) {  // over that deck (juce's coordinates are logical: times the scale)
         flx4ui::Rect d = g_decks[deck];
@@ -405,7 +405,7 @@ void setMixerMarks(const MixerMarks& m) {
         int x = std::min(area.x, r.x), y = std::min(area.y, r.y);
         area = {x, y, std::max(area.x + area.w, r.x + r.w) - x, std::max(area.y + area.h, r.y + r.h) - y};
     };
-    for (int side = 0; side < 2 && on; side++) {
+    for (int side = 0; side < 4 && on; side++) {
         Rect col = m.column[side];
         drawn.insert(drawn.end(), {side, col.x, col.y, col.w, col.h});
         unite(col);
@@ -467,7 +467,7 @@ void setTempoGauge(int side, const TempoGauge& t) {
     POINT o{0, 0};
     ClientToScreen(host, &o);
     // (the deck isn't known, as in the two-deck layout: beside where the side's toasts go, 300 wide, not over them)
-    int x = o.x + (int)lround(cr.right * (side ? 0.75 : 0.25)) + (int)lround(160 * s);
+    int x = o.x + (int)lround(cr.right * (side & 1 ? 0.75 : 0.25)) + (int)lround(160 * s);
     int y = o.y + (int)lround(cr.bottom * 0.6 * 0.6) - h / 2;
     if (t.deck >= 0 && t.deck < 4 && g_decks[t.deck].w > 0) {
         Rect d = g_decks[t.deck];

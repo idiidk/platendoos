@@ -43,4 +43,4 @@ SHIFT combinations it doesn't use itself.
 | `flx4_mixer` | *(empty)* | `fixed`: mixer strips and beat FX stay on channels 1 and 2. |
 | `flx4_keep_tempo` | `1` | `0`: a newly controlled deck takes the tempo fader's position, as rekordbox does. |
 
-More on the [flx4](/mods/flx4) page. Related: [keepmaster](/mods/keepmaster), [xfadelock](/mods/xfadelock).
+Two FLX4s? [flx4duo](/mods/flx4duo) gives each its own two decks. More on the [flx4](/mods/flx4) page. Related: [keepmaster](/mods/keepmaster), [xfadelock](/mods/xfadelock).

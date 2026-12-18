@@ -11,14 +11,14 @@ struct Rect { int x, y, w, h; };   // w == 0: not there
 constexpr int kControls = 6;   // a channel's mixer controls: TRIM, HI, MID, LOW, FADER, CFX
 constexpr int kFader = 4;
 
-// The marks on the on-screen mixer. Sides are the controller's (0 left, 1 right), indexing the channel each strip
+// The marks on the on-screen mixer. Sides are the controller's (0 left, 1 right; 2 and 3 a second FLX4's, flx4duo), indexing the channel each strip
 // controls; the CFX knobs are the mod's own drawing, for all four channels.
 struct MixerMarks {
     bool shown = false;                    // the mixer is on screen (else nothing is drawn)
-    Rect column[2] = {};                   // outline of the channel each side's strip controls
+    Rect column[4] = {};                   // outline of the channel each side's strip controls
     Rect deck[4] = {};                     // where each deck is (four-deck layout; else none): toasts go over theirs
-    Rect control[2][kControls] = {};       // that channel's controls
-    int phys[2][kControls];                // where the controller's knob or fader is (0-127) if its control has yet to pick up
+    Rect control[4][kControls] = {};       // that channel's controls
+    int phys[4][kControls];                // where the controller's knob or fader is (0-127) if its control has yet to pick up
                                            // the channel's value (marked in orange), else -1
     Rect cfxKnob[4] = {}, cfxLabel[4] = {};  // the CFX knob and the label under it, per channel
     int cfxValue[4];                       // 0-127, -1 none

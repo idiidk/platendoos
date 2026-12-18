@@ -217,6 +217,14 @@ DDJ-FLX4: Four decks and stems on a DDJ-FLX4, on SHIFT combinations the controll
 | `flx4_move` | `1` (macOS), `0` (Windows) | SHIFT + the other side's LOAD moves a playing track there. The track playing on the SHIFT side continues on a free deck of the other side without a break; the first deck is unloaded. (1 on, 0 off) |
 | `flx4_shift_load` | *(empty)* | SHIFT + LOAD. Unloading a deck from the controller (rekordbox has no unload in its MIDI mapping): a deck that plays a turntable or other input (linein) then plays it again. (empty: Unloads a deck set to play an input, else rekordbox's own; unload: Unloads the deck; rekordbox: rekordbox's own (Related tracks / Browse view)) |
 
+### flx4duo
+
+Two DDJ-FLX4s: One DDJ-FLX4 controls decks 1 and 2, a second one decks 3 and 4. Needs the DDJ-FLX4 mod. [More →](/mods/flx4duo)
+
+| Option | Default | Meaning |
+|---|---|---|
+| `flx4duo` | `1` (macOS), `0` (Windows) | `0` switches the mod off, `1` on. Applies after a restart of rekordbox. Off on Windows until it has run on a PC: `1` there to try it. |
+
 ### fontcache <span class="pd-tag">mac</span>
 
 Text drawing: Makes drawing text a lot cheaper, so scrolling the track list feels lighter. [More →](/mods/fontcache)
