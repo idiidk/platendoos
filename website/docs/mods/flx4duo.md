@@ -3,7 +3,7 @@
 Two Pioneer **DDJ-FLX4**s for four decks: one controls decks 1 and 2, the other decks 3 and 4, so every deck has its
 own controls.
 
-<ModInfo name="flx4duo" group="Controllers" needs="[flx4](./flx4) and the patcher's DDJ-FLX4 mapping option; two DDJ-FLX4s" />
+<ModInfo name="flx4duo" group="Controllers" needs="[flx4](./flx4) and the patcher's DDJ-FLX4 mapping option; two DDJ-FLX4s" author="@jipvanb" authorUrl="https://github.com/jipvanb" />
 
 ::: warning Not tried with two controllers yet
 It is tested with simulated controllers only. Try it at home before you play with it, and please report what you see.

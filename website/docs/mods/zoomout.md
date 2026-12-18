@@ -2,7 +2,7 @@
 
 Zooms the decks' waveforms out up to **20 times further** than rekordbox allows, far enough to see a whole track.
 
-<ModInfo name="zoomout" platform="mac" group="Browsing and playing" />
+<ModInfo name="zoomout" platform="mac" group="Browsing and playing" author="@jipvanb" authorUrl="https://github.com/jipvanb" />
 
 ## Using it
 

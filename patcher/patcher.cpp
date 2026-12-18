@@ -51,7 +51,7 @@ std::vector<Check> modChecks(const std::vector<bool>& found, bool mac) {
     std::vector<std::string> core = missing("core");
     std::vector<Check> out;
     for (const Mod& m : kMods) {
-        Check c{"ok", m.name, m.summary};
+        Check c{"ok", m.name, m.summary, m.author};
         if (!(mac ? m.mac : m.win)) {
             c.state = "off";
             c.detail = mac ? "Windows only" : "macOS only for now";
@@ -475,7 +475,8 @@ std::string checksJson(const std::vector<Check>& v) {
     std::string j = "[";
     for (size_t i = 0; i < v.size(); i++)
         j += std::string(i ? "," : "") + "{\"state\":" + jsonStr(v[i].state) + ",\"label\":" + jsonStr(v[i].label) +
-             ",\"detail\":" + jsonStr(v[i].detail) + "}";
+             ",\"detail\":" + jsonStr(v[i].detail) +
+             (v[i].author.empty() ? std::string() : ",\"author\":" + jsonStr(v[i].author)) + "}";
     return j + "]";
 }
 

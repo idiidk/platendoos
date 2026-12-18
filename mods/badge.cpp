@@ -143,6 +143,7 @@ void refreshAbout() {
         modState(m, &state, &text);
         web::Json p;
         p.add("mod", m.name).add("area", m.area ? m.area : "").add("title", m.title ? m.title : m.name).add("about", m.about ? m.about : "");
+        if (m.author) p.add("author", m.author);
         if (m.rekordboxPage) p.add("rb", m.rekordboxPage);
         p.add("state", state).add("text", text).add("on", modSwitchNow(m.name)).add("available", !versionOff(m.name))
          .add("changed", !versionOff(m.name) && modSwitchNow(m.name) != !offUnlessAsked(m.name));

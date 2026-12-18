@@ -11,6 +11,12 @@ platendoos is not made by, endorsed by or affiliated with AlphaTheta / Pioneer D
 rekordbox: the patcher works on the copy of rekordbox already on the computer, and rekordbox stays under its own
 licence.
 
+## Contributors
+
+Big thanks to the community contributors who built mods and improvements for platendoos:
+
+- **[@jipvanb](https://github.com/jipvanb)** — [zoomout](/mods/zoomout) (5 extra waveform zoom-out levels up to 8 minutes) and [flx4duo](/mods/flx4duo) (two DDJ-FLX4s for four decks).
+
 ## Models
 
 The models are not in the repository. `tools/models/` makes them from their upstream releases, and the release

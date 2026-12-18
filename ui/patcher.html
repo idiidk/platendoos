@@ -84,8 +84,9 @@
   #mods .row.mod { align-items: center; padding: 3px 0; }
   #mods .row.mod .ic { display: flex; justify-content: center; }
   #mods .lbl { flex: none; width: 96px; font-weight: 500; }
-  #mods .det { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: none; -webkit-user-select: none; }
-  #mods .row.unchecked .lbl, #mods .row.unchecked .det, #mods .row.off .lbl, #mods .row.off .det { color: var(--fg3); }
+  #mods .det { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: none; -webkit-user-select: none; }
+  #mods .by { flex: none; font-size: 10.5px; color: var(--fg2); background: var(--bg3); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; margin-left: 4px; white-space: nowrap; }
+  #mods .row.unchecked .lbl, #mods .row.unchecked .det, #mods .row.unchecked .by, #mods .row.off .lbl, #mods .row.off .det, #mods .row.off .by { color: var(--fg3); }
 
   /* while it works, and after */
   #work { display: none; flex-direction: column; gap: 10px; }
@@ -282,15 +283,17 @@
     (s.off || []).forEach(function (n) { off[n] = true; });
     var q = modFilter.trim().toLowerCase();
     var shownMods = q ? s.mods.filter(function (m) {
-      return m.label.toLowerCase().indexOf(q) !== -1 || m.detail.toLowerCase().indexOf(q) !== -1;
+      return m.label.toLowerCase().indexOf(q) !== -1 || m.detail.toLowerCase().indexOf(q) !== -1 || (m.author && m.author.toLowerCase().indexOf(q) !== -1);
     }) : s.mods;
     var scroll = $('mods').scrollTop;
     $('mods').innerHTML = shownMods.length ? shownMods.map(function (m) {
       var na = m.state === 'off', on = !na && !off[m.label];
-      return '<label class="row mod ' + rbm.esc(m.state) + (na || on ? '' : ' unchecked') + '" title="' + rbm.esc(m.detail) + '"><span class="ic">' +
+      var tip = m.detail + (m.author ? ' — by ' + m.author : '');
+      return '<label class="row mod ' + rbm.esc(m.state) + (na || on ? '' : ' unchecked') + '" title="' + rbm.esc(tip) + '"><span class="ic">' +
         (na ? icons.off : '<input type="checkbox" data-mod="' + rbm.esc(m.label) + '"' + (on ? ' checked' : '') + (working ? ' disabled' : '') + '>') +
         '</span><span class="lbl">' + rbm.esc(m.label) + '</span><span class="det">' +
-        (m.state === 'warn' || m.state === 'fail' ? icons[m.state] + ' ' : '') + rbm.esc(m.detail) + '</span></label>';
+        (m.state === 'warn' || m.state === 'fail' ? icons[m.state] + ' ' : '') + rbm.esc(m.detail) + '</span>' +
+        (m.author ? '<span class="by">by ' + rbm.esc(m.author) + '</span>' : '') + '</label>';
     }).join('') : (q ? '<div class="empty">No mods match “' + rbm.esc(modFilter.trim()) + '”.</div>' : '');
     $('mods').scrollTop = scroll;
     document.querySelectorAll('[data-mod]').forEach(function (cb) {

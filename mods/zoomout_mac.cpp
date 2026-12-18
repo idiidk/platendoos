@@ -374,4 +374,4 @@ static void tick() {
 RBM_MOD({.name = "zoomout", .init = init, .tick = tick, .enabled = &g_on,
          .title = "Zoom out further",
          .about = "The decks' waveforms zoom out up to 20 times further than rekordbox allows, with the same zoom buttons.",
-         .area = "decks", .order = 5});
+         .area = "decks", .order = 5, .author = "@jipvanb"});

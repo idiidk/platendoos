@@ -9,6 +9,8 @@ const props = defineProps<{
   name: string
   needs?: string
   off?: string
+  author?: string
+  authorUrl?: string
 }>()
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 const needsHtml = computed(() =>
@@ -26,5 +28,6 @@ const needsHtml = computed(() =>
     <div><span class="k">Group</span><span class="v">{{ group }}</span></div>
     <div><span class="k">Switch</span><span class="v"><code>{{ off || name + '=0' }}</code> turns it off (restart rekordbox)</span></div>
     <div v-if="needs"><span class="k">Works with</span><span class="v" v-html="needsHtml"></span></div>
+    <div v-if="author"><span class="k">Author</span><span class="v"><a v-if="authorUrl" :href="authorUrl" target="_blank" rel="noopener">{{ author }}</a><template v-else>{{ author }}</template></span></div>
   </div>
 </template>

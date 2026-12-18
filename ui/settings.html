@@ -287,14 +287,14 @@
     return parts.filter(Boolean).join(' ');
   }
   function modText(p) {
-    var parts = [p.title, p.about, p.mod, p.status];
+    var parts = [p.title, p.about, p.mod, p.author, p.status];
     (p.actions || []).forEach(function (a) { parts.push(a.label, a.help); });
     (p.live || []).forEach(function (l) { parts.push(l.label, l.help); });
     return parts.filter(Boolean).join(' ');
   }
   function matches(p, o) {
     if (!filter) return true;
-    var base = (p.title || '') + ' ' + (p.about || '') + ' ' + (p.mod || '');
+    var base = (p.title || '') + ' ' + (p.about || '') + ' ' + (p.mod || '') + ' ' + (p.author || '');
     if (!o) return allMatch(modText(p)) || p.settings.some(function (x) { return matches(p, x); });
     return allMatch(base + ' ' + optionText(o));
   }
@@ -1025,14 +1025,16 @@
       return '<div class="acts"><button data-act="' + esc(a.id) + '">' + esc(a.label) + '</button><span class="help">' + esc(a.help || '') + '</span></div>';
     }).join('');
     var ctl = flat && p.changed ? '<div class="mctl">' + modReset(p) + modSwitch(p) + '</div>' : modSwitch(p);
+    var byTag = p.author ? '<span class="tag">by ' + esc(p.author) + '</span>' : '';
     return '<div class="card' + (p.on ? '' : ' off') + '">' + (crumb || '') + '<div class="chead"><div class="txt"><div class="title">' + esc(p.title) +
-      stateNote(p) + '<span class="tag">' + esc(p.mod) + '</span></div><div class="blurb">' + esc(p.about) + '</div></div>' + ctl + '</div>' +
+      stateNote(p) + '<span class="tag">' + esc(p.mod) + '</span>' + byTag + '</div><div class="blurb">' + esc(p.about) + '</div></div>' + ctl + '</div>' +
       (grid.length || main.length || lives ? '<div class="rows">' + (grid.length ? table(grid) : '') + main.map(row).join('') + lives + '</div>' : '') +
       (p.status && !only ? '<div class="status">' + esc(p.status) + '</div>' : '') + acts +
       fold(':adv', 'More options', adv) + fold(':dbg', 'Fault-finding', dbg) + '</div>';
   }
   function slim(p, showReset) {
-    return '<div class="row tog"><div class="what"><div class="label">' + esc(p.title) + ' ' + stateNote(p) + ' <span class="tag">' + esc(p.mod) + '</span></div>' +
+    var byTag = p.author ? ' <span class="tag">by ' + esc(p.author) + '</span>' : '';
+    return '<div class="row tog"><div class="what"><div class="label">' + esc(p.title) + ' ' + stateNote(p) + ' <span class="tag">' + esc(p.mod) + '</span>' + byTag + '</div>' +
       '<div class="help">' + esc(p.about) + '</div></div><div class="ctl">' + (showReset ? modReset(p) : '') + modSwitch(p) + '</div></div>';
   }
   // A mod that belongs with one of rekordbox's pages (Mod::rekordboxPage, "Audio/Configuration"): its card is shown
@@ -1044,7 +1046,8 @@
     return rbFind(cat, page) || (page !== null ? rbFind(cat, null) : null);
   }
   function homeLine(p, f) {
-    return '<div class="row"><div class="what"><div class="label">' + esc(p.title) + ' ' + stateNote(p) + ' <span class="tag">' + esc(p.mod) + '</span></div>' +
+    var byTag = p.author ? ' <span class="tag">by ' + esc(p.author) + '</span>' : '';
+    return '<div class="row"><div class="what"><div class="label">' + esc(p.title) + ' ' + stateNote(p) + ' <span class="tag">' + esc(p.mod) + '</span>' + byTag + '</div>' +
       '<div class="help">' + esc(p.about) + '</div></div><div class="ctl"><a tabindex="0" role="link" data-goto="' + esc(f.cat.id) + '" data-page="' + esc(f.page.id) + '">' +
       esc('In ' + crumbText(f).replace(/^rekordbox · /, 'rekordbox › ').replace(/ · /g, ' › ')) + '</a></div></div>';
   }

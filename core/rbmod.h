@@ -253,6 +253,7 @@ struct Mod {
     // page of rekordbox's own preferences in the Preferences window, next to the settings it belongs with, instead of
     // in its area (where a line leads to it). Without rekordbox's pages there (the prefs mod off): in its area.
     const char* rekordboxPage = nullptr;
+    const char* author = nullptr;                     // contributor handle, shown in the patcher and Preferences (e.g. "@jipvanb")
 };
 std::vector<Mod>& mods();
 struct ModRegistrar { ModRegistrar(Mod m) { mods().push_back(m); } };

@@ -31,7 +31,7 @@ class Setting:
 
 
 class Mod:
-    def __init__(m, name): m.name, m.title, m.about, m.area, m.untested, m.settings = name, '', '', '', '', []
+    def __init__(m, name): m.name, m.title, m.about, m.area, m.untested, m.author, m.settings = name, '', '', '', '', '', []
 
 
 class ParseError(Exception):
@@ -149,7 +149,7 @@ def mods(repo, platform, edition):
             mod = found.setdefault(m.group(1), Mod(m.group(1)))
             end = balanced(t, t.index('{', m.start()))
             body = t[m.start():end]
-            for field in ('title', 'about', 'area', 'untested'):
+            for field in ('title', 'about', 'area', 'untested', 'author'):
                 fm = re.search(r'\.%s\s*=\s*((?:"(?:[^"\\]|\\.)*"\s*)+)' % field, body)
                 if fm: setattr(mod, field, ''.join(x[1] for x in tokens(fm.group(1))))
     for f, t in texts.items():

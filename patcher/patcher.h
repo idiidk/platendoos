@@ -26,6 +26,7 @@ struct Check {
     std::string state;  // ok, warn, fail, off (a mod not made for this platform)
     std::string label;
     std::string detail;
+    std::string author;  // contributor handle (optional, mods only)
 };
 
 struct Target {
