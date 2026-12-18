@@ -721,7 +721,7 @@ std::string treeItemId(void* item) { return item ? itemId(item) : ""; }
 bool collectionTrack(const std::string& uri, CollectionTrack* out) {
     void* db = at<void* (*)(uintptr_t)>(A_dbGet)(A_dbHolder + g_slide);
     if (!db || uri.empty()) return false;
-    alignas(16) static char row[S_rowDataTrack + 0x100];  // main thread only
+    alignas(16) char row[S_rowDataTrack + 0x100];
     at<void (*)(void*)>(A_rowCtor)(row);
     JStr path(uri.c_str());
     bool found = at<bool (*)(void*, const void*, void*)>(A_isCollectionSong)(db, &path, row);
@@ -1298,7 +1298,11 @@ static void tickAll() {
     for (Mod& m : mods()) {
         bool on = modEnabled(m.name);
         if (m.enabled) *m.enabled = on;
-        if (m.tick && on) m.tick();
+        if (on) {
+            if (m.tick) m.tick();
+        } else if (m.onDisable) {
+            m.onDisable();
+        }
     }
     if (!columns().empty()) retitleColumns();
 #ifdef _WIN32

@@ -23,6 +23,9 @@ bool visible(Window* w);
 // Windows: owned by rekordbox's main window). floats=false makes it an ordinary window that rekordbox's main window
 // can cover, as a big window someone works in for a while should be (the Preferences window). Any time after open().
 void setFloating(Window* w, bool floats);
+// Whether the user may close the window (close button, ⌘W / Alt+F4). Default true; false while work that must not
+// be left running invisibly is in progress (the patcher).
+void setCanClose(Window* w, bool canClose);
 // Open and actually seen: not minimised or fully covered/on another desktop. For periodic refreshes, which
 // can skip the work meanwhile (the next tick after it is seen again sends the current state).
 bool onScreen(Window* w);

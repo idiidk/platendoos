@@ -7,9 +7,13 @@
 #include "patcher.h"
 #include "macho.h"
 #include "flx4map.h"
+#include "thin_mac.h"
 #include "../core/plat.h"
+#include "../core/portable_paths.h"
 #include "../core/rbmod.h"
 #include <copyfile.h>
+#include <filesystem>
+#include <functional>
 #include <stdarg.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
@@ -114,7 +118,9 @@ bool writeAll(const std::string& path, const void* p, size_t n) {
     return fclose(f) == 0 && ok;
 }
 
-uint64_t treeSize(NSString* dir) {
+// block: what it takes on a drive with blocks that size, where macOS also keeps a side file for each entry it
+// makes (exFAT and FAT32: each file rounded up, and one block more for each file and folder); 0: the files' sizes.
+uint64_t treeSize(NSString* dir, uint64_t block = 0) {
     uint64_t n = 0;
     NSDirectoryEnumerator* e = [NSFileManager.defaultManager enumeratorAtURL:[NSURL fileURLWithPath:dir]
                                                   includingPropertiesForKeys:@[ NSURLFileSizeKey ]
@@ -123,33 +129,10 @@ uint64_t treeSize(NSString* dir) {
     for (NSURL* u in e) {
         NSNumber* s = nil;
         [u getResourceValue:&s forKey:NSURLFileSizeKey error:nil];
-        n += s.unsignedLongLongValue;
+        uint64_t size = s.unsignedLongLongValue;
+        n += block ? (size + block - 1) / block * block + block : size;
     }
     return n;
-}
-
-// The rekordbox apps in /Applications, newest version first.
-std::vector<std::string> candidates() {
-    std::vector<std::pair<std::string, std::string>> found;  // version, app
-    NSFileManager* fm = NSFileManager.defaultManager;
-    NSMutableArray* paths = [NSMutableArray arrayWithObject:@"/Applications/rekordbox.app"];
-    // PLATENDOOS_SOURCE: a rekordbox.app elsewhere, instead of the installed ones (testing another version, e.g. one
-    // unpacked from its installer with pkgutil --expand-full)
-    if (const char* s = getenv("PLATENDOOS_SOURCE")) paths = [NSMutableArray arrayWithObject:ns(s)];
-    else for (NSString* d in [fm contentsOfDirectoryAtPath:@"/Applications" error:nil])
-        if ([d.lowercaseString hasPrefix:@"rekordbox"] && ![d hasSuffix:@".app"])
-            [paths addObject:[NSString stringWithFormat:@"/Applications/%@/rekordbox.app", d]];
-    for (NSString* p in paths) {
-        NSDictionary* info = [NSDictionary dictionaryWithContentsOfFile:[p stringByAppendingPathComponent:@"Contents/Info.plist"]];
-        if (!info) continue;
-        found.push_back({str(info[@"CFBundleShortVersionString"]), str(p)});
-    }
-    std::sort(found.begin(), found.end(), [](auto& a, auto& b) {
-        return [ns(a.first) compare:ns(b.first) options:NSNumericSearch] == NSOrderedDescending;
-    });
-    std::vector<std::string> out;
-    for (auto& f : found) out.push_back(f.second);
-    return out;
 }
 
 bool runningAt(const std::string& app) {
@@ -224,7 +207,38 @@ std::string resourcesDir() { return payload() + "/rbmods"; }
 
 namespace patcher {
 
+// A rekordbox app's version as on Windows (7.2.19.0342 -> 7.2.19); "" when it isn't rekordbox's app.
+std::string rekordboxVersion(const std::string& app) {
+    NSDictionary* info = [NSDictionary dictionaryWithContentsOfFile:ns(app + "/Contents/Info.plist")];
+    if (![info[@"CFBundleIdentifier"] isEqual:@"com.pioneerdj.rekordboxdj"] ||
+        ![NSFileManager.defaultManager fileExistsAtPath:ns(app + "/Contents/MacOS/rekordbox")])
+        return "";
+    std::string v = str(info[@"CFBundleShortVersionString"]);
+    if (std::count(v.begin(), v.end(), '.') >= 3) v = v.substr(0, v.rfind('.'));
+    return v;
+}
+
+// The rekordbox apps in /Applications, newest version first.
+std::vector<Rekordbox> rekordboxes() {
+    std::vector<Rekordbox> found;
+    NSFileManager* fm = NSFileManager.defaultManager;
+    NSMutableArray* paths = [NSMutableArray arrayWithObject:@"/Applications/rekordbox.app"];
+    // PLATENDOOS_SOURCE: a rekordbox.app elsewhere, instead of the installed ones (testing another version, e.g. one
+    // unpacked from its installer with pkgutil --expand-full)
+    if (const char* s = getenv("PLATENDOOS_SOURCE")) paths = [NSMutableArray arrayWithObject:ns(s)];
+    else for (NSString* d in [fm contentsOfDirectoryAtPath:@"/Applications" error:nil])
+        if ([d.lowercaseString hasPrefix:@"rekordbox"] && ![d hasSuffix:@".app"])
+            [paths addObject:[NSString stringWithFormat:@"/Applications/%@/rekordbox.app", d]];
+    for (NSString* p in paths)
+        if (std::string v = rekordboxVersion(str(p)); !v.empty()) found.push_back({str(p), v});
+    std::stable_sort(found.begin(), found.end(), [](auto& a, auto& b) {
+        return [ns(a.version) compare:ns(b.version) options:NSNumericSearch] == NSOrderedDescending;
+    });
+    return found;
+}
+
 std::string platformName() { return "macOS"; }
+std::string slimFor() { return thin::cpuName(thin::hostCpu()); }
 std::string configFile() { return str(NSHomeDirectory()) + "/Library/Application Support/rekordbox-mods/config.txt"; }
 std::string payloadDir() { return payload(); }
 std::string patcherVersion() { return str([NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]); }
@@ -237,7 +251,7 @@ void background(std::function<void()> fn) {
 }
 void quit() { [NSApp terminate:nil]; }
 
-Target find() {
+Target find(const std::string& chosen) {
     Target t;
     t.dest = destPath();
     t.installed = [NSFileManager.defaultManager fileExistsAtPath:ns(t.dest)];
@@ -249,8 +263,17 @@ Target find() {
     bool payOk = [fm fileExistsAtPath:ns(pay + "/librbmods.dylib")] && [fm fileExistsAtPath:ns(pay + "/rbmods/ui")];
     uint64_t paySize = treeSize(ns(pay));
 
-    std::vector<std::string> apps = candidates();
-    if (apps.empty()) {
+    std::vector<Rekordbox> apps = rekordboxes();
+    if (!chosen.empty() && rekordboxVersion(chosen).empty()) {
+        t.app = chosen;
+        t.problem = chosen + " isn't a rekordbox app.";
+        add("fail", "rekordbox", t.problem);
+        say("fail", "That isn't a rekordbox app. Choose rekordbox.app itself (rekordbox 7), or one of the versions in the list.");
+        t.mods = modChecks({}, true);
+        t.portableProblem = t.problem;
+        return t;
+    }
+    if (chosen.empty() && apps.empty()) {
         t.problem = "rekordbox isn't installed: there's no rekordbox in /Applications.";
         add("fail", "rekordbox", "not found in /Applications (install rekordbox 7 from rekordbox.com first)");
         say("fail", "rekordbox isn't installed. Install rekordbox 7 from rekordbox.com, then press Check again.");
@@ -259,11 +282,9 @@ Target find() {
         return t;
     }
     t.found = true;
-    t.app = apps[0];
-    NSDictionary* info = [NSDictionary dictionaryWithContentsOfFile:ns(t.app + "/Contents/Info.plist")];
-    t.version = str(info[@"CFBundleShortVersionString"]);  // 7.2.19.0342 -> 7.2.19, as on Windows
-    if (std::count(t.version.begin(), t.version.end(), '.') >= 3) t.version = t.version.substr(0, t.version.rfind('.'));
-    add("ok", "rekordbox " + t.version, t.app + (apps.size() > 1 ? " (the newest of " + std::to_string(apps.size()) + ")" : ""));
+    t.app = chosen.empty() ? apps[0].app : chosen;
+    t.version = rekordboxVersion(t.app);
+    add("ok", "rekordbox " + t.version, t.app + (!chosen.empty() ? " (chosen)" : apps.size() > 1 ? " (the newest of " + std::to_string(apps.size()) + ")" : ""));
 
     std::vector<uint8_t> bin;
     if (!readAll(t.app + "/Contents/MacOS/rekordbox", &bin)) {
@@ -276,9 +297,9 @@ Target find() {
     }
     static const char kMarker[] = "RBMHOOKS";
     if (memmem(bin.data(), bin.size(), kMarker, 8)) {
-        t.problem = "This rekordbox is already patched. Reinstall rekordbox from rekordbox.com and try again.";
+        t.problem = "This rekordbox is already patched (a platendoos, or a rekordbox that was changed): platendoos is made from an original rekordbox.";
         add("fail", "Program", "already patched (not an original rekordbox)");
-        say("fail", "This rekordbox has been changed. Reinstall it from rekordbox.com, then press Check again.");
+        say("fail", "This rekordbox has been changed (it may be a platendoos). Choose an original rekordbox, or reinstall it from rekordbox.com.");
         t.mods = modChecks({}, true);
         t.portableProblem = t.problem;
         return t;
@@ -369,7 +390,8 @@ bool replaceable(NSString* path, const Target& t) {
 
 // Made from scratch beside the old app (same folder, so the swap is a rename on one volume), which is only replaced
 // once the new one is complete and signed: a failure leaves the old one as it was.
-std::string build(const Target& t, const Options& o, const Step& step, NSString* dest, const double N) {
+// slim: only this Mac's half of each universal program (a portable copy for Macs like this one; thin_mac.h).
+std::string build(const Target& t, const Options& o, const Step& step, NSString* dest, const double N, bool slim = false) {
     NSFileManager* fm = NSFileManager.defaultManager;
     std::string out;
     step("Copying " + t.app, 1 / N);
@@ -423,6 +445,15 @@ std::string build(const Target& t, const Options& o, const Step& step, NSString*
         if (![info writeToFile:plist atomically:YES]) step("  the icon couldn't be set", 6.5 / N);
     } else {
         step("  kept rekordbox's icon (" + (why.empty() ? std::string("no icon") : why) + ")", 6.5 / N);
+    }
+
+    if (slim) {
+        cpu_type_t cpu = thin::hostCpu();
+        step(std::string("Leaving out what only other Macs than ") + thin::cpuName(cpu) + " ones need", 6.7 / N);
+        uint64_t saved = 0;
+        int files = 0;
+        if (std::string e = thin::thinApp(str(dest), cpu, &saved, &files); !e.empty()) return "The app couldn't be made smaller: " + e;
+        step("  " + humanSize((double)saved) + " smaller (" + std::to_string(files) + " programs and libraries): it runs on " + thin::cpuName(cpu) + " Macs only", 6.9 / N);
     }
 
     step("Signing it for this Mac", 7 / N);
@@ -545,6 +576,81 @@ bool rekordboxOpen() {  // (rekordbox's own app and every platendoos made from i
     return [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.pioneerdj.rekordboxdj"].count > 0;
 }
 
+// Why a portable copy can't go on the drive chosen is on ("" when it can): a link is made there and read back.
+std::string driveProblem(NSString* chosen, const std::string& folder) {
+    NSFileManager* fm = NSFileManager.defaultManager;
+    NSString* dir = chosen;
+    while (dir.length > 1 && ![fm fileExistsAtPath:dir]) dir = dir.stringByDeletingLastPathComponent;  // (a folder still to be made)
+    NSString* link = [dir stringByAppendingPathComponent:[NSString stringWithFormat:@".platendoos-link-%d", getpid()]];
+    unlink(link.fileSystemRepresentation);
+    char back[16] = "";
+    errno = 0;
+    bool linked = symlink("platendoos", link.fileSystemRepresentation) == 0;
+    int why = errno;  // (the link's own: 0 when it was made and only reads back wrong)
+    bool ok = linked && readlink(link.fileSystemRepresentation, back, sizeof back - 1) == 10 && !strcmp(back, "platendoos");
+    unlink(link.fileSystemRepresentation);
+    [fm removeItemAtPath:[dir stringByAppendingPathComponent:[@"._" stringByAppendingString:link.lastPathComponent]] error:nil];  // (macOS's side file on such a drive)
+    if (ok) return "";
+    struct statfs fsInfo;
+    std::string format = statfs(dir.fileSystemRepresentation, &fsInfo) == 0 ? fsInfo.f_fstypename : "unknown";
+    if (why == EROFS || why == EACCES || why == EPERM)
+        return folder + " can't be written to (" + strerror(why) + "; its drive is formatted " + format + "): choose a folder on a drive this Mac can write.";
+    return "The drive " + folder + " is on (formatted " + format + ") can't hold a Mac app: links can't be made on it (" +
+           (why ? strerror(why) : "a link made there reads back differently") + "). Use a drive formatted exFAT, FAT32, APFS or Mac OS Extended.";
+}
+
+// Whether the drive a folder (maybe still to be made) is on has one of macOS's own formats.
+bool ownFormat(NSString* chosen) {
+    NSString* dir = chosen;
+    while (dir.length > 1 && ![NSFileManager.defaultManager fileExistsAtPath:dir]) dir = dir.stringByDeletingLastPathComponent;
+    struct statfs fsInfo;
+    return statfs(dir.fileSystemRepresentation, &fsInfo) != 0 || !strcmp(fsInfo.f_fstypename, "apfs") || !strcmp(fsInfo.f_fstypename, "hfs");
+}
+
+// An app copied file by file, its links as links and nothing but the files' contents (no attributes of the
+// source's; macOS still makes a small side file for what it creates on exFAT and FAT32). progress: 0..1. "" or what went wrong.
+std::string copyApp(NSString* from, NSString* to, const std::function<void(double)>& progress) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::path src = str(from), dst = str(to);
+    uint64_t total = treeSize(from), done = 0;
+    double last = 0;
+    fs::create_directories(dst, ec);
+    if (ec) return "The app couldn't be copied to the drive: " + ec.message();
+    for (auto it = fs::recursive_directory_iterator(src, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+        fs::path d = dst / it->path().lexically_relative(src);
+        std::error_code e;
+        if (it->is_symlink(e)) fs::create_symlink(fs::read_symlink(it->path(), e), d, e);
+        else if (it->is_directory(e)) fs::create_directory(d, e);
+        else if (copyfile(it->path().c_str(), d.c_str(), nullptr, COPYFILE_DATA) != 0) e = std::error_code(errno, std::generic_category());
+        else done += it->file_size(e), e.clear();
+        if (e) return "Copying " + it->path().lexically_relative(src).string() + " to the drive failed: " + e.message();
+        if (total && (double)done / total - last > 0.02) progress(last = (double)done / total);
+    }
+    return ec ? "The app couldn't be read for copying: " + ec.message() : "";
+}
+
+// FAT32 holds no file of 4 GB or more: which of these folders has one ("" for none, or another format).
+std::string tooBigFor(NSString* chosen, NSArray<NSString*>* folders) {
+    NSString* dir = chosen;
+    while (dir.length > 1 && ![NSFileManager.defaultManager fileExistsAtPath:dir]) dir = dir.stringByDeletingLastPathComponent;
+    struct statfs fsInfo;
+    if (statfs(dir.fileSystemRepresentation, &fsInfo) != 0 || strcmp(fsInfo.f_fstypename, "msdos")) return "";
+    for (NSString* folder in folders) {
+        NSDirectoryEnumerator* e = [NSFileManager.defaultManager enumeratorAtURL:[NSURL fileURLWithPath:folder]
+                                                      includingPropertiesForKeys:@[ NSURLFileSizeKey ]
+                                                                         options:0
+                                                                    errorHandler:nil];
+        for (NSURL* u in e) {
+            NSNumber* size = nil;
+            if ([u getResourceValue:&size forKey:NSURLFileSizeKey error:nil] && size.unsignedLongLongValue >= 0xFFFFFFFFull)
+                return "That drive is formatted FAT32, which holds no file of 4 GB or more, and " + str(u.path) + " is " +
+                       humanSize((double)size.unsignedLongLongValue) + ". Format the drive exFAT (rekordbox's players from the CDJ-3000 on, and both Macs and PCs, read it).";
+        }
+    }
+    return "";
+}
+
 // The portable copy: <folder>/platendoos/{platendoos.app, portable.txt, data/}. The app is made as install's (a copy
 // of rekordbox's app, patched and signed ad hoc, which holds on any Mac: the signature doesn't depend on the machine
 // or the path), next to the old one and swapped in when complete; data/ is left as it is.
@@ -553,23 +659,26 @@ std::string makePortable(const Target& t, const Options& o, const std::string& f
     NSFileManager* fm = NSFileManager.defaultManager;
     NSString* chosen = ns(folder).stringByStandardizingPath;
     NSString* dir = [fm fileExistsAtPath:[chosen stringByAppendingPathComponent:@"portable.txt"]] ? chosen : [chosen stringByAppendingPathComponent:@"platendoos"];
-    // A Mac app is a folder with symbolic links in it (its frameworks): a drive formatted exFAT or FAT (as most USB
-    // sticks come, and as Windows reads) has none, and the app would be broken on it. Such a drive needs a disk image
-    // made on it (Disk Utility: File > New Image > Blank Image, format APFS), or to be formatted APFS / Mac OS Extended.
-    struct statfs fsInfo;
-    if (statfs(chosen.fileSystemRepresentation, &fsInfo) == 0 && strcmp(fsInfo.f_fstypename, "apfs") && strcmp(fsInfo.f_fstypename, "hfs"))
-        return "The drive " + folder + " is on is formatted " + std::string(fsInfo.f_fstypename) +
-               ", which can't hold a Mac app. Make a disk image on it (Disk Utility, File > New Image > Blank Image, format APFS), "
-               "open it, and make the portable copy in there; or format the drive as APFS or Mac OS Extended.";
+    // A Mac app is a folder with symbolic links in it (its frameworks). A drive formatted exFAT or FAT32 (as a stick
+    // for rekordbox's players is, and as Windows reads) has none of its own, but macOS keeps them there in its own
+    // way, and the app runs from it (run from exFAT and FAT32 images, 2026-12-16). Tried here rather than assumed:
+    // a drive where a link can't be made (read-only, or a format macOS only reads) can't hold the app.
+    if (std::string why = driveProblem(chosen, folder); !why.empty()) return why;
     NSString* app = [dir stringByAppendingPathComponent:@"platendoos.app"];
-    if ([fm fileExistsAtPath:dir] && ![fm fileExistsAtPath:[dir stringByAppendingPathComponent:@"portable.txt"]] &&
-        [fm contentsOfDirectoryAtPath:dir error:nil].count)
+    if ([fm fileExistsAtPath:dir] && ![fm fileExistsAtPath:[dir stringByAppendingPathComponent:@"portable.txt"]] && !portableLeftovers(str(dir)))
         return str(dir) + " is in the way (a folder that isn't a portable platendoos): choose another folder, or remove it.";
     if ([fm fileExistsAtPath:app] && !replaceable(app, t)) return str(app) + " is not a platendoos app: it is not replaced.";
     *made = str(dir);
     if (o.takeData)
         if (std::string why = takeProblem(*made); !why.empty()) return why;
-    uint64_t need = treeSize(ns(t.app)) + treeSize(ns(payload())) + (o.takeData ? takeSize(*made) : 0) + (200ull << 20);
+    bool inPlace = ownFormat(chosen);
+    uint64_t block = 0;  // (exFAT / FAT32: what the copy takes there is counted in the drive's blocks)
+    struct statfs drive;
+    for (NSString* d = chosen; !inPlace && !block && d.length > 1; d = d.stringByDeletingLastPathComponent)
+        if (statfs(d.fileSystemRepresentation, &drive) == 0) block = drive.f_bsize;
+    uint64_t need = treeSize(ns(t.app), block) + treeSize(ns(payload()), block) + (o.takeData ? takeSize(*made, block) : 0) + (200ull << 20);
+    if (o.slim) need -= std::min(need / 2, thin::savings(t.app, thin::hostCpu()));
+    if (std::string why = tooBigFor(chosen, @[ ns(t.app), ns(payload()) ]); !why.empty()) return why;
     NSDictionary* fs = [fm attributesOfFileSystemForPath:chosen error:nil];
     uint64_t freeBytes = [fs[NSFileSystemFreeSize] unsignedLongLongValue];
     if (freeBytes && freeBytes < need)
@@ -577,27 +686,50 @@ std::string makePortable(const Target& t, const Options& o, const std::string& f
     if (![fm createDirectoryAtPath:[dir stringByAppendingPathComponent:@"data"] withIntermediateDirectories:YES attributes:nil error:nil])
         return "The folder couldn't be made: " + str(dir);
 
-    const double N = o.takeData ? 11 : 9;  // (build's steps are 1..8 of N)
+    // On a drive in one of macOS's own formats the app is made in place. On exFAT / FAT32 macOS keeps what those
+    // formats lack (links, attributes) in side files, which codesign takes for parts of the app and refuses to sign
+    // over: there the app is made on this Mac's own disk and copied to the drive when it is complete and signed
+    // (the signature is in the files themselves, and checks out on the drive).
+    const double N = (o.takeData ? 11 : 9) + (inPlace ? 0 : 3);  // (build's steps are 1..8 of N)
     NSString* tmp = [dir stringByAppendingPathComponent:@".platendoos-new.app"];
     NSString* old = [dir stringByAppendingPathComponent:@".platendoos-old.app"];
-    for (NSString* p in @[ tmp, old ])
-        if ([fm fileExistsAtPath:p]) {
-            if (!replaceable(p, t)) return str(p) + " is in the way: remove it, then try again.";
-            [fm removeItemAtPath:p error:nil];
-        }
+    [fm removeItemAtPath:tmp error:nil];  // (an app that was being made here: maybe cut off halfway)
+    if ([fm fileExistsAtPath:old]) {
+        if (!replaceable(old, t)) return str(old) + " is in the way: remove it, then try again.";
+        [fm removeItemAtPath:old error:nil];
+    }
     step("Making a portable copy in " + *made, 0.5 / N);
-    std::string e = build(t, o, step, tmp, N);
+    NSString* stage = inPlace ? nil : [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"platendoos-portable-%d", getpid()]];
+    if (stage) {
+        // (what a patcher that was killed while it made one left behind: its process is gone)
+        for (NSString* name in [fm contentsOfDirectoryAtPath:NSTemporaryDirectory() error:nil]) {
+            int pid = [name hasPrefix:@"platendoos-portable-"] ? [name substringFromIndex:20].intValue : 0;
+            if (pid > 0 && kill(pid, 0) != 0 && errno == ESRCH) [fm removeItemAtPath:[NSTemporaryDirectory() stringByAppendingPathComponent:name] error:nil];
+        }
+        [fm removeItemAtPath:stage error:nil];
+        if (![fm createDirectoryAtPath:stage withIntermediateDirectories:YES attributes:nil error:nil]) return "A folder to make the app in couldn't be made: " + str(stage);
+    }
+    std::string e = build(t, o, step, stage ? [stage stringByAppendingPathComponent:@"platendoos.app"] : tmp, N, o.slim);
+    if (e.empty() && stage) {
+        step("Copying the app to the drive (" + humanSize((double)treeSize([stage stringByAppendingPathComponent:@"platendoos.app"])) + ")", 8.2 / N);
+        e = copyApp([stage stringByAppendingPathComponent:@"platendoos.app"], tmp, [&](double done) { step("", (8.2 + 2.6 * done) / N); });
+        std::string out;
+        if (e.empty() && run(@"/usr/bin/codesign", @[ @"--verify", @"--strict", tmp ], &out) != 0) e = "The app's signature doesn't check out on the drive: " + out;
+    }
+    if (stage) [fm removeItemAtPath:stage error:nil];
     if (!e.empty()) {
         [fm removeItemAtPath:tmp error:nil];
         return e;
     }
+    const double B = inPlace ? 0 : 3;  // (the steps after the app, moved along)
     run(@"/bin/zsh", @[ @"-c", ns(kQuitScript), @"quit", app ]);  // (a copy that is running from there)
-    if (o.takeData) {  // (before the app: a library that can't be copied leaves what was there as it was)
-        e = takeData(*made, step, 8.2 / N, 10.4 / N);
-        if (!e.empty()) {
-            [fm removeItemAtPath:tmp error:nil];
-            return e;
-        }
+    // (before the app: a library that can't be copied leaves what was there as it was)
+    if (o.takeData) e = takeData(*made, o.takeLogin, step, (8.2 + B) / N, (10.4 + B) / N);
+    else if (o.takeLogin) e = takeLogin(*made, step, (8.4 + B) / N);
+    else leaveLogin(*made, step, (8.4 + B) / N), e = "";
+    if (!e.empty()) {
+        [fm removeItemAtPath:tmp error:nil];
+        return e;
     }
     step("Putting it in place", (N - 0.5) / N);
     if ([fm fileExistsAtPath:app] && rename(app.UTF8String, old.UTF8String) != 0) {
@@ -611,17 +743,32 @@ std::string makePortable(const Target& t, const Options& o, const std::string& f
         return "The app couldn't be put in place: " + why;
     }
     [fm removeItemAtPath:old error:nil];
-    NSString* note = @"This folder is a portable platendoos, made by the platendoos patcher.\n\n"
-                      "Open platendoos.app. It is rekordbox with the mods, and everything rekordbox and the mods write stays in the data "
-                      "folder here: the library, the settings, the login, the mods' config and caches. A rekordbox installed on the Mac "
-                      "keeps its own and never sees this one's. The folder can be renamed or moved.\n\n"
-                      "This file is what makes it portable: without it, platendoos.app uses the Mac's own rekordbox library and "
-                      "settings. To update the copy, make the portable copy again into this folder: the data stays.\n";
-    if (![note writeToFile:[dir stringByAppendingPathComponent:@"portable.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil])
+    if (![ns(portableNote()) writeToFile:[dir stringByAppendingPathComponent:@"portable.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil])
         return "portable.txt couldn't be written to " + *made;
+    bool loggedIn = portableLoggedIn(*made);
     step("At its first start on a Mac, macOS asks whether rekordbox may use the microphone (allow it) and may ask about files on a removable volume", 0.98);
-    step("Done: open platendoos.app in " + *made + ". At its first start rekordbox asks you to log in.", 1);
+    if (o.slim) step(std::string("This copy runs on ") + thin::cpuName(thin::hostCpu()) + " Macs only (untick \"for " + thin::cpuName(thin::hostCpu()) + " Macs only\" and make it again for any Mac)", 0.99);
+    step("Done: open platendoos.app in " + *made + (loggedIn ? "." : ". At its first start rekordbox asks you to log in."), 1);
     return "";
+}
+
+void pickRekordbox(std::function<void(const std::string&)> done) {
+    NSOpenPanel* p = [NSOpenPanel openPanel];
+    p.canChooseDirectories = YES;  // (an app is a folder; shown as one, so that one inside an unpacked installer can be reached)
+    p.canChooseFiles = NO;
+    p.treatsFilePackagesAsDirectories = YES;
+    p.allowsMultipleSelection = NO;
+    p.directoryURL = [NSURL fileURLWithPath:@"/Applications"];
+    p.message = @"Choose the rekordbox.app to make platendoos from (rekordbox 7)";
+    p.prompt = @"Use this rekordbox";
+    if ([p runModal] != NSModalResponseOK || !p.URL) return done("");
+    NSString* path = p.URL.path;
+    // (a folder inside the app, or the folder the app is in, will do too)
+    NSRange inside = [path rangeOfString:@".app/"];
+    if (inside.location != NSNotFound) path = [path substringToIndex:inside.location + 4];
+    else if (![path hasSuffix:@".app"] && [NSFileManager.defaultManager fileExistsAtPath:[path stringByAppendingPathComponent:@"rekordbox.app"]])
+        path = [path stringByAppendingPathComponent:@"rekordbox.app"];
+    done(str(path));
 }
 
 void pickFolder(std::function<void(const std::string&)> done) {
@@ -673,7 +820,7 @@ void reveal(const std::string& path) {
 
 int main(int argc, const char** argv) {
     @autoreleasepool {
-        if (argc > 1 && !strncmp(argv[1], "--", 2)) return patcher::cli(argv[1], argc > 2 ? argv[2] : "");
+        if (argc > 1 && !strncmp(argv[1], "--", 2)) return patcher::cli(std::vector<std::string>(argv + 1, argv + argc));
         NSApplication* app = NSApplication.sharedApplication;
         app.activationPolicy = NSApplicationActivationPolicyRegular;
         NSMenu* bar = [NSMenu new];

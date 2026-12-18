@@ -18,11 +18,13 @@ packages carry them (see the README).
 |---|---|---|---|
 | Beat This! | bettergrid | CPJKU, Foscarini et al., "Beat This! Accurate Beat Tracking Without DBN Postprocessing", ISMIR 2024, https://github.com/CPJKU/beat_this | MIT (below) |
 | HTDemucs v4 | betterstems | Meta, Rouard, Massa & Défossez, "Hybrid Transformers for Music Source Separation", ICASSP 2023, https://github.com/facebookresearch/demucs | MIT (below) |
-| Key CNN (madmom 0.16.1, `models/key/2018/key_cnn.pkl`) | betterkey | Korzeniowski & Widmer, "Genre-Agnostic Key Classification with Convolutional Neural Networks", ISMIR 2018, https://github.com/CPJKU/madmom | CC BY-NC-SA 4.0 |
+| OpenKeyScan 3 (`checkpoints/openkeyscan3.pt`) | betterkey | Alexander Sommer, https://github.com/rekordcloud/openkeyscan-analyzer; the network design of Korzeniowski & Widmer, "Genre-Agnostic Key Classification with Convolutional Neural Networks", ISMIR 2018 | MIT (below) |
 | Discogs-EffNet (`discogs-effnet-bsdynamic-1`) | genres | Music Technology Group, Universitat Pompeu Fabra (Essentia), Alonso-Jiménez et al., https://essentia.upf.edu/models.html | CC BY-NC-SA 4.0 |
 
 Changes made: the models are converted to Core ML (macOS) or ONNX (Windows), or their weights exported to a flat
-file (keycnn.bin), by the scripts in `tools/models/`. The networks and their weights are not otherwise changed.
+file (openkeyscan.bin, which also holds the constant-Q filters computed by librosa, ISC licence,
+https://github.com/librosa/librosa), by the scripts in `tools/models/`. The networks and their weights are not
+otherwise changed.
 
 ## Code
 
@@ -40,6 +42,30 @@ file (keycnn.bin), by the scripts in `tools/models/`. The networks and their wei
     MIT License
     
     Copyright (c) 2024 Institute of Computational Perception, JKU Linz, Austria
+    
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+    
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+    
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+
+### OpenKeyScan (MIT)
+
+    MIT License
+    
+    Copyright (c) 2025 Alexander Sommer
     
     Permission is hereby granted, free of charge, to any person obtaining a copy
     of this software and associated documentation files (the "Software"), to deal

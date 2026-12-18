@@ -20,8 +20,17 @@ clean during a set.
 
 ## What the mods do during a set
 
-- Stems wait while a track's beat grid is detected, so the grid isn't late (`betterstems_grid_first`).
-- One analysis at a time while a deck plays (`analyze_live`).
+- **FX buffers:** [audiomem](/mods/audiomem) auto-caps pinned FX buffers to 192 MB on Macs with 16 GB RAM or less
+  (`audiomem_fx_mb`), unpins idle FX rings after 30 s, and scopes swap alerts to active playing-deck pressure.
+- **No mid-set UI stalls on track updates:** [relayout](/mods/relayout) (`relayout_deck_laf`) repaints decks directly
+  instead of rebuilding their whole look-and-feel on analysis completion and database updates (avoiding 50–251 ms
+  main-thread freezes), and defers layout and theme updates on hidden panels.
+- **Faster analysis and stems:** [parallel](/mods/parallel) runs 8-way NEON waveform filters and parallel waveform
+  builders on Apple Silicon, [streamio](/mods/streamio) stream-decodes local lossless files and feeds live audio
+  chunks into Beat This!, [betterstems](/mods/betterstems) pipelines CPU STFT/iSTFT alongside GPU HTDemucs, and
+  [quickdeck](/mods/quickdeck) imports newly loaded tracks inline without the blocking 500 ms pop-up.
+- **One analysis at a time** while a deck plays (`analyze_live`), and stems wait while a track's beat grid is
+  detected (`betterstems_grid_first`).
 - The models load one at a time at launch, about 6 s in the background.
 - Nothing is written to a slow cache drive while a deck plays.
 - `betterstems_live_rest` can leave the GPU free part of the time while a deck plays (off by default).
@@ -39,12 +48,13 @@ buffer size of 256 or 512.
 rekordbox's audio runs in blocks of 2.9 ms (128 samples); a block that isn't ready in time is a gap on every deck.
 The waits were nearly always for:
 
-- rekordbox's FX history buffers (nine in ten): 654 MB written all the time, FX on or off;
+- rekordbox's FX history buffers (nine in ten): up to ~650 MB written all the time, FX on or off;
 - the playing deck's own audio, decoded at the load and read minutes later;
 - rarely used parts of the program.
 
-audiomem pins the FX buffers being written, keeps the next 20 s of every loaded deck's audio in memory, and keeps
-rekordbox's code in memory. None of the mods' own code on the audio thread can wait.
+audiomem pins active FX buffers up to `audiomem_fx_mb` (auto-capped to 192 MB on ≤16 GB Macs, unpinning idle rings
+after 30 s), keeps the next 20 s of every loaded deck's audio in memory, and keeps rekordbox's code in memory. None
+of the mods' own code on the audio thread can wait.
 :::
 
 ## The window freezes briefly at a load

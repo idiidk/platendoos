@@ -899,7 +899,14 @@ int g_source = (settings::source({"rb", &state, &onMessage, &onShown}), 0);
 
 }  // namespace
 
+#ifdef _WIN32
+RBM_MOD({.name = "prefs", .init = init, .tick = tick, .enabled = &g_on,
+         .title = "rekordbox's preferences in this window",
+         .about = "Shows rekordbox's own preferences in this window, next to the mods' settings: the same settings, set through rekordbox's own controls. rekordbox's Preferences command (Ctrl+,; its menu, the gear) opens this window too; pages it can't show open rekordbox's own dialog.",
+         .area = "about", .order = 20});
+#else
 RBM_MOD({.name = "prefs", .init = init, .tick = tick, .enabled = &g_on,
          .title = "rekordbox's preferences in this window",
          .about = "Shows rekordbox's own preferences in this window, next to the mods' settings: the same settings, set through rekordbox's own controls. rekordbox's Preferences command (⌘, its menu, the gear) opens this window too; pages it can't show open rekordbox's own dialog.",
          .area = "about", .order = 20});
+#endif

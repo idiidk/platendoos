@@ -1,10 +1,5 @@
-// spotifydl: watches the Spotify SDK's HTTPS requests, which go through rekordbox's GET callback
-// (HttpsHalHelper::getCallback, synchronous: it answers before it returns). Measuring deck loads showed where a
-// Spotify track's time goes: the SDK resolves the track (some requests then hang for a 10 s timeout, once twice
-// in a row) and downloads the file in 512 KB pieces read one after another from one connection, ~10 MB/s when the
-// CDN is quick but 0.3-1.5 s a piece when it isn't. This logs
-//  - any request that takes over a second or fails (host and path, no query: the URLs carry access tokens),
-//  - per track download: time to the first byte, total time, MB and how long the pieces kept the SDK waiting.
+// spotifydl: watches the Spotify SDK's HTTPS requests, eliminates rekordbox's O(N^2) per-chunk Ogg rescan during
+// downloads, and shortens hardcoded Spotify polling sleeps (streaming reader, search, library loaders).
 //   config: spotifydl=0 to disable
 //           spotifydl_debug=1   also log every audio piece, and the first audio answer in full
 #include "../core/rbmod.h"
@@ -12,8 +7,10 @@
 #ifdef _WIN32
 #define strcasecmp _stricmp
 #endif
+#include <atomic>
 #include <map>
 #include <mutex>
+#include <unordered_map>
 
 using namespace rbm;
 
@@ -36,11 +33,125 @@ struct Call {
     unsigned len = 0;
     bool answered = false;
 };
-struct Download { double start = 0, firstByte = 0, blocked = 0; long long bytes = 0; int pieces = 0; };
+struct Download {
+    double start = 0, firstByte = 0, blocked = 0, lastEnd = 0, gaps = 0;
+    long long bytes = 0;
+    int pieces = 0;
+    int timers = 0;
+    double timerReq = 0, timerActual = 0;
+};
+struct TimerCtx {
+    void (*cb)(void*);
+    void* arg;
+    unsigned ms;
+    double t0;
+};
 }  // namespace
 
 static std::mutex g_lock;
 static std::map<std::string, Download> g_downloads;  // by audio file id
+static std::atomic<int> g_activeDownloads{0};
+
+struct OggHeaderCache {
+    int f40 = 0;   // ov_pcm_total
+    int f68 = 0;   // sampleRate
+    int f6c = 0;   // channels (lo16) | bitsPerSample (hi16)
+    double at = 0;
+};
+static std::mutex g_oggLock;
+static std::unordered_map<std::string, OggHeaderCache> g_oggCache;
+
+static void pruneDownloadsLocked(double tNow) {
+    for (auto it = g_downloads.begin(); it != g_downloads.end();) {
+        if (tNow - it->second.lastEnd > 60.0) it = g_downloads.erase(it);
+        else ++it;
+    }
+    g_activeDownloads.store((int)g_downloads.size(), std::memory_order_relaxed);
+}
+
+// windows-optional: sp_ogg_open sp_stream_sleep sp_search_sleep sp_lib_sleep sp_lib_async_sleep
+extern "C" bool rbm_hook_sp_ogg_open(void* ogg, void* stream, const JStr* path, bool b) {
+    auto orig = RBM_ORIG(sp_ogg_open, bool (*)(void*, void*, const JStr*, bool));
+    if (!g_on || !ogg || !path || !path->text || !path->text[0]) return orig(ogg, stream, path, b);
+    std::string key = path->text;
+    {
+        std::lock_guard<std::mutex> l(g_oggLock);
+        auto it = g_oggCache.find(key);
+        if (it != g_oggCache.end() && it->second.f68 > 0 && (it->second.f6c & 0xffff) > 0) {
+            *(int*)((char*)ogg + 0x40) = it->second.f40;
+            *(int*)((char*)ogg + 0x68) = it->second.f68;
+            *(int*)((char*)ogg + 0x6c) = it->second.f6c;
+            it->second.at = now();
+            return true;
+        }
+    }
+    bool ok = orig(ogg, stream, path, b);
+    if (ok) {
+        OggHeaderCache c;
+        c.f40 = *(const int*)((const char*)ogg + 0x40);
+        c.f68 = *(const int*)((const char*)ogg + 0x68);
+        c.f6c = *(const int*)((const char*)ogg + 0x6c);
+        c.at = now();
+        if (c.f68 > 0 && (c.f6c & 0xffff) > 0) {
+            std::lock_guard<std::mutex> l(g_oggLock);
+            if (g_oggCache.size() >= 64) {
+                auto oldest = g_oggCache.begin();
+                for (auto it = g_oggCache.begin(); it != g_oggCache.end(); ++it)
+                    if (it->second.at < oldest->second.at) oldest = it;
+                g_oggCache.erase(oldest);
+            }
+            g_oggCache[key] = c;
+        }
+    }
+    return ok;
+}
+
+extern "C" void rbm_hook_sp_stream_sleep(int ms) {
+    auto orig = RBM_ORIG(sp_stream_sleep, void (*)(int));
+    orig((g_on && ms > 5) ? 5 : ms);
+}
+extern "C" void rbm_hook_sp_search_sleep(int ms) {
+    auto orig = RBM_ORIG(sp_search_sleep, void (*)(int));
+    if (g_on) return;  // unconditional 100 ms delay right before creating SpotifySearchTrackLoader
+    orig(ms);
+}
+extern "C" void rbm_hook_sp_lib_sleep(int ms) {
+    auto orig = RBM_ORIG(sp_lib_sleep, void (*)(int));
+    orig((g_on && ms > 5) ? 5 : ms);
+}
+extern "C" void rbm_hook_sp_lib_async_sleep(int ms) {
+    auto orig = RBM_ORIG(sp_lib_async_sleep, void (*)(int));
+    orig((g_on && ms > 5) ? 5 : ms);
+}
+
+static void timerDone(void* p) {
+    TimerCtx* tc = (TimerCtx*)p;
+    double actual = now() - tc->t0;
+    if (g_activeDownloads.load(std::memory_order_relaxed) > 0) {
+        std::lock_guard<std::mutex> l(g_lock);
+        for (auto& kv : g_downloads) {
+            kv.second.timers++;
+            kv.second.timerReq += tc->ms / 1000.0;
+            kv.second.timerActual += actual;
+        }
+        if (opt::debug.integer()) logf("spotifydl: timer req=%ums actual=%.1fms", tc->ms, actual * 1000.0);
+    }
+    void (*cb)(void*) = tc->cb;
+    void* arg = tc->arg;
+    delete tc;
+    if (cb) cb(arg);
+}
+
+// windows-optional: sp_timer_start
+extern "C" int rbm_hook_sp_timer_start(unsigned ms, void (*cb)(void*), void* arg, void* client) {
+    auto orig = RBM_ORIG(sp_timer_start, int (*)(unsigned, void (*)(void*), void*, void*));
+    if (!g_on || !cb || !client || g_activeDownloads.load(std::memory_order_relaxed) <= 0)
+        return orig(ms, cb, arg, client);
+    TimerCtx* tc = new TimerCtx{cb, arg, ms, now()};
+    int r = orig(ms, timerDone, tc, client);
+    if (r != 0) delete tc;
+    return r;
+}
 
 static void done(int err, int curl, const char* msg, int status, const SpHTTPHeader* hdrs, unsigned nhdrs,
                  const unsigned char* body, unsigned len, void* ctx) {
@@ -74,8 +185,14 @@ static void get(const char* url, const SpHTTPHeader* hdrs, unsigned nhdrs, unsig
 // is answered with an error at once, so the download ends instead of locking up with the logout (see spotifyfix).
 extern "C" void rbm_hook_sp_https_get(const char* url, const SpHTTPHeader* hdrs, unsigned nhdrs, unsigned timeout,
                                       GetDone cb, void* ctx, void* client) {
-    auto enter = service<bool (*)()>("spotifyfix.httpEnter");
-    auto leave = service<void (*)()>("spotifyfix.httpLeave");
+    static std::atomic<bool> looked{false};
+    static bool (*enter)() = nullptr;
+    static void (*leave)() = nullptr;
+    if (!looked.load(std::memory_order_acquire)) {
+        enter = service<bool (*)()>("spotifyfix.httpEnter");
+        leave = service<void (*)()>("spotifyfix.httpLeave");
+        looked.store(true, std::memory_order_release);
+    }
     if (enter && leave) {
         if (!enter()) {
             if (cb) cb(1, 0, "", 0, nullptr, 0, nullptr, 0, ctx);
@@ -106,22 +223,37 @@ static void get(const char* url, const SpHTTPHeader* hdrs, unsigned nhdrs, unsig
     }
     bool failed = c->err || c->status >= 400 || c->status == 0;
     if (!a || failed) {
+        if (a && failed) {
+            std::lock_guard<std::mutex> l(g_lock);
+            g_downloads.erase(id);
+            pruneDownloadsLocked(now());
+        }
         if (took > 1 || failed)
             logf("spotifydl: %s took %.1fs: status %d, error %d/%d", where(url).c_str(), took, c->status, c->err, c->curl);
     } else if (from >= 0) {
-        if (opt::debug.integer()) logf("spotifydl: %s bytes %lld-%lld: %u in %.3fs", id.c_str(), from, to, c->len, took);
+        double tEnd = now();
         std::lock_guard<std::mutex> l(g_lock);
-        if (from == 0) g_downloads[id] = Download{c->t0, c->t0 + took};
+        pruneDownloadsLocked(tEnd);
+        if (from == 0) {
+            g_downloads[id] = Download{c->t0, tEnd, 0, tEnd, 0};
+            g_activeDownloads.store((int)g_downloads.size(), std::memory_order_relaxed);
+        }
         auto it = g_downloads.find(id);
         if (it != g_downloads.end()) {
             Download& d = it->second;
+            double gap = (from > 0 && d.lastEnd > 0) ? std::max(0.0, c->t0 - d.lastEnd) : 0.0;
+            if (opt::debug.integer())
+                logf("spotifydl: %s bytes %lld-%lld: %u in %.3fs (gap %.3fs)", id.c_str(), from, to, c->len, took, gap);
             d.pieces++, d.bytes += c->len;
-            if (from > 0) d.blocked += took;
+            if (from > 0) d.blocked += took, d.gaps += gap;
+            d.lastEnd = tEnd;
             // The SDK asks for 128 KB, then 512 KB pieces, and only the rest of the file at the end.
             if (from > 0 && ((to >= 0 && to - from + 1 < 524288) || (long long)c->len < to - from + 1)) {
-                logf("spotifydl: %s downloaded %.1f MB in %.1fs (first byte after %.2fs; %d pieces kept it waiting %.1fs)",
-                     id.c_str(), d.bytes / 1e6, now() - d.start, d.firstByte - d.start, d.pieces, d.blocked);
+                logf("spotifydl: %s downloaded %.1f MB in %.1fs (first byte after %.2fs; %d pieces kept it waiting %.1fs, gaps %.2fs; %d timers req %.2fs actual %.2fs)",
+                     id.c_str(), d.bytes / 1e6, tEnd - d.start, d.firstByte - d.start, d.pieces, d.blocked, d.gaps,
+                     d.timers, d.timerReq, d.timerActual);
                 g_downloads.erase(it);
+                g_activeDownloads.store((int)g_downloads.size(), std::memory_order_relaxed);
             }
         }
     }

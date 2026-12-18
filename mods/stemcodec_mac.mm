@@ -48,63 +48,100 @@ OSStatus encFeed(AudioConverterRef, UInt32* packets, AudioBufferList* io, AudioS
     return noErr;
 }
 
+struct TlsEnc {
+    AudioConverterRef conv = nullptr;
+    int kbps = 0;
+    uint32_t prime = 0;
+    uint32_t cookieLen = 0;
+    uint8_t cookie[64] = {};
+    UInt32 maxPacket = 8192;
+    std::vector<float> il;
+    std::vector<uint8_t> buf;
+    std::vector<AudioStreamPacketDescription> pd;
+    ~TlsEnc() {
+        if (conv) AudioConverterDispose(conv);
+    }
+    void dispose() {
+        if (conv) {
+            AudioConverterDispose(conv);
+            conv = nullptr;
+        }
+        kbps = 0;
+    }
+};
+
 }  // namespace
 
 // One stereo stem (planar l, r, scaled already) as AAC packets.
 bool aacEncode(const float* l, const float* r, int samples, int kbps, AacStream& out) {
+    if (samples <= 0) return false;
     // The chunk is cut from the middle of a track, so a start from silence would spread quantisation noise over its
     // first frames. Both ends are extended with an odd reflection (continuous in level and slope), kEdge samples
     // each; the decoder drops the extension (prime = encoder delay + kEdge).
-    std::vector<float> il((size_t)(samples + 2 * kEdge) * 2, 0.f);
+    static thread_local TlsEnc tls;
+    tls.il.resize((size_t)(samples + 2 * kEdge) * 2);
     auto at = [&](int i, int c) { return c ? r[i] : l[i]; };
     for (int c = 0; c < 2; c++) {
-        for (int i = 0; i < samples; i++) il[2 * (i + kEdge) + c] = at(i, c);
+        for (int i = 0; i < samples; i++) tls.il[2 * (i + kEdge) + c] = at(i, c);
         for (int k = 1; k <= kEdge; k++) {
             int a = std::min(k, samples - 1);
-            il[2 * (kEdge - k) + c] = 2 * at(0, c) - at(a, c);
-            il[2 * (kEdge + samples - 1 + k) + c] = 2 * at(samples - 1, c) - at(samples - 1 - a, c);
+            tls.il[2 * (kEdge - k) + c] = 2 * at(0, c) - at(a, c);
+            tls.il[2 * (kEdge + samples - 1 + k) + c] = 2 * at(samples - 1, c) - at(samples - 1 - a, c);
         }
     }
-    AudioStreamBasicDescription in = pcmFormat(), dst = aacFormat();
-    AudioConverterRef c = nullptr;
-    if (AudioConverterNew(&in, &dst, &c) != noErr) return false;
-    UInt32 br = (UInt32)kbps * 1000, q = kAudioConverterQuality_Max;
-    AudioConverterSetProperty(c, kAudioConverterEncodeBitRate, sizeof br, &br);
-    AudioConverterSetProperty(c, kAudioConverterCodecQuality, sizeof q, &q);
-    AudioConverterPrimeInfo pi = {};
-    UInt32 sz = sizeof pi;
-    AudioConverterGetProperty(c, kAudioConverterPrimeInfo, &sz, &pi);
-    out.prime = pi.leadingFrames + kEdge;
-    out.cookieLen = sizeof out.cookie;
-    if (AudioConverterGetProperty(c, kAudioConverterCompressionMagicCookie, &(sz = sizeof out.cookie), out.cookie) != noErr)
-        out.cookieLen = 0;
-    else
-        out.cookieLen = sz;
-    UInt32 maxPacket = 0;
-    sz = sizeof maxPacket;
-    AudioConverterGetProperty(c, kAudioConverterPropertyMaximumOutputPacketSize, &sz, &maxPacket);
-    if (!maxPacket || maxPacket > 65535) maxPacket = 8192;
-    EncIn feed = {il.data(), (UInt32)(samples + 2 * kEdge), false};
+    if (tls.conv && tls.kbps == kbps) {
+        if (AudioConverterReset(tls.conv) != noErr) tls.dispose();
+    } else {
+        tls.dispose();
+    }
+    if (!tls.conv) {
+        AudioStreamBasicDescription in = pcmFormat(), dst = aacFormat();
+        if (AudioConverterNew(&in, &dst, &tls.conv) != noErr) return false;
+        UInt32 br = (UInt32)kbps * 1000, q = kAudioConverterQuality_Max;
+        AudioConverterSetProperty(tls.conv, kAudioConverterEncodeBitRate, sizeof br, &br);
+        AudioConverterSetProperty(tls.conv, kAudioConverterCodecQuality, sizeof q, &q);
+        AudioConverterPrimeInfo pi = {};
+        UInt32 sz = sizeof pi;
+        AudioConverterGetProperty(tls.conv, kAudioConverterPrimeInfo, &sz, &pi);
+        tls.prime = pi.leadingFrames + kEdge;
+        sz = sizeof tls.cookie;
+        if (AudioConverterGetProperty(tls.conv, kAudioConverterCompressionMagicCookie, &sz, tls.cookie) != noErr)
+            tls.cookieLen = 0;
+        else
+            tls.cookieLen = sz;
+        UInt32 maxPacket = 0;
+        sz = sizeof maxPacket;
+        AudioConverterGetProperty(tls.conv, kAudioConverterPropertyMaximumOutputPacketSize, &sz, &maxPacket);
+        tls.maxPacket = (!maxPacket || maxPacket > 65535) ? 8192 : maxPacket;
+        tls.kbps = kbps;
+    }
+    out.sizes.clear();
+    out.bytes.clear();
+    out.prime = tls.prime;
+    out.cookieLen = tls.cookieLen;
+    if (tls.cookieLen) memcpy(out.cookie, tls.cookie, tls.cookieLen);
+    EncIn feed = {tls.il.data(), (UInt32)(samples + 2 * kEdge), false};
     const UInt32 batch = 32;
-    std::vector<uint8_t> buf((size_t)batch * maxPacket);
-    std::vector<AudioStreamPacketDescription> pd(batch);
+    tls.buf.resize((size_t)batch * tls.maxPacket);
+    tls.pd.resize(batch);
     bool ok = true;
     for (;;) {
         AudioBufferList bl;
         bl.mNumberBuffers = 1;
-        bl.mBuffers[0] = {2, (UInt32)buf.size(), buf.data()};
+        bl.mBuffers[0] = {2, (UInt32)tls.buf.size(), tls.buf.data()};
         UInt32 packets = batch;
-        OSStatus st = AudioConverterFillComplexBuffer(c, encFeed, &feed, &packets, &bl, pd.data());
+        OSStatus st = AudioConverterFillComplexBuffer(tls.conv, encFeed, &feed, &packets, &bl, tls.pd.data());
         for (UInt32 p = 0; p < packets; p++) {
-            if (pd[p].mDataByteSize > 65535) ok = false;
-            out.sizes.push_back((uint16_t)pd[p].mDataByteSize);
-            const uint8_t* b = buf.data() + pd[p].mStartOffset;
-            out.bytes.insert(out.bytes.end(), b, b + pd[p].mDataByteSize);
+            if (tls.pd[p].mDataByteSize > 65535) ok = false;
+            out.sizes.push_back((uint16_t)tls.pd[p].mDataByteSize);
+            const uint8_t* b = tls.buf.data() + tls.pd[p].mStartOffset;
+            out.bytes.insert(out.bytes.end(), b, b + tls.pd[p].mDataByteSize);
         }
         if (st != noErr || packets == 0) break;
     }
-    AudioConverterDispose(c);
-    return ok && !out.sizes.empty() && (size_t)out.sizes.size() * 1024 >= (size_t)out.prime + samples;
+    bool good = ok && !out.sizes.empty() && (size_t)out.sizes.size() * 1024 >= (size_t)out.prime + samples;
+    if (!good) tls.dispose();
+    return good;
 }
 
 namespace {
@@ -123,33 +160,66 @@ OSStatus decFeed(AudioConverterRef, UInt32* packets, AudioBufferList* io, AudioS
     return noErr;
 }
 
+struct TlsDec {
+    AudioConverterRef conv = nullptr;
+    uint32_t cookieLen = 0;
+    uint8_t cookie[64] = {};
+    std::vector<AudioStreamPacketDescription> pd;
+    std::vector<float> pcm;
+    ~TlsDec() {
+        if (conv) AudioConverterDispose(conv);
+    }
+    void dispose() {
+        if (conv) {
+            AudioConverterDispose(conv);
+            conv = nullptr;
+        }
+        cookieLen = 0;
+    }
+};
+
 }  // namespace
 
 // Exactly `samples` frames of one stem, times the stem's scale, into l and r.
 bool aacDecode(const uint8_t* cookie, uint32_t cookieLen, uint32_t prime, int samples, const uint16_t* sizes,
                const uint8_t* data, size_t dataLen, int packets, float scale, float* l, float* r) {
-    std::vector<AudioStreamPacketDescription> pd(packets);
+    if (samples <= 0 || packets <= 0 || cookieLen > 64) return false;
+    static thread_local TlsDec tls;
+    tls.pd.resize((size_t)packets);
     size_t off = 0;
     for (int p = 0; p < packets; p++) {
-        pd[p] = {(SInt64)off, 0, sizes[p]};
+        tls.pd[p] = {(SInt64)off, 0, sizes[p]};
         off += sizes[p];
     }
     if (off > dataLen || (size_t)packets * 1024 < (size_t)prime + samples) return false;
-    AudioStreamBasicDescription src = aacFormat(), out = pcmFormat();
-    AudioConverterRef c = nullptr;
-    if (AudioConverterNew(&src, &out, &c) != noErr) return false;
-    if (cookieLen) AudioConverterSetProperty(c, kAudioConverterDecompressionMagicCookie, cookieLen, cookie);
+    bool cookieMatch = tls.conv && tls.cookieLen == cookieLen && (cookieLen == 0 || memcmp(tls.cookie, cookie, cookieLen) == 0);
+    if (cookieMatch) {
+        if (AudioConverterReset(tls.conv) != noErr) tls.dispose();
+    } else {
+        tls.dispose();
+    }
+    if (!tls.conv) {
+        AudioStreamBasicDescription src = aacFormat(), out = pcmFormat();
+        if (AudioConverterNew(&src, &out, &tls.conv) != noErr) return false;
+        if (cookieLen) {
+            AudioConverterSetProperty(tls.conv, kAudioConverterDecompressionMagicCookie, cookieLen, cookie);
+            memcpy(tls.cookie, cookie, cookieLen);
+        }
+        tls.cookieLen = cookieLen;
+    }
     UInt32 want = prime + samples;
-    std::vector<float> pcm((size_t)want * 2);
-    DecIn feed = {data, (UInt32)off, pd.data(), (UInt32)packets, false};
+    tls.pcm.resize((size_t)want * 2);
+    DecIn feed = {data, (UInt32)off, tls.pd.data(), (UInt32)packets, false};
     AudioBufferList bl;
     bl.mNumberBuffers = 1;
-    bl.mBuffers[0] = {2, want * 8, pcm.data()};
+    bl.mBuffers[0] = {2, want * 8, tls.pcm.data()};
     UInt32 frames = want;
-    OSStatus st = AudioConverterFillComplexBuffer(c, decFeed, &feed, &frames, &bl, nullptr);
-    AudioConverterDispose(c);
-    if ((st != noErr && st != 1) || frames < want) return false;
-    const float* p = pcm.data() + (size_t)prime * 2;
+    OSStatus st = AudioConverterFillComplexBuffer(tls.conv, decFeed, &feed, &frames, &bl, nullptr);
+    if ((st != noErr && st != 1) || frames < want) {
+        tls.dispose();
+        return false;
+    }
+    const float* p = tls.pcm.data() + (size_t)prime * 2;
     for (int i = 0; i < samples; i++) l[i] = p[2 * i] * scale, r[i] = p[2 * i + 1] * scale;
     return true;
 }

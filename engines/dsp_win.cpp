@@ -8,13 +8,35 @@
 namespace dsp {
 
 void sgemm(int m, int n, int k, const float* a, const float* b, float* c) {
-    for (int i = 0; i < m; i++) std::fill(c + (size_t)i * n, c + (size_t)(i + 1) * n, 0.f);
+    std::fill(c, c + (size_t)m * n, 0.f);
     const int KB = 256, NB = 512;
     for (int k0 = 0; k0 < k; k0 += KB) {
         int k1 = std::min(k, k0 + KB);
         for (int n0 = 0; n0 < n; n0 += NB) {
             int n1 = std::min(n, n0 + NB);
-            for (int i = 0; i < m; i++) {
+            int i = 0;
+            for (; i + 3 < m; i += 4) {
+                float* c0 = c + (size_t)i * n;
+                float* c1 = c0 + n;
+                float* c2 = c1 + n;
+                float* c3 = c2 + n;
+                const float* a0 = a + (size_t)i * k;
+                const float* a1 = a0 + k;
+                const float* a2 = a1 + k;
+                const float* a3 = a2 + k;
+                for (int p = k0; p < k1; p++) {
+                    float av0 = a0[p], av1 = a1[p], av2 = a2[p], av3 = a3[p];
+                    const float* bp = b + (size_t)p * n;
+                    for (int j = n0; j < n1; j++) {
+                        float bv = bp[j];
+                        c0[j] += av0 * bv;
+                        c1[j] += av1 * bv;
+                        c2[j] += av2 * bv;
+                        c3[j] += av3 * bv;
+                    }
+                }
+            }
+            for (; i < m; i++) {
                 float* ci = c + (size_t)i * n;
                 const float* ai = a + (size_t)i * k;
                 for (int p = k0; p < k1; p++) {

@@ -1,11 +1,13 @@
 // rbm::plat on macOS: GCD, Foundation/AppKit, mach.
 #import <Security/Security.h>
 #import <AppKit/AppKit.h>
+#include "rbmod.h"
 #include "plat.h"
 #include "portable_paths.h"
 #include <CommonCrypto/CommonDigest.h>
 #include <dlfcn.h>
 #include <libkern/OSCacheControl.h>
+#include <libproc.h>
 #include <mach/mach.h>
 #include <mach/mach_time.h>
 #include <pthread.h>
@@ -463,15 +465,42 @@ std::string untranslocated(const std::string& path) {
                                    CFSTR("Quit"), nullptr, nullptr, &answer);
     _exit(1);
 }
+bool otherAgentRunning(const std::string& bundle) {
+    int cap = proc_listallpids(nullptr, 0);
+    if (cap <= 0) return false;
+    std::vector<pid_t> pids((size_t)cap * 2);
+    int bytes = proc_listallpids(pids.data(), (int)(pids.size() * sizeof(pid_t)));
+    if (bytes <= 0) return false;
+    int n = bytes / (int)sizeof(pid_t);
+    std::string prefix = bundle + "/";
+    for (int i = 0; i < n; i++) {
+        if (pids[i] <= 0) continue;
+        char path[PROC_PIDPATHINFO_MAXSIZE] = "";
+        if (proc_pidpath(pids[i], path, sizeof path) <= 0) continue;
+        std::string p(path);
+        size_t slash = p.rfind('/');
+        std::string base = slash == std::string::npos ? p : p.substr(slash + 1);
+        if (base == "rekordboxAgent" && p.compare(0, prefix.size(), prefix) != 0) return true;
+    }
+    return false;
+}
 }  // namespace
 
 void portableStart() {
-    if (getenv("PLATENDOOS_PORTABLE")) return;  // (the second start)
     char exe[PATH_MAX], real[PATH_MAX];
     uint32_t n = sizeof exe;
     if (_NSGetExecutablePath(exe, &n) != 0 || !realpath(exe, real)) return;
     std::string app = real;  // <folder>/platendoos.app/Contents/MacOS/rekordbox
     for (int i = 0; i < 3 && app.rfind('/') != std::string::npos; i++) app.resize(app.rfind('/'));
+    if (getenv("PLATENDOOS_PORTABLE")) {  // (the second start)
+        if (otherAgentRunning(app)) {
+            rbm::logf("portable: another rekordboxAgent outside %s is already running (IPC with the portable agent may collide)", app.c_str());
+            rbm::attention::raise("portable.agent", rbm::attention::Warn,
+                                  "Another rekordboxAgent is already running on this Mac",
+                                  "Quit the other rekordbox (and rekordboxAgent in Activity Monitor) if login, cloud or streaming fails.", 0);
+        }
+        return;
+    }
     std::string folder = app.substr(0, app.rfind('/'));
     if (access((folder + "/portable.txt").c_str(), F_OK) != 0) {
         if (app.find("/AppTranslocation/") == std::string::npos) return;  // an ordinary app
@@ -487,25 +516,39 @@ void portableStart() {
     mkdir((data + "/Library").c_str(), 0755);
     // The keychain stays the Mac's: rekordboxAgent (Chromium) keeps its storage key there, and with HOME elsewhere
     // macOS would look for the login keychain in data/ and ask about a missing one. A link to the user's own,
-    // made again at every start (another Mac, another user).
+    // made again at every start (another Mac, another user). If copying on Windows turned the symlink into a
+    // regular file (e.g. a 1067-byte XSym) or left an empty directory, replace it with a real symlink.
     if (struct passwd* pw = getpwuid(getuid()); pw && pw->pw_dir) {
         std::string link = data + "/Library/Keychains", target = std::string(pw->pw_dir) + "/Library/Keychains";
         struct stat st;
-        char cur[PATH_MAX];
-        ssize_t len = readlink(link.c_str(), cur, sizeof cur - 1);
-        bool isLink = lstat(link.c_str(), &st) == 0 && S_ISLNK(st.st_mode);
-        if (isLink && (len < 0 || std::string(cur, len) != target)) unlink(link.c_str()), isLink = false;
-        if (!isLink && lstat(link.c_str(), &st) != 0) symlink(target.c_str(), link.c_str());
+        bool needLink = true;
+        if (lstat(link.c_str(), &st) == 0) {
+            if (S_ISLNK(st.st_mode)) {
+                char cur[PATH_MAX];
+                ssize_t len = readlink(link.c_str(), cur, sizeof cur - 1);
+                if (len >= 0 && std::string(cur, (size_t)len) == target) needLink = false;
+                else unlink(link.c_str());
+            } else if (S_ISREG(st.st_mode)) {
+                unlink(link.c_str());
+            } else if (S_ISDIR(st.st_mode)) {
+                if (rmdir(link.c_str()) != 0) needLink = false;  // non-empty directory: leave alone
+            } else {
+                needLink = false;
+            }
+        }
+        if (needLink) symlink(target.c_str(), link.c_str());
     }
     portable::followMove(data, portable::kMac);
-    // (rekordbox's first start on a Mac asks for an administrator: not again when this user's own rekordbox did it)
     {
         struct passwd* pw = getpwuid(getuid());
-        uuid_t host;
-        uuid_string_t hostText = "";
-        struct timespec wait = {1, 0};
-        if (gethostuuid(host, &wait) == 0) uuid_unparse(host, hostText);
-        portable::firstStart(pw && pw->pw_dir ? std::string(pw->pw_dir) + "/" + portable::kMac.settings : "", data, portable::kMac, hostText);
+        std::string computer = portable::thisComputer();
+        std::filesystem::path own = portable::ownSettings(pw && pw->pw_dir ? std::string(pw->pw_dir) + "/" + portable::kMac.settings : "");
+        // (a stick with a Windows copy too, logged in there and not here: one login for the stick)
+        portable::shareLogin(data, portable::kMac, portable::kWindows);
+        // (rekordbox's first start on a Mac asks for an administrator: not again when this user's own rekordbox did it)
+        portable::firstStart(own, data, portable::kMac, computer);
+        // (the audio device and the window's place are this Mac's: its own set, or the one of the rekordbox installed here)
+        portable::computerSettings(own, data, portable::kMac, computer);
     }
     setenv("HOME", data.c_str(), 1);
     setenv("CFFIXED_USER_HOME", data.c_str(), 1);

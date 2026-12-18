@@ -1,5 +1,24 @@
-// bettergrid: better beat grids, from "Beat This!" (engines/beatthis.h) and rekordbox's own analysis combined.
+// bettergrid: faster, tighter beat grids from "Beat This!" (engines/beatthis.h) + multi-band spectral flux refinement.
 //
+// In replace mode (bettergrid_mode=replace, the default on Apple Silicon Macs):
+//   - Beat This! runs on the GPU/Neural Engine while a zero-phase 500 fps 6-band SuperFlux transient envelope and
+//     barphase novelty bands run in parallel on the CPU.
+//   - refineGridWithFlux() locks Beat This!'s tempo and continuous logit phase onto the actual drum transients
+//     (beat-folded stacking, 16-beat segment slope regression, whole-BPM snap, parabolic sub-frame peak + leading-edge
+//     calibration, continuous downbeat voting + music-change bar verification).
+//   - rekordbox's own beat detector is skipped cleanly: BALibWrapper::Create is put into rekordbox's built-in
+//     waveform-only mode (bpmRangeMask=0, skipping BeatSensor/UnitEnvelopeMaker/UnitBeatAdjust while keeping all
+//     waveforms intact), AnalyzeJobBeatDetector's highPrecisionBeatAnalyze/legacyBeatAnalyze are replaced directly
+//     (skipping madmom::analyze and TensorFlow entirely), and tfpool skips its startup TensorFlow warm-up.
+//   - Tracks longer than 19.5 minutes, Windows builds, and slow CPU-only Intel Macs fall back to hybrid mode.
+//
+// In hybrid mode (bettergrid_mode=hybrid):
+//   - Both Beat This! and rekordbox's beat detector run and are combined: rekordbox's beat placement is kept when
+//     both agree on tempo and aren't half-beat or off-beat, while Beat This! + flux supplies tempo, octave and bars.
+// In compare mode (bettergrid_mode=compare or bettergrid_apply=0):
+//   - Both run and are logged to rekordbox-bettergrid.csv, while rekordbox's grid is kept.
+//
+// Legacy hybrid notes (kept for hybrid/compare mode):
 // Listening tests showed each is better at something else: Beat This! finds the tempo,
 // its octave and where the bar starts more reliably; rekordbox places the beats themselves more exactly (Beat This!
 // works in 20 ms steps). So when both find the same tempo, rekordbox's beats stay exactly where they are and only
@@ -62,6 +81,8 @@
 // Every analysed track is logged with both grids and appended to rekordbox-bettergrid.csv next to the log (with
 // rekordbox's own grid, for listening to them side by side). The "BT BPM" column (id 57) shows Beat This!'s BPM.
 //   config: bettergrid=0 to disable (rekordbox's analysis runs exactly as without it)
+//           bettergrid_mode=replace   replace: Beat This! + flux replaces rekordbox's beat job (macOS, fast);
+//                                     hybrid: run both and combine; compare: keep rekordbox's and log both
 //           bettergrid_apply=0   compare only: log both grids, keep rekordbox's
 //           bettergrid_min_fit=0.6   Beat This!'s fit below which rekordbox's grid is kept
 //           bettergrid_halfbeat=1   rekordbox's beats half a beat off the beat: 1 moved when Beat This!'s beats and the kick band (its onsets, or its level clearly higher between) both say so, 2 when Beat This!'s beats alone say so, 0 never
@@ -89,11 +110,13 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <filesystem>
 #include <future>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -104,12 +127,17 @@ using namespace rbm;
 
 // Its settings (core/settings.h): what the settings window and the config file's list show of them.
 namespace opt {
-const Setting apply{"bettergrid_apply", true, {.label = "Use the better grids", .help = "Off: both grids are only compared in the log, and rekordbox's is kept."}};
-const Setting bars{"bettergrid_bars", true, {.label = "Let the music decide where the bar starts", .help = "When rekordbox and Beat This! disagree: the 1 goes on the beat where the track changes."}};
+#ifdef _WIN32
+const Setting mode{"bettergrid_mode", "hybrid", {.label = "Beat detection", .help = "Beat This! skips rekordbox's beat detector on macOS; hybrid runs both and combines them.", .choices = {{"replace", "Beat This! (skip rekordbox)"}, {"hybrid", "Combine with rekordbox"}, {"compare", "Compare only (keep rekordbox's)"}}}};
+#else
+const Setting mode{"bettergrid_mode", "replace", {.label = "Beat detection", .help = "Beat This! skips rekordbox's beat detector (faster and tighter on kicks and snares); hybrid runs both and combines them.", .choices = {{"replace", "Beat This! (skip rekordbox)"}, {"hybrid", "Combine with rekordbox"}, {"compare", "Compare only (keep rekordbox's)"}}}};
+#endif
+const Setting apply{"bettergrid_apply", true, {.label = "Use the better grids", .help = "Off: both grids are only compared in the log, and rekordbox's is kept.", .advanced = true}};
+const Setting bars{"bettergrid_bars", true, {.label = "Let the music decide where the bar starts", .help = "The 1 goes on the beat where the track changes."}};
 const Setting genre{"bettergrid_genre", true, {.label = "Let the genre pick between half and double tempo", .help = "A drum & bass track at 87 becomes 174."}};
-const Setting halfbeat{"bettergrid_halfbeat", 1, {.label = "Move grids that sit on the off-beats"}};
-const Setting offbeat{"bettergrid_offbeat", true, {.label = "Fix grids that sit on a hi-hat or a clap"}};
-const Setting kick{"bettergrid_kick", true, {.label = "Move the grid onto the kicks", .help = "When the kick sits a steady 50 ms or more off the grid over the whole track."}};
+const Setting halfbeat{"bettergrid_halfbeat", 1, {.label = "Move grids that sit on the off-beats", .advanced = true}};
+const Setting offbeat{"bettergrid_offbeat", true, {.label = "Fix grids that sit on a hi-hat or a clap", .advanced = true}};
+const Setting kick{"bettergrid_kick", true, {.label = "Move the grid onto the kicks", .help = "When the kick sits a steady 50 ms or more off the grid over the whole track.", .advanced = true}};
 const Setting title{"bettergrid_title", "BT BPM", {.label = "Title of the Beat This! BPM column"}};
 const Setting minFit{"bettergrid_min_fit", 0.6, {.label = "Trust Beat This! from this fit on", .min = 0, .max = 1, .step = 0.05, .advanced = true}};
 // (Beat This! on the CPU is several times slower than Core ML on Apple Silicon: more patience on Windows and Intel Macs)
@@ -138,9 +166,13 @@ struct Combined {
     bool ok = false;                // Beat This! found a grid
     bool use = false;               // and it's sure enough to replace rekordbox's
     beatthis::Grid bt;
+    beatthis::FluxGrid fg;          // multi-band spectral flux refined grid
+    std::shared_ptr<const beatthis::Result> btRes;
+    std::shared_ptr<const beatthis::MultiBandFlux> flux;
     double btDownbeat = NAN;        // s
     double first = 0, bpm = 0, downbeat = NAN;  // the combined grid
     double duration = 0;            // s
+    int rate = 0;                   // Hz
     int clearBeats = 0;
     double shiftMs = 0, took = 0;
     double wholeFrom = 0;           // the fitted tempo when it was rounded to a whole BPM
@@ -199,10 +231,24 @@ struct KickLine {
     double share = 0, strength = 0; // the share of the beats with their kick on the line, and how clear those kicks are
 };
 
+// Streaming audio queue fed during audio+waveform so Beat This! runs chunk-by-chunk on the GPU while
+// waveforms are still being built (and can push an early provisional grid to a live deck after 60 s).
+struct StreamState {
+    int rate = 0;
+    int totalFrames = 0;
+    std::mutex mu;
+    std::condition_variable cv;
+    std::vector<float> pending;
+    bool eof = false;
+};
+
 // One analysis' grid being worked out next to rekordbox's beat job.
 struct Job {
     std::string uri;
     std::shared_future<Combined> result;
+    std::shared_ptr<StreamState> stream;
+    double createdAt = 0;
+    bool fromEarlyPcm = false;        // started from early deck-PCM capture during download (before CBeatAnalyzeThread)
     std::atomic<bool> closed{false};  // no early grid any more: the analysis has its result, was cancelled or is gone
     std::atomic<bool> abandoned{false};  // nobody will take the result any more: the worker need not work it out
     std::mutex showing;               // held while the early grid is handed to quickdeck
@@ -216,9 +262,16 @@ struct Applied { std::string uri; std::vector<char> beats, rbBars; double at = 0
 struct State {
     std::mutex lock;
     std::map<const void*, std::shared_ptr<Job>> jobs;
+    std::map<std::string, std::shared_ptr<Job>> uriJobs;  // early deck-download jobs waiting to be adopted by a thread
     std::map<const void*, Applied> applied;
+    std::map<const void*, const void*> infoThread;  // AnalyzeJobBeatDetector specialInfo -> CBeatAnalyzeThread*
+    std::set<const void*> skippedBa;                // BALibWrapper* whose beat DSP was skipped in an_baCreate
 };
 }  // namespace
+
+static std::atomic<int> g_deckGridActive{0};  // active deck-track Beat This! jobs (betterstems yields GPU while > 0)
+static bool gridBusy() { return g_on && g_deckGridActive.load(std::memory_order_relaxed) > 0; }
+RBM_PROVIDE("bettergrid", "bettergrid.busy", gridBusy, &g_on);
 
 static State& state() {
     static State* s = new State;
@@ -226,7 +279,24 @@ static State& state() {
 }
 static const double kAppliedFor = 900;  // s an applied grid stays valid for its analysis' later hooks
 
-static bool applying() { return opt::apply.integer() != 0; }
+static std::atomic<int> g_model{0};  // 1 loaded, -1 failed, 0 not tried yet (or loading)
+static beatthis::Model& model();
+
+static bool applying() { return opt::apply.integer() != 0 && opt::mode.text() != "compare"; }
+// Replace rekordbox's beat job (skipping madmom::analyze and BALibWrapper's beat DSP) when mode=replace on macOS
+// and Beat This! is available and fast. Windows / slow CPU-only machines stay in hybrid mode.
+static bool replaces() {
+#ifdef _WIN32
+    return false;
+#else
+    if (!g_on || !applying() || opt::mode.text() != "replace" || g_model < 0) return false;
+#if RBM_MAC_X86
+    if (!opt::slow.integer() && (g_model <= 0 || model().slow())) return false;
+#endif
+    return true;
+#endif
+}
+RBM_PROVIDE("bettergrid", "bettergrid.replaces", replaces, &g_on);
 
 // An entry of rekordbox's beat array.
 static size_t beatSize() { return (size_t)S_beatInfo; }
@@ -249,7 +319,6 @@ static BeatArray view(std::vector<char>& beats) {
     return BeatArray{beats.data(), n, n};
 }
 
-static std::atomic<int> g_model{0};  // 1 loaded, -1 failed, 0 not tried yet (or loading)
 static beatthis::Model& model() {
     static beatthis::Model& m = *new beatthis::Model;  // never destroyed: a worker may still run when rekordbox quits
     static std::once_flag once;
@@ -271,131 +340,88 @@ static beatthis::Model& model() {
     return m;
 }
 
-// Onset strength per millisecond (index i = the ms starting at i ms): how sharply the energy rises, mostly in the
-// kick drum's band (< 150 Hz), partly over the whole spectrum. kick: the kick band's alone, smoothed over 5 ms.
-// level: the kick band's RMS per ms.
-// The low-pass runs block by block (its state carried over), so no second and third copy of the track is held.
-static std::vector<float> onsets(const std::vector<float>& x, double rate, std::vector<float>* kick, std::vector<float>* level = nullptr) {
-    size_t n = x.size();
-    double w = 2 * M_PI * 150 / rate, alpha = sin(w) / (2 * 0.7071), a0 = 1 + alpha;
-    float co[5] = {(float)((1 - cos(w)) / 2 / a0), (float)((1 - cos(w)) / a0), (float)((1 - cos(w)) / 2 / a0),
-                   (float)(-2 * cos(w) / a0), (float)((1 - alpha) / a0)};  // 2nd-order Butterworth low-pass
-    size_t frames = (size_t)(n / rate * 1000);
-    auto edge = [&](size_t i) { return std::min(n, (size_t)(i * rate / 1000)); };  // first sample of ms i
-    std::vector<float> eLow(frames), eAll(frames);
-    if (level) level->assign(frames, 0.f);
-    const size_t kBlock = 4096;  // ms filtered at a time
-    std::vector<float> in, low;
-    float sIn[2] = {0, 0}, sLow[2] = {0, 0};  // the filter's state: the last two samples in and out
-    for (size_t f0 = 0; f0 < frames; f0 += kBlock) {
-        size_t f1 = std::min(frames, f0 + kBlock), a = edge(f0), m = edge(f1) - a;
-        in.assign(m + 2, 0.f), low.assign(m + 2, 0.f);
-        in[0] = sIn[0], in[1] = sIn[1], low[0] = sLow[0], low[1] = sLow[1];
-        std::copy(x.begin() + a, x.begin() + a + m, in.begin() + 2);
-        if (m) dsp::biquad(in.data(), co, low.data(), m);
-        for (size_t i = f0; i < f1; i++) {
-            size_t p = edge(i) - a, q = edge(i + 1) - a;
-            float e = dsp::sumSquares(in.data() + 2 + p, q - p), f = dsp::sumSquares(low.data() + 2 + p, q - p);
-            eAll[i] = logf(1 + 100 * e), eLow[i] = logf(1 + 100 * f);
-            if (level && q > p) (*level)[i] = sqrtf(f / (float)(q - p));
+struct CpuDsp {
+    std::shared_ptr<beatthis::MultiBandFlux> flux;
+    std::shared_ptr<const barphase::Bands> bands;
+    double bandsMs = 0;
+};
+
+static Combined finishCombined(const std::string& uri, int rate, const std::vector<float>* mono,
+                               beatthis::Result r, const CpuDsp& dsp, double t0, const std::atomic<bool>& gone,
+                               const std::string* preGenre = nullptr, double preGenreTook = 0) {
+    Combined c;
+    if (!mono || rate <= 0 || mono->empty()) return c;
+    c.duration = (double)mono->size() / rate;
+    c.rate = rate;
+    c.bt = beatthis::fitGrid(r);
+    if (!c.bt.ok || !(c.bt.bpm > 0) || !std::isfinite(c.bt.bpm) || !std::isfinite(c.bt.firstBeat)) {
+        logf("bettergrid: no grid for %s (%zu beats)", uri.c_str(), r.beats.size());
+        return c;
+    }
+    c.ok = true;
+    c.beats = r.beats;
+    std::sort(c.beats.begin(), c.beats.end());
+    c.btRes = std::make_shared<beatthis::Result>(std::move(r));
+    c.flux = dsp.flux;
+    c.bands = dsp.bands;
+    c.bandsMs = dsp.bandsMs;
+    c.btDownbeat = c.bt.firstBeat + 60 / c.bt.bpm * c.bt.downbeatIndex;
+    c.use = c.bt.confidence >= opt::minFit.number();
+
+    // Refine tempo, millisecond transient phase, and continuous downbeat votes with multi-band spectral flux.
+    double seedBpm = c.bt.bpmExact > 0 ? c.bt.bpmExact : c.bt.bpm;
+    c.fg = beatthis::refineGridWithFlux(*c.btRes, *c.flux, seedBpm, c.duration);
+    if (c.fg.ok) {
+        c.bpm = c.fg.bpm;
+        c.first = c.fg.firstBeat;
+        c.wholeFrom = c.fg.wholeFrom;
+        c.shiftMs = c.fg.shiftMs;
+        c.clearBeats = c.fg.clearSegments;
+        c.onsetFit = c.fg.onsetFit;
+        double period = 60.0 / c.bpm;
+        c.downbeat = c.first + c.fg.downbeatIndex * period;
+        c.btDownbeat = c.downbeat;
+    } else {
+        c.bpm = c.bt.bpm;
+        c.first = c.bt.firstBeat;
+        c.downbeat = c.btDownbeat;
+    }
+
+    // 1 ms kick onset & level arrays (upsampled from 500 fps flux) for kickStartBar and hybrid-mode checks.
+    // Skipped in replace mode (unused by replaceBeatJob / refineDownbeatWithMusic; > 19.5 min tracks fall back to hybrid).
+    if ((!replaces() || c.duration > 19.5 * 60.0) && c.flux && c.flux->frames > 0) {
+        size_t nMs = (size_t)c.flux->frames * 2;
+        auto kick = std::make_shared<std::vector<float>>(nMs);
+        auto level = std::make_shared<std::vector<float>>(nMs);
+        for (int f = 0; f < c.flux->frames; f++) {
+            float kv = c.flux->kick[(size_t)f], lv = c.flux->level[(size_t)f];
+            (*kick)[(size_t)f * 2] = (*kick)[(size_t)f * 2 + 1] = kv;
+            (*level)[(size_t)f * 2] = (*level)[(size_t)f * 2 + 1] = lv;
         }
-        sIn[0] = in[m], sIn[1] = in[m + 1], sLow[0] = low[m], sLow[1] = low[m + 1];
+        c.kick = std::move(kick);
+        c.level = std::move(level);
     }
-    std::vector<float> oLow(frames, 0.f), oAll(frames, 0.f);
-    double sLowSum = 0, sAllSum = 0;
-    for (size_t i = 4; i < frames; i++) {
-        oLow[i] = std::max(0.f, eLow[i] - eLow[i - 4]), oAll[i] = std::max(0.f, eAll[i] - eAll[i - 4]);
-        sLowSum += oLow[i], sAllSum += oAll[i];
+
+    // The genre, for the tempo's octave. When no genre is known yet the genres mod runs its style model on this audio
+    // and keeps the result. Callers that already ran genres.forTrack concurrently on the ANE pass preGenre to avoid waiting.
+    if (preGenre && !preGenre->empty()) {
+        c.genre = *preGenre;
+        c.genreTook = preGenreTook;
+    } else if (!preGenre && applying() && opt::genre.integer() && !gone) {
+        using ForTrack = bool (*)(const char* uri, const std::vector<float>* mono, int rate, std::string* genre);
+        if (auto forTrack = service<ForTrack>("genres.forTrack")) {
+            double g0 = now();
+            std::string genre;
+            if (forTrack(uri.c_str(), mono, rate, &genre)) c.genre = genre;
+            c.genreTook = now() - g0;
+        }
     }
-    float mLow = frames ? (float)std::max(1e-9, sLowSum / frames) : 1.f, mAll = frames ? (float)std::max(1e-9, sAllSum / frames) : 1.f;
-    std::vector<float> o(frames);
-    for (size_t i = 0; i < frames; i++) o[i] = 0.6f * oLow[i] / mLow + 0.4f * oAll[i] / mAll;
-    if (kick) {
-        kick->assign(frames, 0.f);
-        for (size_t i = 2; i + 2 < frames; i++) (*kick)[i] = (oLow[i - 2] + oLow[i - 1] + oLow[i] + oLow[i + 1] + oLow[i + 2]) / (5 * mLow);
-    }
-    return o;
+    c.took = now() - t0;
+    return c;
 }
 
-// How well a line through the onsets' offsets (ds at times ts) with slope b fits: its intercept (a median, then the
-// mean of the offsets within 10 ms of it) and the mean distance of the offsets from it, each capped at 20 ms.
-static double lineFit(const std::vector<double>& ts, const std::vector<double>& ds, double b, double* a) {
-    *a = 0;
-    if (ts.empty()) return 0;
-    std::vector<double> r(ts.size());
-    for (size_t i = 0; i < ts.size(); i++) r[i] = ds[i] - b * ts[i];
-    std::vector<double> s = r;
-    std::nth_element(s.begin(), s.begin() + s.size() / 2, s.end());
-    *a = s[s.size() / 2];
-    for (int it = 0; it < 2; it++) {
-        double sum = 0, n = 0;
-        for (double x : r)
-            if (fabs(x - *a) < 0.010) sum += x, n++;
-        if (n) *a = sum / n;
-    }
-    double m = 0;
-    for (double x : r) m += std::min(fabs(x - *a), 0.020);
-    return m / r.size();
-}
-
-// Beat This!'s grid moved onto the audio's onsets (see the top).
-static void placeOnOnsets(Combined& c, const std::vector<float>& o) {
-    double period = 60 / c.bt.bpm;
-    c.first = c.bt.firstBeat, c.bpm = c.bt.bpm;
-    if (!(period > 0.05) || !std::isfinite(period) || !std::isfinite(c.first)) return;
-    std::vector<float> sm(o.size(), 0.f);
-    for (size_t i = 2; i + 2 < o.size(); i++) sm[i] = (o[i - 2] + o[i - 1] + o[i] + o[i + 1] + o[i + 2]) / 5;
-    std::vector<float> sorted = sm;
-    std::nth_element(sorted.begin(), sorted.begin() + sorted.size() / 2, sorted.end());
-    float level = sorted.empty() ? 0 : sorted[sorted.size() / 2];
-    std::vector<double> ts, ds;
-    for (long k = (long)ceil(-c.bt.firstBeat / period);; k++) {
-        long m = lround((c.bt.firstBeat + k * period) * 1000);
-        if (m + 40 >= (long)sm.size()) break;
-        if (m < 40) continue;
-        long j = m - 40;
-        for (long i = m - 40; i <= m + 40; i++)
-            if (sm[i] > sm[j]) j = i;
-        if (sm[j] > 3 * level) ts.push_back(m / 1000.0), ds.push_back((j - m) / 1000.0);
-    }
-    c.clearBeats = (int)ts.size();
-    if (ts.size() < 32) return;  // too few clear onsets: Beat This!'s grid as it is
-    std::vector<double> d = ds;
-    std::nth_element(d.begin(), d.begin() + d.size() / 2, d.end());
-    double a = d[d.size() / 2], b = 0;
-    for (double tol : {0.015, 0.008}) {  // robust line: keep offsets near it, least squares, twice
-        double n = 0, mt = 0, md = 0;
-        for (size_t i = 0; i < ts.size(); i++)
-            if (fabs(ds[i] - (a + b * ts[i])) < tol) n++, mt += ts[i], md += ds[i];
-        if (n < 16) break;
-        mt /= n, md /= n;
-        double sxx = 0, sxy = 0;
-        for (size_t i = 0; i < ts.size(); i++)
-            if (fabs(ds[i] - (a + b * ts[i])) < tol) sxx += (ts[i] - mt) * (ts[i] - mt), sxy += (ts[i] - mt) * (ds[i] - md);
-        b = sxx > 0 ? std::max(-0.003, std::min(0.003, sxy / sxx)) : 0;
-        a = md - b * mt;
-    }
-    // A whole BPM when it fits about as well: most music is made at one, and 127.99 looks wrong. Kept when it fits
-    // the onsets as well (mean distance at most 0.5 ms more) or drifts at most 12 ms from the fitted tempo at the
-    // ends of the track. Tested on 100 tracks: only the truly fractional ones (125.70, 127.98, 174.98) stay.
-    double fitted = 60 / (period * (1 + b)), whole = round(fitted);
-    if (fabs(fitted - whole) >= 0.005 && fabs(fitted - whole) < 0.1) {
-        double bw = 60 / whole / period - 1, af, aw;
-        double mf = lineFit(ts, ds, b, &af), mw = lineFit(ts, ds, bw, &aw);
-        double drift = fabs(bw - b) * (ts.back() - ts.front()) / 2;
-        if (mw <= mf + 0.0005 || drift <= 0.012) b = bw, a = aw, c.wholeFrom = fitted;
-    }
-    period *= 1 + b;
-    c.first = c.bt.firstBeat * (1 + b) + a;
-    c.first -= floor(c.first / period) * period;
-    c.bpm = 60 / period;
-    c.shiftMs = a * 1000;
-    c.onsetFit = true;
-}
-
-// Worker thread: Beat This! and the combination for one track. gone: the analysis stopped waiting for it (its wait
-// ran out, it was cancelled or went on to another track): a worker that hasn't started decoding or the model yet
-// leaves it then, or a batch on a slow machine queues up workers that each decode a whole track for nothing.
+// Worker thread: Beat This! (GPU) + multi-band spectral flux/bands (CPU) + genre style model (ANE) all in parallel!
+// gone: the analysis stopped waiting for it (its wait ran out, it was cancelled or went on to another track).
 static Combined combine(const std::string& uri, const std::atomic<bool>& gone) {
     Combined c;
     double t0 = now();
@@ -405,49 +431,41 @@ static Combined combine(const std::string& uri, const std::atomic<bool>& gone) {
     auto mono = analysisAudio(uri, &rate);
     if (!mono || rate <= 0 || mono->size() < (size_t)rate * 2) return c;
     if (gone) return c;
-    c.duration = (double)mono->size() / rate;
-    beatthis::Result r = model().analyze(mono->data(), mono->size(), rate);
-    c.bt = beatthis::fitGrid(r);
-    if (!c.bt.ok || !(c.bt.bpm > 0) || !std::isfinite(c.bt.bpm) || !std::isfinite(c.bt.firstBeat)) {
-        logf("bettergrid: no grid for %s (%zu beats)", uri.c_str(), r.beats.size());
-        return c;
-    }
-    c.ok = true;
-    c.beats = std::move(r.beats);
-    std::sort(c.beats.begin(), c.beats.end());
-    c.btDownbeat = c.bt.firstBeat + 60 / c.bt.bpm * c.bt.downbeatIndex;
-    c.use = c.bt.confidence >= opt::minFit.number();
-    if (c.use) {
-        auto kick = std::make_shared<std::vector<float>>(), level = std::make_shared<std::vector<float>>();
-        placeOnOnsets(c, onsets(*mono, rate, kick.get(), level.get()));
-        c.kick = kick, c.level = level;
-        if (opt::bars.integer()) {
+
+    bool needBars = opt::bars.integer() != 0;
+    auto cpuFuture = std::async(std::launch::async, [mono, rate, needBars]() -> CpuDsp {
+        CpuDsp d;
+        d.flux = std::make_shared<beatthis::MultiBandFlux>(beatthis::computeFlux(mono->data(), mono->size(), rate));
+        if (needBars) {
             double b0 = now();
-            c.bands = std::make_shared<const barphase::Bands>(barphase::bands(mono->data(), mono->size(), rate));
-            c.bandsMs = (now() - b0) * 1000;
+            d.bands = std::make_shared<const barphase::Bands>(barphase::bands(mono->data(), mono->size(), rate));
+            d.bandsMs = (now() - b0) * 1000;
         }
-        double period = 60 / c.bpm;
-        c.downbeat = c.first + round((c.btDownbeat - c.first) / period) * period;
-    }
-    // The genre, for the tempo's octave. On this worker, next to rekordbox's beat job: when no genre is known yet the
-    // genres mod runs its style model on this audio and keeps the result. Also for a grid that can't be used: this
-    // is the only audio the genres mod gets of a Spotify track during its analysis (its Genre first).
-    if (applying() && opt::genre.integer() && !gone) {
-        using ForTrack = bool (*)(const char* uri, const std::vector<float>* mono, int rate, std::string* genre);
-        if (auto forTrack = service<ForTrack>("genres.forTrack")) {
+        return d;
+    });
+    struct GenreRes { std::string genre; double took = 0; };
+    using ForTrack = bool (*)(const char* uri, const std::vector<float>* mono, int rate, std::string* genre);
+    auto forTrack = (applying() && opt::genre.integer()) ? service<ForTrack>("genres.forTrack") : nullptr;
+    std::future<GenreRes> genreFuture;
+    if (forTrack) {
+        genreFuture = std::async(std::launch::async, [forTrack, uri, mono, rate]() -> GenreRes {
+            GenreRes gr;
             double g0 = now();
-            std::string genre;
-            if (forTrack(uri.c_str(), mono.get(), rate, &genre)) c.genre = genre;
-            c.genreTook = now() - g0;
-        }
+            forTrack(uri.c_str(), mono.get(), rate, &gr.genre);
+            gr.took = now() - g0;
+            return gr;
+        });
     }
-    c.took = now() - t0;
-    return c;
+
+    beatthis::Result r = model().analyze(mono->data(), mono->size(), rate);
+    CpuDsp dsp = cpuFuture.get();
+    GenreRes gr = genreFuture.valid() ? genreFuture.get() : GenreRes{};
+    return finishCombined(uri, rate, mono.get(), std::move(r), dsp, t0, gone,
+                          forTrack ? &gr.genre : nullptr, gr.took);
 }
 
-// Beat This!'s grid at twice or half its tempo (the octave the genre picked). Twice: a beat between each two. Half:
-// every other beat, those on the downbeats (Beat This!'s downbeats are the bars' starts at either tempo, so they stay
-// downbeats). Its own beats (for halfBeatOff) the same way.
+// Beat This!'s grid at twice or half its tempo (the octave the genre picked). Re-runs multi-band flux refinement
+// at the new octave when available so phase and continuous downbeat votes stay locked to the audio transients.
 static Combined atTempo(const Combined& c, double factor) {
     Combined o = c;
     if (!(factor == 2 || factor == 0.5) || !(c.bpm > 0) || !(c.bt.bpm > 0)) return o;
@@ -459,8 +477,23 @@ static Combined atTempo(const Combined& c, double factor) {
     double bp = 60 / c.bt.bpm, bq = bp / factor;
     double bAnchor = std::isfinite(c.btDownbeat) ? c.btDownbeat : c.bt.firstBeat;
     o.bt.bpm = c.bt.bpm * factor;
+    o.bt.bpmExact = (c.bt.bpmExact > 0 ? c.bt.bpmExact : c.bt.bpm) * factor;
     o.bt.firstBeat = bAnchor - floor(bAnchor / bq) * bq;
     o.bt.downbeatIndex = (int)(lround((bAnchor - o.bt.firstBeat) / bq) % 4);
+    if (c.btRes && c.flux && c.flux->frames > 0) {
+        beatthis::FluxGrid fg = beatthis::refineGridWithFlux(*c.btRes, *c.flux, o.bt.bpmExact, c.duration);
+        if (fg.ok) {
+            o.fg = fg;
+            o.bpm = fg.bpm;
+            o.first = fg.firstBeat;
+            o.wholeFrom = fg.wholeFrom;
+            o.shiftMs = fg.shiftMs;
+            o.clearBeats = fg.clearSegments;
+            o.onsetFit = fg.onsetFit;
+            o.downbeat = o.first + fg.downbeatIndex * (60.0 / o.bpm);
+            o.btDownbeat = o.downbeat;
+        }
+    }
     o.beats.clear();
     if (factor == 2) {
         for (size_t i = 0; i < c.beats.size(); i++) {
@@ -503,6 +536,10 @@ static void close(const std::shared_ptr<Job>& job) {
 static void abandon(const std::shared_ptr<Job>& job) {
     if (!job) return;
     job->abandoned = true;
+    if (job->stream) {
+        { std::lock_guard<std::mutex> lk(job->stream->mu); job->stream->eof = true; }
+        job->stream->cv.notify_all();
+    }
     close(job);
 }
 static std::shared_ptr<Job> jobOf(const void* thread, bool take) {
@@ -539,9 +576,10 @@ static bool writeGrid(BeatArray& a, const Combined& c);
 static void bpmAnalysisEnds(const void* thread);
 
 // quickdeck shows a grid on the deck as soon as there is one: Beat This!'s, while rekordbox's beat job still runs (when
-// Beat This! is sure enough to be used at all). rekordbox's beat job then decides the final grid, as before.
+// Beat This! is sure enough to be used at all). In replace mode the real beat job finishes with Beat This!'s grid right
+// away, so no intermediate early grid is needed.
 static void showEarly(const void* thread, const std::string& uri, const Combined& c) {
-    if (!g_on || !c.use || !applying()) return;
+    if (!g_on || !c.use || !applying() || replaces()) return;
     auto show = service<void (*)(const void*, const char*, const void*, const char*)>("quickdeck.earlyGrid");
     if (!show) return;
     // At the genre's octave already (rekordbox's tempo isn't known yet: Beat This!'s doubled or halved only).
@@ -554,15 +592,369 @@ static void showEarly(const void* thread, const std::string& uri, const Combined
     free(a.data);
 }
 
-// Service "bettergrid.prefetch" (called by core's beat job hook, on the analysis thread): the grid is worked out
-// next to rekordbox's beat job. Returns at once: the model, the audio and Beat This! are the worker's.
-static void gridPrefetch(const void* thread) {
+static bool isTrackOnDeck(const std::string& uri) {
+    for (int ch = 0; ch < deckCount(); ch++)
+        if (deckPath(ch) == uri) return true;
+    return false;
+}
+
+// Launches the streaming Beat This! worker for `job`. At EOF, runs GPU tail chunk, CPU flux/bands, and ANE genre
+// model all concurrently so the final grid is ready with minimal (or zero) wait after audio+waveform.
+static void launchStreamWorker(const std::shared_ptr<Job>& job, const std::shared_ptr<StreamState>& st,
+                               const std::shared_ptr<std::promise<Combined>>& p, const void* thread, bool onDeck) {
+    std::thread([job, st, p, thread, onDeck] {
+        struct BusyGuard {
+            bool active;
+            BusyGuard(bool a) : active(a) { if (active) g_deckGridActive.fetch_add(1, std::memory_order_relaxed); }
+            ~BusyGuard() { if (active) g_deckGridActive.fetch_sub(1, std::memory_order_relaxed); }
+        } busy(onDeck);
+        Combined c;
+        double t0 = now();
+        try {
+            if (model().loaded() && !job->abandoned) {
+                beatthis::StreamSession ss(model(), st->rate);
+                struct GenreRes { std::string genre; double took = 0; };
+                using ForTrack = bool (*)(const char* uri, const std::vector<float>* mono, int rate, std::string* genre);
+                auto forTrack = (applying() && opt::genre.integer()) ? service<ForTrack>("genres.forTrack") : nullptr;
+                std::future<GenreRes> genreFuture;
+                // Trigger ANE genre classification early during download once enough musical audio has streamed
+                // (at least 60 s and ~65% of track, capped at 105 s), hiding its ~0.2 s completely behind the download!
+                size_t earlyGenreAt = (size_t)st->rate * 105;
+                if (st->totalFrames > 0)
+                    earlyGenreAt = std::min(earlyGenreAt, (size_t)(st->totalFrames * 0.65));
+                if (earlyGenreAt < (size_t)st->rate * 60) earlyGenreAt = (size_t)st->rate * 60;
+                for (;;) {
+                    std::vector<float> chunk;
+                    bool isEof = false;
+                    {
+                        std::unique_lock<std::mutex> lk(st->mu);
+                        st->cv.wait(lk, [&] { return !st->pending.empty() || st->eof || job->abandoned; });
+                        if (job->abandoned) break;
+                        chunk.swap(st->pending);
+                        isEof = st->eof;
+                    }
+                    if (!chunk.empty()) {
+                        ss.pushAudio(chunk.data(), chunk.size());
+                        if (job->fromEarlyPcm && forTrack && !genreFuture.valid() && ss.samples() >= earlyGenreAt) {
+                            auto snap = std::make_shared<std::vector<float>>(ss.audio());
+                            std::string uriCopy = job->uri;
+                            int gRate = st->rate;
+                            genreFuture = std::async(std::launch::async, [forTrack, uriCopy, snap, gRate]() -> GenreRes {
+                                GenreRes gr;
+                                double g0 = now();
+                                forTrack(uriCopy.c_str(), snap.get(), gRate, &gr.genre);
+                                gr.took = now() - g0;
+                                return gr;
+                            });
+                        }
+                    }
+                    if (isEof) {
+                        std::lock_guard<std::mutex> lk(st->mu);
+                        if (st->pending.empty()) break;
+                    }
+                }
+                bool completeAudio = !job->fromEarlyPcm || st->totalFrames <= 0 ||
+                                     ss.samples() + 8192 >= (size_t)st->totalFrames;
+                if (!job->abandoned && !completeAudio) {
+                    logf("bettergrid: early stream incomplete (%zu/%d frames) for %s, falling back",
+                         ss.samples(), st->totalFrames, job->uri.c_str());
+                } else if (!job->abandoned && ss.samples() >= (size_t)st->rate * 2) {
+                    const std::vector<float>& audioVec = ss.audio();
+                    const float* aPtr = audioVec.data();
+                    size_t aLen = audioVec.size();
+                    int aRate = st->rate;
+                    // When streamio is active it publishes LivePcm / pass audio directly on demand; avoid a duplicate 50 MB copy here.
+                    if (job->fromEarlyPcm && provided("betterkey.keyJob") && !provided("streamio.passAudio")) {
+                        auto sharedMono = std::make_shared<std::vector<float>>(audioVec);
+                        analysisAudioPublish(job->uri, sharedMono, aRate);
+                    }
+                    bool needBars = opt::bars.integer() != 0;
+                    auto cpuFuture = std::async(std::launch::async, [aPtr, aLen, aRate, needBars]() -> CpuDsp {
+                        CpuDsp d;
+                        d.flux = std::make_shared<beatthis::MultiBandFlux>(beatthis::computeFlux(aPtr, aLen, aRate));
+                        if (needBars) {
+                            double b0 = now();
+                            d.bands = std::make_shared<const barphase::Bands>(barphase::bands(aPtr, aLen, aRate));
+                            d.bandsMs = (now() - b0) * 1000;
+                        }
+                        return d;
+                    });
+                    if (forTrack && !genreFuture.valid()) {
+                        std::string uriCopy = job->uri;
+                        const std::vector<float>* audioPtr = &audioVec;
+                        genreFuture = std::async(std::launch::async, [forTrack, uriCopy, audioPtr, aRate]() -> GenreRes {
+                            GenreRes gr;
+                            double g0 = now();
+                            forTrack(uriCopy.c_str(), audioPtr, aRate, &gr.genre);
+                            gr.took = now() - g0;
+                            return gr;
+                        });
+                    }
+                    beatthis::Result r = ss.finish();
+                    CpuDsp dsp = cpuFuture.get();
+                    GenreRes gr = genreFuture.valid() ? genreFuture.get() : GenreRes{};
+                    c = finishCombined(job->uri, aRate, &audioVec, std::move(r), dsp, t0, job->abandoned,
+                                       forTrack ? &gr.genre : nullptr, gr.took);
+                }
+            }
+        } catch (...) {
+            logf("bettergrid: stream failed on %s, rekordbox's grid kept", job->uri.c_str());
+            c = Combined();
+        }
+        if (!provided("betterkey.prefetch")) analysisAudioDone(job->uri);
+        if (thread) {
+            try {
+                std::lock_guard<std::mutex> l(job->showing);
+                if (!job->closed) showEarly(thread, job->uri, c);
+            } catch (...) {
+            }
+        }
+        p->set_value(std::move(c));
+    }).detach();
+}
+
+// Adopts an early deck-download job (started from early deck-PCM capture before CBeatAnalyzeThread began) onto `thread`.
+static std::shared_ptr<Job> adoptUriJob(const void* thread, const std::string& uri) {
+    State& s = state();
+    std::lock_guard<std::mutex> l(s.lock);
+    auto it = s.uriJobs.find(uri);
+    if (it == s.uriJobs.end()) return nullptr;
+    auto job = it->second;
+    s.uriJobs.erase(it);
+    if (!job || job->abandoned) return nullptr;
+    s.jobs[thread] = job;
+    return job;
+}
+
+static void startStreamJob(const void* thread, const std::string& uri, int rate, int totalFrames,
+                           const float* mono, size_t n) {
+    if (!g_on || g_model < 0 || !thread || uri.empty() || rate <= 0 || !mono || n == 0) return;
+    std::shared_ptr<Job> existing;
+    {
+        State& s = state();
+        std::lock_guard<std::mutex> l(s.lock);
+        auto it = s.jobs.find(thread);
+        if (it != s.jobs.end() && it->second && it->second->uri == uri && !it->second->abandoned) {
+            existing = it->second;
+        }
+    }
+    if (!existing) existing = adoptUriJob(thread, uri);
+    if (existing) {
+        if (existing->fromEarlyPcm) return;  // already fed/finished by early deck-PCM capture during download
+        if (existing->stream) {
+            {
+                std::lock_guard<std::mutex> lk(existing->stream->mu);
+                existing->stream->pending.insert(existing->stream->pending.end(), mono, mono + n);
+            }
+            existing->stream->cv.notify_one();
+        }
+        return;
+    }
+#if defined(_WIN32) || RBM_MAC_X86
+    if (!opt::slow.integer() && model().slow() && isTrackOnDeck(uri)) return;
+#endif
+    abandon(jobOf(thread, true));
+    dropApplied(thread);
+
+    auto job = std::make_shared<Job>();
+    auto st = std::make_shared<StreamState>();
+    auto p = std::make_shared<std::promise<Combined>>();
+    st->rate = rate;
+    st->totalFrames = totalFrames;
+    st->pending.assign(mono, mono + n);
+    job->uri = uri;
+    job->stream = st;
+    job->createdAt = now();
+    job->result = p->get_future().share();
+    bool onDeck = isTrackOnDeck(uri);
+    {
+        State& s = state();
+        std::lock_guard<std::mutex> l(s.lock);
+        s.jobs[thread] = job;
+    }
+    try {
+        launchStreamWorker(job, st, p, thread, onDeck);
+    } catch (...) {
+        logf("bettergrid: no stream thread for %s", uri.c_str());
+        jobOf(thread, true);
+    }
+}
+
+static void gridEarlyPcm(const std::string& uri, int rate, int totalFrames, const float* mono, size_t n) {
+    if (!g_on || g_model < 0 || uri.empty() || rate <= 0 || !mono || n == 0) return;
+    std::shared_ptr<Job> existing;
+    std::vector<std::shared_ptr<Job>> dead;
+    {
+        State& s = state();
+        std::lock_guard<std::mutex> l(s.lock);
+        // Prune stale unadopted uriJobs (> 90 s old).
+        double t = now();
+        for (auto it = s.uriJobs.begin(); it != s.uriJobs.end();) {
+            if (!it->second || it->second->abandoned || t - it->second->createdAt > 90) {
+                if (it->second) dead.push_back(std::move(it->second));
+                it = s.uriJobs.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        if (auto it = s.uriJobs.find(uri); it != s.uriJobs.end() && !it->second->abandoned) {
+            existing = it->second;
+        } else {
+            for (auto& kv : s.jobs)
+                if (kv.second && kv.second->uri == uri && !kv.second->abandoned) { existing = kv.second; break; }
+        }
+    }
+    for (auto& d : dead) abandon(d);
+    if (existing) {
+        if (!existing->fromEarlyPcm || !existing->stream) return;
+        {
+            std::lock_guard<std::mutex> lk(existing->stream->mu);
+            existing->stream->pending.insert(existing->stream->pending.end(), mono, mono + n);
+        }
+        existing->stream->cv.notify_one();
+        return;
+    }
+    // Caller already filters out background runs; start immediately even if deckPath() updates 5 ms later.
+#if defined(_WIN32) || RBM_MAC_X86
+    if (!opt::slow.integer() && model().slow()) return;
+#endif
+    auto job = std::make_shared<Job>();
+    auto st = std::make_shared<StreamState>();
+    auto p = std::make_shared<std::promise<Combined>>();
+    st->rate = rate;
+    st->totalFrames = totalFrames;
+    st->pending.assign(mono, mono + n);
+    job->uri = uri;
+    job->stream = st;
+    job->createdAt = now();
+    job->fromEarlyPcm = true;
+    job->result = p->get_future().share();
+    {
+        State& s = state();
+        std::lock_guard<std::mutex> l(s.lock);
+        s.uriJobs[uri] = job;
+    }
+    try {
+        launchStreamWorker(job, st, p, nullptr, true);
+    } catch (...) {
+        State& s = state();
+        std::lock_guard<std::mutex> l(s.lock);
+        s.uriJobs.erase(uri);
+    }
+}
+
+static void gridEarlyPcmEnd(const std::string& uri) {
+    if (uri.empty()) return;
+    std::shared_ptr<StreamState> st;
+    {
+        State& s = state();
+        std::lock_guard<std::mutex> l(s.lock);
+        if (auto it = s.uriJobs.find(uri); it != s.uriJobs.end() && it->second && it->second->fromEarlyPcm) {
+            st = it->second->stream;
+        } else {
+            for (auto& kv : s.jobs)
+                if (kv.second && kv.second->uri == uri && kv.second->fromEarlyPcm) { st = kv.second->stream; break; }
+        }
+    }
+    if (st) {
+        { std::lock_guard<std::mutex> lk(st->mu); st->eof = true; }
+        st->cv.notify_all();
+    }
+}
+
+static void gridEarlyPcmCancel(const std::string& uri) {
+    if (uri.empty()) return;
+    std::vector<std::shared_ptr<Job>> dead;
+    {
+        State& s = state();
+        std::lock_guard<std::mutex> l(s.lock);
+        if (auto it = s.uriJobs.find(uri); it != s.uriJobs.end()) {
+            dead.push_back(it->second);
+            s.uriJobs.erase(it);
+        }
+        for (auto it = s.jobs.begin(); it != s.jobs.end();) {
+            if (it->second && it->second->uri == uri && it->second->fromEarlyPcm) {
+                dead.push_back(it->second);
+                it = s.jobs.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+    for (auto& d : dead) if (d) abandon(d);
+}
+
+static bool gridAdopt(const void* thread, const std::string& uri) {
+    if (!thread || uri.empty()) return false;
+    {
+        State& s = state();
+        std::lock_guard<std::mutex> l(s.lock);
+        auto it = s.jobs.find(thread);
+        if (it != s.jobs.end() && it->second && it->second->uri == uri && !it->second->abandoned) return true;
+    }
+    return adoptUriJob(thread, uri) != nullptr;
+}
+
+static void gridStreamPush(const void* thread, const std::string& uri, int rate, int totalFrames,
+                           const float* mono, size_t n) {
+    startStreamJob(thread, uri, rate, totalFrames, mono, n);
+}
+static void gridStreamEnd(const void* thread, const std::string& uri) {
     if (!thread) return;
+    std::shared_ptr<StreamState> st;
+    {
+        State& s = state();
+        std::lock_guard<std::mutex> l(s.lock);
+        auto it = s.jobs.find(thread);
+        if (it != s.jobs.end() && it->second && it->second->uri == uri && it->second->stream && !it->second->fromEarlyPcm)
+            st = it->second->stream;
+    }
+    if (st) {
+        { std::lock_guard<std::mutex> lk(st->mu); st->eof = true; }
+        st->cv.notify_all();
+    }
+}
+
+// Starts Beat This! + multi-band flux on a worker thread for (thread, uri) if not already running,
+// and optionally records the beat job's specialInfo (BALibWrapper*).
+static void startGridJob(const void* thread, const std::string& uri, void* info) {
+    if (!thread) return;
+    if (info) {
+        State& s = state();
+        std::lock_guard<std::mutex> l(s.lock);
+        s.infoThread[info] = thread;
+    }
+    if (!g_on || g_model < 0 || uri.empty()) return;
+    {
+        // Already running for this (thread, uri) (e.g. started early by deck capture or streamio): adopt/keep it!
+        bool foundExisting = false;
+        std::shared_ptr<StreamState> eofStream;
+        {
+            State& s = state();
+            std::lock_guard<std::mutex> l(s.lock);
+            auto it = s.jobs.find(thread);
+            if (it == s.jobs.end() || !it->second || it->second->uri != uri || it->second->abandoned) {
+                if (auto ui = s.uriJobs.find(uri); ui != s.uriJobs.end() && ui->second && !ui->second->abandoned) {
+                    s.jobs[thread] = ui->second;
+                    s.uriJobs.erase(ui);
+                    it = s.jobs.find(thread);
+                }
+            }
+            if (it != s.jobs.end() && it->second && it->second->uri == uri && !it->second->abandoned) {
+                if (it->second->stream && info && !it->second->fromEarlyPcm) eofStream = it->second->stream;
+                foundExisting = true;
+            }
+        }
+        if (foundExisting) {
+            if (eofStream) {
+                { std::lock_guard<std::mutex> lk(eofStream->mu); eofStream->eof = true; }
+                eofStream->cv.notify_all();
+            }
+            return;
+        }
+    }
     abandon(jobOf(thread, true));  // (one left by an analysis that never reached its grid)
     dropApplied(thread);         // a new beat job: the grid of the analysis before is of no use to it
-    if (!g_on || g_model < 0) return;
-    std::string uri = songPath(thread);
-    if (uri.empty()) return;
 #if defined(_WIN32) || RBM_MAC_X86
     // Where Beat This! is slow (on the CPU 15-25 s a track, which the analysis would wait for; or a slow GPU), a
     // track that is on a deck keeps rekordbox's own grid, which shows as soon as rekordbox has it: a DJ is waiting
@@ -611,7 +1003,21 @@ static void gridPrefetch(const void* thread) {
         jobOf(thread, true);
     }
 }
+static void gridBeatJob(const void* thread, void* info) {
+    if (!thread) return;
+    startGridJob(thread, songPath(thread), info);
+}
+static void gridEarlyAudio(const void* thread, const std::string& uri) { startGridJob(thread, uri, nullptr); }
+static void gridPrefetch(const void* thread) { gridBeatJob(thread, nullptr); }
 RBM_PROVIDE("bettergrid", "bettergrid.prefetch", gridPrefetch, &g_on);
+RBM_PROVIDE("bettergrid", "bettergrid.beatJob", gridBeatJob, &g_on);
+RBM_PROVIDE("bettergrid", "bettergrid.earlyAudio", gridEarlyAudio, &g_on);
+RBM_PROVIDE("bettergrid", "bettergrid.streamPush", gridStreamPush, &g_on);
+RBM_PROVIDE("bettergrid", "bettergrid.streamEnd", gridStreamEnd, &g_on);
+RBM_PROVIDE("bettergrid", "bettergrid.adopt", gridAdopt, &g_on);
+RBM_PROVIDE("bettergrid", "bettergrid.earlyPcm", gridEarlyPcm, &g_on);
+RBM_PROVIDE("bettergrid", "bettergrid.earlyPcmEnd", gridEarlyPcmEnd, &g_on);
+RBM_PROVIDE("bettergrid", "bettergrid.earlyPcmCancel", gridEarlyPcmCancel, &g_on);
 
 // Service "bettergrid.stage" (core's analysis hooks, on the analysis thread): a stage of the analysis starts.
 // From the phrase analysis on, rekordbox's grid is saved: no early grid any more. A new analysis ("start") and the
@@ -620,10 +1026,23 @@ RBM_PROVIDE("bettergrid", "bettergrid.prefetch", gridPrefetch, &g_on);
 static void gridStage(const void* thread, const char* stage) {
     if (!thread || !stage || !strcmp(stage, "beat job")) return;  // (beat job: the prefetch follows)
     bool ends = !strcmp(stage, "start") || !strcmp(stage, "seek table");
-    if (ends) abandon(jobOf(thread, true));
-    else close(jobOf(thread, false));
-    if (ends) dropApplied(thread);
-    if (ends) bpmAnalysisEnds(thread);
+    if (ends) {
+        abandon(jobOf(thread, true));
+        dropApplied(thread);
+        bpmAnalysisEnds(thread);
+        State& s = state();
+        std::lock_guard<std::mutex> l(s.lock);
+        for (auto it = s.infoThread.begin(); it != s.infoThread.end();) {
+            if (it->second == thread) {
+                s.skippedBa.erase(it->first);
+                it = s.infoThread.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    } else {
+        close(jobOf(thread, false));
+    }
 }
 RBM_PROVIDE("bettergrid", "bettergrid.stage", gridStage, &g_on);
 
@@ -1115,10 +1534,13 @@ static std::unordered_map<std::string, double, SvHash, std::equal_to<>> g_btBpm;
 // A value that changes during a sort makes the comparator inconsistent (rekordbox's sort can then run past the list).
 // rekordbox sorts on the main thread, so new values go into the map there, between sorts; the note (text, other mods)
 // is set at once.
-static void putBtBpm(std::vector<std::pair<std::string, double>> v) {
-    auto put = [v = std::move(v)] {
+static void putBtBpm(std::vector<std::pair<std::string, double>> v, bool onlyIfMissing = false) {
+    auto put = [v = std::move(v), onlyIfMissing] {
         std::lock_guard<std::mutex> l(g_btLock);
-        for (auto& [uri, bpm] : v) g_btBpm[uri] = bpm;
+        for (auto& [uri, bpm] : v) {
+            if (onlyIfMissing) g_btBpm.emplace(uri, bpm);
+            else g_btBpm[uri] = bpm;
+        }
     };
     if (plat::isMainThread()) put();
     else plat::onMain(std::move(put));
@@ -1288,7 +1710,7 @@ static Outcome combinedBeats(const void* thread, const BeatArray& rb) {
     bool ready = job->result.wait_for(std::chrono::milliseconds((long long)(wait * 1000))) == std::future_status::ready;
     close(job);  // from here on rekordbox saves its grid: the early one must not come after it
     if (!ready) {
-        job->abandoned = true;
+        abandon(job);
         logf("bettergrid: no result after %.0f s, rekordbox's grid kept  %s", wait, job->uri.c_str());
         return out;
     }
@@ -1564,9 +1986,215 @@ static std::vector<char> inOrder(const char* d, int n, const std::string& uri) {
 
 // ---- hooks ------------------------------------------------------------------------------------
 
+// AnalyzeJobBeatDetector layout (verified on macOS arm64 & x86_64):
+//   +0x10: AnalyzeJobCallback* (vtable[2] = NotifyResult(AnalyzeJobs, AnalyzeJobResult*))
+//   +0x38: int lastStatus (0 = Success)
+//   +0x50: AnalyzeJobBeatDetectorResult (GetResult() -> this + 0x50):
+//          +0x58 BeatArray (data, allocated, used), +0x68 int bpm100, +0x6c int offsetCalc, +0x70 int beatNum, +0x74 int status
+//   +0x98: BALibWrapper* specialInfo (same pointer passed to SetSepcialInfo(3, info))
+static thread_local bool t_replacing = false;
+
+// Standalone all-4-phase bar-start refinement for replace mode: uses barphase multi-bar change points when Beat This!'s
+// continuous downbeat vote is split (< 0.72), or when the music's phrase changes overwhelmingly pick another beat.
+static void refineDownbeatWithMusic(Combined& c) {
+    if (!opt::bars.integer() || !c.bands || !(c.bpm > 0) || !c.fg.ok) return;
+    double per = 60.0 / c.bpm;
+    std::vector<double> times;
+    for (double t = c.first; t < c.duration; t += per) times.push_back(t);
+    if (times.size() < 34) return;
+    std::array<double, 8> sc = barphase::score(*c.bands, times);
+    double all = 0;
+    for (double x : sc) all += x;
+    if (!(all > 0)) return;
+    double beatSc[4] = {sc[0] / all, sc[2] / all, sc[4] / all, sc[6] / all};
+    int bt = c.fg.downbeatIndex & 3;
+    int best = 0;
+    for (int i = 1; i < 4; i++) if (beatSc[i] > beatSc[best]) best = i;
+    bool switchBar = false;
+    if (c.fg.downbeatConf < 0.72) {
+        // Split downbeat vote: pick between Beat This!'s top 2 bar candidates using barphase.
+        int second = (bt + 1) & 3;
+        for (int i = 0; i < 4; i++) if (i != bt && c.fg.downVotes[i] > c.fg.downVotes[second]) second = i;
+        if (beatSc[second] >= beatSc[bt] + kBarMargin) best = second, switchBar = true;
+    } else if (best != bt && beatSc[best] >= 0.55 && beatSc[best] >= 2.5 * std::max(0.01, beatSc[bt])) {
+        switchBar = true;
+    }
+    if (switchBar) {
+        c.fg.downbeatIndex = best;
+        c.downbeat = c.first + best * per;
+        c.btDownbeat = c.downbeat;
+    }
+}
+
+// CBeatAnalyzeThread::analyze -> bl BALibWrapper::Create(varied, rate, frames, bpmRangeMask, loudWave, zoomWave, flag).
+// Passing bpmRangeMask = 0 uses rekordbox's own built-in waveform-only mode (BeatSensor / UnitEnvelopeMaker /
+// UnitBeatAdjust / Analyzer::analyze are skipped while LoudViewMaker and ZoomViewMaker build byte-identical waveforms).
+// windows-optional: an_baCreate beat_highPrec beat_legacy   (macOS replace mode only; Windows stays in hybrid mode)
+extern "C" bool rbm_hook_an_baCreate(void* wrapper, bool varied, unsigned long rate, int frames, int bpmRangeMask,
+                                     bool loudWave, bool zoomWave, bool flag) {
+    auto orig = RBM_ORIG(an_baCreate, bool (*)(void*, bool, unsigned long, int, int, bool, bool, bool));
+    bool shortTrack = rate > 0 && (double)frames < (double)rate * 2.0;
+    bool longTrack = rate > 0 && (double)frames / (double)rate > 19.5 * 60.0;
+    bool skip = replaces() && g_model > 0 && bpmRangeMask != 0 && !shortTrack && !longTrack && wrapper != nullptr;
+    if (skip) {
+        State& s = state();
+        std::lock_guard<std::mutex> l(s.lock);
+        s.skippedBa.insert(wrapper);
+    }
+    return orig(wrapper, varied, rate, frames, skip ? 0 : bpmRangeMask, loudWave, zoomWave, flag);
+}
+
+static int replaceBeatJob(void* job, int (*orig)(void*)) {
+#ifdef _WIN32
+    return orig(job);
+#else
+    if (!job) return orig(job);
+    void* info = *(void* const*)((const char*)job + 0x98);
+    bool skipped = false;
+    const void* thread = nullptr;
+    {
+        State& s = state();
+        std::lock_guard<std::mutex> l(s.lock);
+        if (info) {
+            if (auto it = s.skippedBa.find(info); it != s.skippedBa.end()) {
+                skipped = true;
+                s.skippedBa.erase(it);
+            }
+            if (auto it = s.infoThread.find(info); it != s.infoThread.end()) {
+                thread = it->second;
+                s.infoThread.erase(it);
+            }
+        }
+    }
+    if (!skipped) return orig(job);
+
+    std::shared_ptr<Job> bgJob = thread ? jobOf(thread, true) : nullptr;
+    auto notify = [&](int status) -> int {
+        *(int*)((char*)job + 0x38) = status;
+        void* cb = *(void* const*)((const char*)job + 0x10);
+        if (cb) {
+            t_replacing = true;
+            (*reinterpret_cast<void (***)(void*, int, void*)>(cb))[2](cb, 3, (char*)job + 0x50);
+            t_replacing = false;
+        }
+        return status;
+    };
+    auto* arr = (BeatArray*)((char*)job + 0x58);
+    auto failEmpty = [&]() -> int {
+        arr->used = 0;
+        *(int*)((char*)job + 0x68) = 0;
+        *(int*)((char*)job + 0x6c) = 0;
+        *(int*)((char*)job + 0x70) = 0;
+        *(int*)((char*)job + 0x74) = 0;
+        return notify(4);
+    };
+
+    if (!bgJob) return failEmpty();
+    double wait = opt::wait.number();
+    wait = std::isfinite(wait) ? std::max(0.0, std::min(wait, 600.0)) : 20;
+    double waitFrom = now();
+    bool ready = bgJob->result.wait_for(std::chrono::milliseconds((long long)(wait * 1000))) == std::future_status::ready;
+    close(bgJob);
+    if (!ready) {
+        abandon(bgJob);
+        logf("bettergrid: replace mode timed out after %.0f s  %s", wait, bgJob->uri.c_str());
+        return failEmpty();
+    }
+    Combined c;
+    try {
+        c = bgJob->result.get();
+    } catch (...) {
+        return failEmpty();
+    }
+    double waited = now() - waitFrom;
+    if ((!c.ok || !(c.bpm > 0)) && bgJob->stream && !bgJob->abandoned) {
+        // Streaming session failed or was incomplete: retry once on the full track so a deck never gets 0.00 BPM.
+        double fb0 = now();
+        c = combine(bgJob->uri, bgJob->abandoned);
+        waited += now() - fb0;
+    }
+    if (!c.ok || !(c.bpm > 0)) return failEmpty();
+
+    // Apply genre octave (re-running multi-band flux refinement at the new octave inside atTempo).
+    GenreNote gn = genreOctave(c, 0);
+    if (gn.choice.source == genretempo::Source::BeatThis) c = atTempo(c, gn.choice.factor);
+    refineDownbeatWithMusic(c);
+
+    if (!writeGrid(*arr, c) || arr->used < 1) return failEmpty();
+    int bpm100 = (int)lround(c.bpm * 100);
+    // AnalyzeJobBeatDetectorResult layout (identical on macOS arm64 & x86_64, at job + 0x50):
+    //   +0x08 (job+0x58): BeatArray (data, allocated, used)
+    //   +0x18 (job+0x68): int bpm100
+    //   +0x1c (job+0x6c): int sampleRate  (copied from audioInfo + 0x20; needed by phrase analysis!)
+    //   +0x20 (job+0x70): int totalFrames (copied from audioInfo + 0x28; needed by phrase analysis!)
+    //   +0x38 (job+0x88): int64_t firstBeatMs (fallback when used < 8)
+    //   +0x40 (job+0x90): int firstBar        (fallback when used < 8)
+    const char* audioInfo = *(const char* const*)((const char*)job + 0x28);
+    int sampleRate = audioInfo ? *(const int*)(audioInfo + 0x20) : 0;
+    int totalFrames = audioInfo ? *(const int*)(audioInfo + 0x28) : 0;
+    if (sampleRate <= 0 && c.rate > 0) sampleRate = c.rate;
+    if (totalFrames <= 0 && c.rate > 0 && c.duration > 0) totalFrames = (int)llround(c.duration * c.rate);
+    *(int*)((char*)job + 0x68) = bpm100;
+    *(int*)((char*)job + 0x6c) = sampleRate;
+    *(int*)((char*)job + 0x70) = totalFrames;
+    *(int64_t*)((char*)job + 0x88) = (int64_t)(*(const uint32_t*)(arr->data + 4));
+    *(int*)((char*)job + 0x90) = 1;
+
+    std::vector<char> written(arr->data, arr->data + (size_t)arr->used * beatSize());
+    {
+        State& s = state();
+        std::lock_guard<std::mutex> l(s.lock);
+        s.applied[thread] = Applied{bgJob->uri, written, {}, now()};
+    }
+    bpmOfGrid(thread, bgJob->uri, *arr, BeatArray{nullptr, 0, 0});
+
+    // Log & update BT BPM column / CSV (rb_bpm = 0 since rekordbox's beat job was skipped).
+    char bpms[32];
+    snprintf(bpms, sizeof bpms, "%.2f", c.bpm);
+    setBtBpm(bgJob->uri, bpms);
+    setTrackNote(bgJob->uri, "bt_rel", "replaced");
+    snprintf(bpms, sizeof bpms, "%.3f", c.bt.confidence);
+    setTrackNote(bgJob->uri, "bt_fit", bpms);
+    setTrackNote(bgJob->uri, "bt_fv", "3");
+    setTrackNote(bgJob->uri, "bt_redo", "");
+    plat::onMain([] { refreshColumn(kColumnId); });
+
+    char whole[48] = "";
+    if (c.wholeFrom > 0) snprintf(whole, sizeof whole, ", whole BPM instead of %.3f", c.wholeFrom);
+    char genreMsg[160] = "";
+    if (!gn.genre.empty() && gn.choice.source == genretempo::Source::BeatThis)
+        snprintf(genreMsg, sizeof genreMsg, "; genre %s: %.2f -> %.2f", gn.genre.c_str(), gn.from, gn.choice.bpm);
+    logf("bettergrid: Beat This! %.2f BPM%s (fit %.0f%%, flux %+.0f ms on %d segs, downbeat %.0f%%), %.2fs (waited %.2fs): beat job replaced%s  %s",
+         c.bpm, whole, 100 * c.bt.confidence, c.shiftMs, c.clearBeats, 100 * c.fg.downbeatConf, c.took, waited, genreMsg, bgJob->uri.c_str());
+
+    static std::mutex csvLock;
+    {
+        std::lock_guard<std::mutex> l(csvLock);
+        std::string csv = plat::utf8(plat::fsPath(plat::logFile()).parent_path()) + "/rekordbox-bettergrid.csv";
+        std::error_code ec;
+        bool fresh = !std::filesystem::exists(plat::fsPath(csv), ec);
+        if (FILE* f = plat::openFile(csv, "a")) {
+            if (fresh) fprintf(f, "time,rb_bpm,bt_bpm,octave,bt_fit,rb_first_beat,bt_first_beat,beat_offset_ms,rb_first_downbeat,bt_first_downbeat,bar_offset_beats,path\n");
+            fprintf(f, "%.0f,0.00,%.2f,replaced,%.3f,-1.000,%.3f,nan,-1.000,%.3f,nan,\"%s\"\n",
+                    now(), c.bpm, c.bt.confidence, c.first, c.downbeat, bgJob->uri.c_str());
+            fclose(f);
+        }
+    }
+    return notify(0);
+#endif
+}
+
+extern "C" int rbm_hook_beat_highPrec(void* job) {
+    return replaceBeatJob(job, RBM_ORIG(beat_highPrec, int (*)(void*)));
+}
+extern "C" int rbm_hook_beat_legacy(void* job) {
+    return replaceBeatJob(job, RBM_ORIG(beat_legacy, int (*)(void*)));
+}
+
 // CBeatAnalyzeThread::NotifyResult(beat job) -> b notifyBeat(this, job's beats): the grid to save.
 extern "C" void rbm_hook_grid_save(void* thread, const BeatArray* beats) {
     auto orig = RBM_ORIG(grid_save, void (*)(void*, const BeatArray*));
+    if (t_replacing) return orig(thread, beats);  // replaceBeatJob already built and recorded the final grid
     if (!g_on || !beats) {
         abandon(jobOf(thread, true));
         dropApplied(thread);
@@ -1693,7 +2321,7 @@ static std::string columnText(const char* track) {
     std::string b = uri ? trackNote(uri, "bt_bpm") : "";
     if (b.empty()) return "";
     std::string rel = trackNote(uri, "bt_rel");
-    return rel == "same" || rel.empty() ? b : b + "  (" + rel + ")";
+    return rel == "same" || rel == "replaced" || rel.empty() ? b : b + "  (" + rel + ")";
 }
 
 static int columnCompare(const char* a, const char* b) {
@@ -1764,12 +2392,12 @@ static void redoDone(const char* uri) {
 }
 RBM_PROVIDE("bettergrid", "bettergrid.redoDone", redoDone, &g_on);
 
-// Earlier results from the CSV.
-static void init() {
-    FILE* f = plat::openFile(plat::utf8(plat::fsPath(plat::logFile()).parent_path()) + "/rekordbox-bettergrid.csv", "r");
+// Earlier results from the CSV (parsed off the main thread so startup doesn't stall).
+static void loadEarlierResults() {
+    struct Row { double at = 0, bt = 0, fit = 0; std::string oct, redo; };
+    std::unordered_map<std::string, Row> rows;
     int n = 0;
-    std::vector<std::pair<std::string, double>> bpms;  // (one trip to the main thread)
-    if (f) {
+    if (FILE* f = plat::openFile(plat::utf8(plat::fsPath(plat::logFile()).parent_path()) + "/rekordbox-bettergrid.csv", "r")) {
         char line[4096];
         while (fgets(line, sizeof line, f)) {
             double at = 0, rb = 0, bt = 0, fit = 0;
@@ -1781,14 +2409,7 @@ static void init() {
             if (end == std::string::npos) continue;  // a line cut short (the write was interrupted)
             uri.resize(end);
             if (uri.empty()) continue;
-            char b[32];
-            snprintf(b, sizeof b, "%.2f", bt);
-            setBtBpm(uri, b, &bpms);
-            setTrackNote(uri, "bt_rel", oct);
-            snprintf(b, sizeof b, "%.3f", fit);
-            setTrackNote(uri, "bt_fit", b);
-            if (at >= 816206400) setTrackNote(uri, "bt_fv", "2");  // after 2026-11-12 21:00: the fixed fitter's fit
-            setTrackNote(uri, "bt_redo", redoReason(line, at, rb, bt, oct, fit));  // (a later row of the track overrides it)
+            rows[uri] = Row{at, bt, fit, oct, redoReason(line, at, rb, bt, oct, fit)};
             n++;
         }
         fclose(f);
@@ -1798,12 +2419,33 @@ static void init() {
         while (fgets(line, sizeof line, d)) {
             std::string uri(line);
             while (!uri.empty() && (uri.back() == '\n' || uri.back() == '\r')) uri.pop_back();
-            if (!uri.empty()) setTrackNote(uri, "bt_redo", "");
+            if (!uri.empty()) {
+                auto it = rows.find(uri);
+                if (it != rows.end()) it->second.redo.clear();
+            }
         }
         fclose(d);
     }
-    putBtBpm(std::move(bpms));
+    std::vector<std::pair<std::string, double>> bpms;
+    bpms.reserve(rows.size());
+    for (const auto& [uri, r] : rows) {
+        if (!trackNote(uri, "bt_bpm").empty()) continue;  // a live analysis already wrote fresher results
+        char b[32];
+        snprintf(b, sizeof b, "%.2f", r.bt);
+        setBtBpm(uri, b, &bpms);
+        setTrackNote(uri, "bt_rel", r.oct);
+        snprintf(b, sizeof b, "%.3f", r.fit);
+        setTrackNote(uri, "bt_fit", b);
+        if (r.at >= 816206400) setTrackNote(uri, "bt_fv", "2");  // after 2026-11-12 21:00: the fixed fitter's fit
+        setTrackNote(uri, "bt_redo", r.redo);
+    }
+    putBtBpm(std::move(bpms), true);
+    if (n > 0) plat::onMain([] { refreshColumn(kColumnId); });
     logf("bettergrid: %d earlier results", n);
+}
+
+static void init() {
+    plat::background(loadEarlierResults);
     if (!bpmWritable()) logf("bettergrid: this rekordbox build's table has no way to the collection's BPM: it stays rekordbox's where the saved grid has another tempo");
     if (g_on) {
         try {

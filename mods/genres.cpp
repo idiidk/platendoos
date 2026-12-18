@@ -33,6 +33,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <unordered_set>
 #include <new>
 #include <set>
 
@@ -72,6 +73,19 @@ bool isSpotifyUri(const std::string& uri) { return !uri.compare(0, 8, "spotify:"
 
 std::unordered_map<std::string, std::string> g_field;  // Spotify URI -> its collection copy's Genre ("": none), once looked up (main thread)
 double g_nextFill;
+uint64_t g_fillEpoch = 0;  // bumped whenever a Spotify genre is written or stored (main thread)
+struct FillSnap {
+    int rows = -1;
+    std::string playlist;
+    const char* firstRow = nullptr;
+    const char* lastRow = nullptr;
+    uint64_t epoch = 0;
+    bool complete = false;  // no pending lookups and no unpaged rows remained on last pass
+};
+std::unordered_map<void*, FillSnap> g_fillSnap;  // main thread
+std::mutex g_knownLock;
+std::unordered_set<std::string> g_knownGenres;  // in-memory index of library::genre URIs (avoids main-thread SQLite queries)
+std::atomic<bool> g_knownReady{false};
 
 // A collection track's Genre field (main thread); false if the path isn't in the collection.
 bool readGenre(const std::string& path, std::string* genre) {
@@ -96,7 +110,7 @@ bool writeGenre(const std::string& path, const std::string& genre) {  // main th
     if (ok) {
         JStr g(genre.c_str());
         at<void (*)(void*, void*, int, const void*, bool, bool)>(A_modifyTrackData)(db, row, kColGenre, &g, false, true);
-        if (isSpotifyUri(path)) g_field[path] = genre, g_nextFill = 0;
+        if (isSpotifyUri(path)) g_field[path] = genre, g_fillEpoch++, g_nextFill = 0;
     }
     at<void (*)(void*)>(A_rowDtor)(row);
     return ok;
@@ -107,20 +121,41 @@ bool writeGenre(const std::string& path, const std::string& genre) {  // main th
 // typed in on a streaming row). So the lists' Spotify rows get the collection's Genre from here: those of tracks this
 // mod has listened to (only they can have one), looked up once (a few hundred rows per pass). Main thread.
 void fillLists() {
-    int lookups = 400;
+    if (!g_knownReady.load(std::memory_order_acquire)) return;
+    int lookups = 32;
+    std::string pl = shownPlaylist();
+    std::vector<void*> seen;
     forEachListViewer([&](void* comp, void* lv) {
-        bool changed = false;
-        for (int i = 0, n = listRows(lv); i < n; i++) {
+        seen.push_back(lv);
+        int n = listRows(lv);
+        const char* firstRow = n > 0 ? listRow(lv, 0) : nullptr;
+        const char* lastRow = n > 0 ? listRow(lv, n - 1) : nullptr;
+        FillSnap& snap = g_fillSnap[lv];
+        if (snap.complete && snap.rows == n && snap.playlist == pl &&
+            snap.firstRow == firstRow && snap.lastRow == lastRow && snap.epoch == g_fillEpoch)
+            return;
+        bool changed = false, pending = false, unpaged = false;
+        for (int i = 0; i < n; i++) {
             const char* row = listRow(lv, i);
-            const char* p = row ? trackPath(row) : nullptr;
+            if (!row) { unpaged = true; continue; }
+            const char* p = trackPath(row);
             if (!p || strncmp(p, "spotify:", 8)) continue;
             auto it = g_field.find(p);
             if (it == g_field.end()) {
-                if (lookups <= 0) continue;
-                lookups--;
-                std::string g;
-                if (library::genre(p, nullptr)) readGenre(p, &g);
-                it = g_field.emplace(p, g).first;
+                bool known = false;
+                {
+                    std::lock_guard<std::mutex> kl(g_knownLock);
+                    known = g_knownGenres.count(p) > 0;
+                }
+                if (!known) {
+                    it = g_field.emplace(p, "").first;
+                } else {
+                    if (lookups <= 0) { pending = true; continue; }
+                    lookups--;
+                    std::string g;
+                    readGenre(p, &g);
+                    it = g_field.emplace(p, std::move(g)).first;
+                }
             }
             JStr* shown = (JStr*)(row + O_rowGenre);  // a juce::String
             if (it->second == (shown->text ? shown->text : "")) continue;
@@ -128,8 +163,18 @@ void fillLists() {
             new (shown) JStr(it->second.c_str());
             changed = true;
         }
+        snap.rows = n;
+        snap.playlist = pl;
+        snap.firstRow = firstRow;
+        snap.lastRow = lastRow;
+        snap.epoch = g_fillEpoch;
+        snap.complete = !pending && !unpaged;
         if (changed) repaintComponent(comp);
     });
+    for (auto it = g_fillSnap.begin(); it != g_fillSnap.end();) {
+        if (std::find(seen.begin(), seen.end(), it->first) == seen.end()) it = g_fillSnap.erase(it);
+        else ++it;
+    }
 }
 
 // The Genre field from any thread: rekordbox's database is read on the main thread, so another thread asks it there
@@ -186,6 +231,11 @@ void store(const std::string& uri, const genres::Style& st) {
     g.uri = uri;
     for (int k = 0; k < 3; k++) g.top[k] = {st.top[k].style, st.top[k].broad, st.top[k].score};
     library::putGenre(g);
+    {
+        std::lock_guard<std::mutex> kl(g_knownLock);
+        g_knownGenres.insert(uri);
+    }
+    if (isSpotifyUri(uri)) plat::onMain([uri] { g_field.erase(uri), g_fillEpoch++, g_nextFill = 0; });
 }
 
 std::mutex g_detectLock;
@@ -250,7 +300,7 @@ bool detectTrack(const std::string& uri, genres::Style* out, std::string* why) {
 struct Row {
     std::string uri, title, artist, genre;  // genre: the Genre field now
     std::string state;  // "" not listened to yet, "Listening", or why there's no guess
-    bool done = false, has = false, tick = false, touched = false;
+    bool done = false, has = false, tick = false, touched = false, busy = false;
     bool waiting = false;  // a Spotify track without audio to read: looked at again as local files come in
     bool outside = false;  // a Spotify track that isn't in the collection (no Genre field)
     bool notIn = false;    // not in the collection (any track): its state says so, which is no failure
@@ -265,6 +315,7 @@ std::vector<Row> g_rows;
 std::vector<Undo> g_undo;
 std::string g_playlistName, g_status;
 bool g_replace, g_listening;  // g_listening: Detect genres is running
+int g_activeWorkers = 0;
 bool g_wantDetect;  // Detect genres was clicked: tracks readable later are listened to as they come in
 std::atomic<bool> g_stopListening{false};  // Stop: the run ends after the track it is on
 std::atomic<int> g_generation{0};
@@ -286,12 +337,6 @@ bool writes(const Row& r) {
     std::string s = suggestion(r);
     return r.tick && r.done && !s.empty() && s != r.genre && (r.genre.empty() || g_replace);
 }
-void autoTick(Row& r) {  // until the user ticks it: sure enough, and it would change an empty field (or Replace)
-    if (r.touched) return;
-    float score = 0;
-    std::string s = suggestion(r, &score);
-    r.tick = r.done && !s.empty() && score >= kSure && s != r.genre && (r.genre.empty() || g_replace);
-}
 
 std::string plural(int n, const char* one, const char* more) { return std::to_string(n) + (n == 1 ? one : more); }
 
@@ -304,28 +349,42 @@ void sendState() {
     bool filesOn = trackFilesOn();
     std::lock_guard<std::mutex> l(g_lock);
     int done = 0, toWrite = 0, withGenre = 0, waiting = 0, outside = 0;
-    std::string rows = "[";
+    std::string rows;
+    rows.reserve(g_rows.size() * 256 + 16);
+    rows += "[";
     for (size_t i = 0; i < g_rows.size(); i++) {
         Row& r = g_rows[i];
-        autoTick(r);
+        auto optsVec = r.has ? options(r.style, broad) : std::vector<std::pair<std::string, float>>{};
+        std::string sug;
+        float score = 0;
+        if (!optsVec.empty()) {
+            auto it = std::find_if(optsVec.begin(), optsVec.end(), [&](auto& x) { return x.first == r.choice; });
+            if (it == optsVec.end()) it = optsVec.begin();
+            sug = it->first;
+            score = it->second;
+        }
+        if (!r.touched)
+            r.tick = r.done && !sug.empty() && score >= kSure && sug != r.genre && (r.genre.empty() || g_replace);
+        bool willWrite = r.tick && r.done && !sug.empty() && sug != r.genre && (r.genre.empty() || g_replace);
         if (r.done) done++;
-        if (writes(r)) toWrite++;
+        if (willWrite) toWrite++;
         if (!r.genre.empty()) withGenre++;
         if (r.waiting) waiting++;
         if (r.outside) outside++;
-        float score = 0;
-        std::string sug = suggestion(r, &score), opts = "[";
-        for (auto& o : r.has ? options(r.style, broad) : std::vector<std::pair<std::string, float>>{}) {
+        std::string opts = "[";
+        for (auto& o : optsVec) {
             char sc[16];
             snprintf(sc, sizeof sc, "%.2f", o.second);
-            opts += std::string(opts.size() > 1 ? "," : "") + "{\"n\":" + jsonStr(o.first) + ",\"s\":" + sc + "}";
+            if (opts.size() > 1) opts += ",";
+            opts += "{\"n\":" + jsonStr(o.first) + ",\"s\":" + sc + "}";
         }
         opts += "]";
         char sc[16];
         snprintf(sc, sizeof sc, "%.2f", score);
-        rows += std::string(i ? "," : "") + "{\"i\":" + std::to_string(i) + ",\"title\":" + jsonStr(r.title) + ",\"artist\":" + jsonStr(r.artist) +
+        if (i) rows += ",";
+        rows += "{\"i\":" + std::to_string(i) + ",\"title\":" + jsonStr(r.title) + ",\"artist\":" + jsonStr(r.artist) +
                 ",\"genre\":" + jsonStr(r.genre) + ",\"state\":" + jsonStr(r.state) + ",\"done\":" + b(r.done) + ",\"options\":" + opts +
-                ",\"choice\":" + jsonStr(sug) + ",\"score\":" + sc + ",\"tick\":" + b(r.tick) + ",\"writes\":" + b(writes(r)) +
+                ",\"choice\":" + jsonStr(sug) + ",\"score\":" + sc + ",\"tick\":" + b(r.tick) + ",\"writes\":" + b(willWrite) +
                 ",\"waiting\":" + b(r.waiting) + ",\"notIn\":" + b(r.notIn) + "}";
     }
     rows += "]";
@@ -352,26 +411,33 @@ void sendState() {
     web::post(g_win, j);
 }
 
-// "Detect genres": listens to the tracks not done yet, one at a time, until the playlist changes. Rows that become
-// ready meanwhile (a local file came since) are taken too.
+// "Detect genres": listens to the tracks not done yet (2 concurrent low-priority workers so audio decode,
+// resampling and ANE/GPU inference overlap), until the playlist changes.
 void startReading(int generation) {
+    const int kWorkers = 2;
     {
         std::lock_guard<std::mutex> l(g_lock);
         g_wantDetect = true, g_dirty = true;
         if (g_listening) return;
         g_listening = true, g_stopListening = false;
+        g_activeWorkers = kWorkers;
     }
-    plat::background([generation] {
+    auto worker = [generation] {
         plat::lowPriorityThread();
+        auto exitWorker = [&] {
+            if (--g_activeWorkers <= 0) g_activeWorkers = 0, g_listening = false;
+            g_dirty = true;
+        };
         for (;;) {
             std::string uri;
             size_t i = 0;
             {
                 std::lock_guard<std::mutex> l(g_lock);
-                if (generation != g_generation || g_stopListening) { g_listening = false, g_dirty = true; return; }
-                while (i < g_rows.size() && g_rows[i].done) i++;
-                if (i >= g_rows.size()) { g_listening = false, g_dirty = true; return; }
+                if (generation != g_generation || g_stopListening) { exitWorker(); return; }
+                while (i < g_rows.size() && (g_rows[i].done || g_rows[i].busy)) i++;
+                if (i >= g_rows.size()) { exitWorker(); return; }
                 uri = g_rows[i].uri;
+                g_rows[i].busy = true;
                 g_rows[i].state = "Listening";
                 g_dirty = true;
             }
@@ -380,17 +446,20 @@ void startReading(int generation) {
             bool ok = detectOnce(uri, &st, &why, [&](genres::Style* out, std::string* w) { return detectTrack(uri, out, w); });
             std::lock_guard<std::mutex> l(g_lock);
             // (the rows are another playlist's by now: a window opened on it lists it half a second later)
-            if (generation != g_generation || i >= g_rows.size() || g_rows[i].uri != uri) { g_listening = false, g_dirty = true; return; }
+            if (generation != g_generation || i >= g_rows.size() || g_rows[i].uri != uri) { exitWorker(); return; }
             Row& r = g_rows[i];
+            r.busy = false;
             if (g_stopListening) {  // stopped while listening: this one stays undone
-                r.state.clear(), g_listening = false, g_dirty = true;
+                r.state.clear();
+                exitWorker();
                 return;
             }
             r.style = st, r.has = ok, r.done = true, r.state = ok ? "" : why;
             r.waiting = !ok && waitsForAudio(why);  // (its local file went meanwhile)
             g_dirty = true;
         }
-    });
+    };
+    for (int w = 0; w < kWorkers; w++) plat::background(worker);
 }
 
 // A playlist track as a row: its collection entry and Genre, a result found before, or why it can't be listened to (main thread).
@@ -633,13 +702,17 @@ void fillWhenAnalysed(const std::string& uri, int attempt) {
     std::unique_lock<std::mutex> l(g_qLock);
     auto at = g_stageAt.find(uri);
     bool busy = !t.analysed || (at != g_stageAt.end() && now() - at->second < kQuiet);
-    if (fill && busy && attempt < 120) {
-        l.unlock();
-        plat::onMainAfter(5, [uri, attempt] { fillWhenAnalysed(uri, attempt + 1); });
-        return;
-    }
     if (!fill) {
         g_pending.erase(uri), g_stageAt.erase(uri);
+        return;
+    }
+    if (busy) {
+        if (attempt < 120) {
+            l.unlock();
+            plat::onMainAfter(5, [uri, attempt] { fillWhenAnalysed(uri, attempt + 1); });
+        } else {
+            g_pending.erase(uri), g_stageAt.erase(uri);
+        }
         return;
     }
     g_queue.push_back(uri);
@@ -785,6 +858,14 @@ RBM_PROVIDE("genres", "genres.forTrack", provideForTrack, &g_on);
 // on a deck) then doesn't wait for it before its beat grid shows (bettergrid asks for the genre first; loading takes
 // most of a second).
 static void init() {
+    plat::background([] {
+        auto uris = library::genreUris();
+        {
+            std::lock_guard<std::mutex> kl(g_knownLock);
+            for (auto& u : uris) g_knownGenres.insert(std::move(u));
+        }
+        g_knownReady.store(true, std::memory_order_release);
+    });
     startupTask([] {
         if (g_on && opt::warmup.integer()) genres::modelAvailable();
     });

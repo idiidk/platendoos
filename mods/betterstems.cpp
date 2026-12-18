@@ -24,9 +24,11 @@
 #include "betterstems_backend.h"
 #include <atomic>
 #include <chrono>
-#include <thread>
 #include <cmath>
+#include <condition_variable>
+#include <memory>
 #include <mutex>
+#include <thread>
 #include <vector>
 
 using namespace rbm;
@@ -51,18 +53,23 @@ constexpr int kSources = 4;  // drums, bass, other, vocals
 
 struct Fft {
     dsp::RealFFT dft{12};  // kNfft = 4096
-    std::vector<float> window, envelope;  // hann; the inverse STFT's window-square sum at each output sample
+    std::vector<float> window, winScale, invEnvelope;  // hann; hann * iscale; 1 / overlap-add window-square sum
     Fft() {
         window.resize(kNfft);
-        for (int k = 0; k < kNfft; k++) window[k] = 0.5f - 0.5f * cosf(2 * (float)M_PI * k / kNfft);  // periodic
+        winScale.resize(kNfft);
+        const float iscale = sqrtf(kNfft) / kNfft;
+        for (int k = 0; k < kNfft; k++) {
+            window[k] = 0.5f - 0.5f * cosf(2 * (float)M_PI * k / kNfft);  // periodic
+            winScale[k] = window[k] * iscale;
+        }
         // torch.istft (center) over kFrames + 4 frames; output sample i is at 2048 + kPadL + i of its overlap-add.
-        envelope.resize(kL);
+        invEnvelope.resize(kL);
         for (int i = 0; i < kL; i++) {
             int j = kNfft / 2 + kPadL + i;
             double e = 0;
             for (int t = 0; t < kFrames + 4; t++)
                 if (j >= t * kHop && j < t * kHop + kNfft) e += (double)window[j - t * kHop] * window[j - t * kHop];
-            envelope[i] = (float)e;
+            invEnvelope[i] = e > 1e-11 ? (float)(1.0 / e) : 0.f;
         }
     }
 };
@@ -72,36 +79,68 @@ const Fft& fft() {
 }
 
 // Demucs' spectrogram of one channel (kL samples) into the model's input: re and im planes, [kBins][kFrames] each.
+// Tiled 16 frames at a time so the [kBins][kFrames] transpose writes contiguous 64-byte bursts.
 void spectrogram(const float* x, float* re, float* im) {
     const Fft& f = fft();
-    std::vector<float> y(kY), frame(kNfft), orr(kNfft / 2), oi(kNfft / 2);
+    constexpr int kTile = 16;
+    thread_local std::vector<float> y, frame, tRe, tIm;
+    if (y.size() != (size_t)kY) y.resize((size_t)kY);
+    if (frame.size() != (size_t)kNfft) frame.resize((size_t)kNfft);
+    if (tRe.size() != (size_t)kTile * kBins) tRe.resize((size_t)kTile * kBins);
+    if (tIm.size() != (size_t)kTile * kBins) tIm.resize((size_t)kTile * kBins);
     for (int i = 0; i < kPadL; i++) y[i] = x[kPadL - i];
     memcpy(y.data() + kPadL, x, kL * sizeof(float));
     for (int j = 0; j < kPadR; j++) y[kPadL + kL + j] = x[kL - 2 - j];
     const float scale = 0.5f / sqrtf(kNfft);  // the forward FFT is twice the DFT; torch's "normalized"
-    for (int t = 0; t < kFrames; t++) {
-        for (int k = 0; k < kNfft; k++) frame[k] = y[t * kHop + k] * f.window[k];
-        f.dft.forward(frame.data(), orr.data(), oi.data());
-        re[t] = orr[0] * scale, im[t] = 0;  // DC (oi[0] is the Nyquist bin, which the model doesn't get)
-        for (int b = 1; b < kBins; b++) re[b * kFrames + t] = orr[b] * scale, im[b * kFrames + t] = oi[b] * scale;
+    for (int t0 = 0; t0 < kFrames; t0 += kTile) {
+        int nt = std::min(kTile, kFrames - t0);
+        for (int dt = 0; dt < nt; dt++) {
+            const float* yp = y.data() + (t0 + dt) * kHop;
+            for (int k = 0; k < kNfft; k++) frame[k] = yp[k] * f.window[k];
+            float* orr = tRe.data() + (size_t)dt * kBins;
+            float* oi = tIm.data() + (size_t)dt * kBins;
+            f.dft.forward(frame.data(), orr, oi);
+            orr[0] *= scale;
+            oi[0] = 0.f;  // DC (oi[0] is the Nyquist bin, which the model doesn't get)
+            for (int b = 1; b < kBins; b++) orr[b] *= scale, oi[b] *= scale;
+        }
+        for (int b = 0; b < kBins; b++) {
+            float* dr = re + (size_t)b * kFrames + t0;
+            float* di = im + (size_t)b * kFrames + t0;
+            for (int dt = 0; dt < nt; dt++) dr[dt] = tRe[(size_t)dt * kBins + b], di[dt] = tIm[(size_t)dt * kBins + b];
+        }
     }
 }
 
 // The inverse (Demucs' _ispec): one source channel's re and im planes back to kL samples, added to out.
 void inverse(const float* re, const float* im, float* out) {
     const Fft& f = fft();
-    std::vector<float> acc(kNfft + (kFrames + 3) * kHop), ir(kNfft / 2), ii(kNfft / 2), frame(kNfft);
-    // the inverse FFT gives N * the signal for this packing; torch's "normalized" multiplies by sqrt(N).
-    const float scale = sqrtf(kNfft) / kNfft;
-    for (int t = 0; t < kFrames; t++) {
-        ir[0] = re[t], ii[0] = 0;  // DC; the Nyquist bin is 0
-        for (int b = 1; b < kBins; b++) ir[b] = re[b * kFrames + t], ii[b] = im[b * kFrames + t];
-        f.dft.inverse(ir.data(), ii.data(), frame.data());
-        float* a = acc.data() + (t + 2) * kHop;  // torch's frame t + 2 (Demucs pads 2 empty frames on each side)
-        for (int k = 0; k < kNfft; k++) a[k] += frame[k] * scale * f.window[k];
+    constexpr int kTile = 16;
+    constexpr size_t kAcc = (size_t)(kNfft + (kFrames + 3) * kHop);
+    thread_local std::vector<float> acc, frame, tRe, tIm;
+    if (acc.size() != kAcc) acc.resize(kAcc);
+    memset(acc.data(), 0, kAcc * sizeof(float));
+    if (frame.size() != (size_t)kNfft) frame.resize((size_t)kNfft);
+    if (tRe.size() != (size_t)kTile * kBins) tRe.resize((size_t)kTile * kBins);
+    if (tIm.size() != (size_t)kTile * kBins) tIm.resize((size_t)kTile * kBins);
+    for (int t0 = 0; t0 < kFrames; t0 += kTile) {
+        int nt = std::min(kTile, kFrames - t0);
+        for (int b = 0; b < kBins; b++) {
+            const float* sr = re + (size_t)b * kFrames + t0;
+            const float* si = im + (size_t)b * kFrames + t0;
+            for (int dt = 0; dt < nt; dt++) tRe[(size_t)dt * kBins + b] = sr[dt], tIm[(size_t)dt * kBins + b] = si[dt];
+        }
+        for (int dt = 0; dt < nt; dt++) {
+            float* ir = tRe.data() + (size_t)dt * kBins;
+            float* ii = tIm.data() + (size_t)dt * kBins;
+            ii[0] = 0.f;  // DC; the Nyquist bin is 0
+            f.dft.inverse(ir, ii, frame.data());
+            float* a = acc.data() + (t0 + dt + 2) * kHop;  // torch's frame t + 2 (Demucs pads 2 empty frames on each side)
+            for (int k = 0; k < kNfft; k++) a[k] += frame[k] * f.winScale[k];
+        }
     }
     const float* a = acc.data() + kNfft / 2 + kPadL;
-    for (int i = 0; i < kL; i++) out[i] += f.envelope[i] > 1e-11f ? a[i] / f.envelope[i] : 0;
+    for (int i = 0; i < kL; i++) out[i] += a[i] * f.invEnvelope[i];
 }
 
 }  // namespace
@@ -233,51 +272,121 @@ std::string version() { return active() ? g_version : ""; }
 
 const double kGridFirst = 8;  // s a segment waits at most for an analysis' beat stage (betterstems_grid_first)
 
-// One model segment (kL samples, planar stereo) -> sources (kSources x 2 x kL, added to out). *modelTime: the model's
-// own time, s.
-static bool segment(const float* l, const float* r, std::vector<float>& out, double* modelTime) {
-    std::vector<float> mix(2 * kL), mag((size_t)4 * kBins * kFrames);
-    memcpy(mix.data(), l, kL * sizeof(float));
-    memcpy(mix.data() + kL, r, kL * sizeof(float));
-    for (int c = 0; c < 2; c++) {
-        float* re = mag.data() + (size_t)(2 * c) * kBins * kFrames;
-        spectrogram(mix.data() + (size_t)c * kL, re, re + (size_t)kBins * kFrames);
+// Persistent per-segment buffers (mix/mag/spec/wave, ~69 MB each) pooled across segments and chunks
+// so separation doesn't allocate/fault/free ~69 MB every segment; idle buffers are released after 30 s.
+namespace {
+struct SegBuf {
+    std::vector<float> mix;   // 2 * kL
+    std::vector<float> mag;   // 4 * kBins * kFrames
+    std::vector<float> spec;  // kSources * 4 * kBins * kFrames
+    std::vector<float> wave;  // kSources * 2 * kL
+    void ensureIn() {
+        if (mix.size() != (size_t)2 * kL) mix.resize((size_t)2 * kL);
+        if (mag.size() != (size_t)4 * kBins * kFrames) mag.resize((size_t)4 * kBins * kFrames);
     }
+    void ensureOut() {
+        if (spec.capacity() < (size_t)kSources * 4 * kBins * kFrames)
+            spec.reserve((size_t)kSources * 4 * kBins * kFrames);
+        if (wave.capacity() < (size_t)kSources * 2 * kL)
+            wave.reserve((size_t)kSources * 2 * kL);
+    }
+};
+std::mutex g_bufPoolLock;
+std::vector<std::unique_ptr<SegBuf>> g_bufPool;
+double g_bufPoolLastUsed = 0;
+
+struct SegBufGuard {
+    std::unique_ptr<SegBuf> buf;
+    SegBufGuard() {
+        std::lock_guard<std::mutex> lk(g_bufPoolLock);
+        g_bufPoolLastUsed = now();
+        if (!g_bufPool.empty()) {
+            buf = std::move(g_bufPool.back());
+            g_bufPool.pop_back();
+        } else {
+            buf = std::make_unique<SegBuf>();
+        }
+    }
+    ~SegBufGuard() {
+        if (!buf) return;
+        std::lock_guard<std::mutex> lk(g_bufPoolLock);
+        g_bufPoolLastUsed = now();
+        if (g_bufPool.size() < 2) g_bufPool.push_back(std::move(buf));
+    }
+    SegBuf* operator->() { return buf.get(); }
+};
+}  // namespace
+
+static void prepSegment(SegBuf& b, const float* l, const float* r) {
+    b.ensureIn();
+    memcpy(b.mix.data(), l, kL * sizeof(float));
+    memcpy(b.mix.data() + kL, r, kL * sizeof(float));
+    plat::parallelFor(2, [&](size_t c) {
+        float* re = b.mag.data() + (size_t)(2 * c) * kBins * kFrames;
+        spectrogram(b.mix.data() + (size_t)c * kL, re, re + (size_t)kBins * kFrames);
+    });
+}
+
+static void waitGridFirst() {
     // The beat grid first. A track loaded on a deck is analysed and separated at the same moment, and the model would
     // share the GPU (or the cores) with Beat This! and rekordbox's beat detection, which the DJ needs sooner than the
     // stems: a segment waits while an analysis is at its beat stage, a few seconds at most. Not while a deck's stems
     // are needed now (a stem control on: stemcache's "stemcache.stemsNeeded"): then the DJ is waiting for the stems.
-    if (opt::gridFirst.integer()) {
-        double t0 = now();
-        auto needed = service<bool (*)()>("stemcache.stemsNeeded");
-        while (analysisBeatStage() && !(needed && needed()) && now() - t0 < kGridFirst)
-            std::this_thread::sleep_for(std::chrono::milliseconds(20));
-        static std::atomic<int> said{0};
-        if (now() - t0 >= 0.3 && said++ < 5) logf("betterstems: waited %.1f s for an analysis' beat stage", now() - t0);
+    if (!opt::gridFirst.integer()) return;
+    double t0 = now();
+    auto needed = service<bool (*)()>("stemcache.stemsNeeded");
+    auto gridBusy = service<bool (*)()>("bettergrid.busy");
+    while ((analysisBeatStage() || (gridBusy && gridBusy())) && !(needed && needed()) && now() - t0 < kGridFirst)
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    static std::atomic<int> said{0};
+    if (now() - t0 >= 0.3 && said++ < 5) logf("betterstems: waited %.1f s for an analysis' beat stage", now() - t0);
+}
+
+static bool runPredict(const SegBuf& inB, std::vector<float>& spec, std::vector<float>& wave, int* levelOut, double* modelTime) {
+    std::lock_guard<std::mutex> lk(g_lock);
+    if (g_state != 2 && g_state != 1) return false;  // (another thread switched HTDemucs off meanwhile)
+    std::string err;
+    static int timed;  // the first few segments' model time, for the log (CPU vs GPU)
+    double t0 = now();
+    if (levelOut) *levelOut = betterstems_backend::level();
+    if (!betterstems_backend::predict(inB.mix.data(), kL, inB.mag.data(), kBins, kFrames, kSources, spec, wave, &err)) {
+        logf("betterstems: prediction failed: %s", err.c_str());
+        return false;
     }
+    if (modelTime) *modelTime = now() - t0;
+    if (timed < 3) logf("betterstems: segment %d took %.2f s in the model", ++timed, now() - t0);
+    return true;
+}
+
+static void runInverse(const std::vector<float>& spec, std::vector<float>& wave) {
+    plat::parallelFor((size_t)kSources * 2, [&](size_t sc) {
+        int s = (int)(sc / 2), c = (int)(sc % 2);
+        const float* re = spec.data() + (size_t)(s * 4 + 2 * c) * kBins * kFrames;
+        inverse(re, re + (size_t)kBins * kFrames, wave.data() + (size_t)sc * kL);
+    });
+}
+
+static void addWeighted(std::vector<float>& acc, std::vector<float>& sum, const std::vector<float>& weight,
+                        const std::vector<float>& wave, int n, int start) {
+    for (int j = 0; j < kL; j++) sum[start + j] += weight[j];
+    for (int o = 0; o < 8; o++) {
+        float* dst = acc.data() + (size_t)o * n + start;
+        const float* src = wave.data() + (size_t)o * kL;
+        for (int j = 0; j < kL; j++) dst[j] += weight[j] * src[j];
+    }
+}
+
+// One model segment (kL samples, planar stereo) -> sources (kSources x 2 x kL, into out). *modelTime: the model's
+// own time, s.
+static bool segment(const float* l, const float* r, std::vector<float>& out, double* modelTime) {
+    SegBufGuard sb;
+    sb->ensureOut();
+    prepSegment(*sb.buf, l, r);
+    waitGridFirst();
     for (;;) {
-        std::vector<float> spec, wave;
-        int level;
-        {
-            std::lock_guard<std::mutex> lk(g_lock);
-            if (g_state != 2 && g_state != 1) return false;  // (another thread switched HTDemucs off meanwhile)
-            std::string err;
-            static int timed;  // the first few segments' model time, for the log (CPU vs GPU)
-            double t0 = now();
-            level = betterstems_backend::level();
-            if (!betterstems_backend::predict(mix.data(), kL, mag.data(), kBins, kFrames, kSources, spec, wave, &err)) {
-                logf("betterstems: prediction failed: %s", err.c_str());
-                return false;
-            }
-            if (modelTime) *modelTime = now() - t0;
-            if (timed < 3) logf("betterstems: segment %d took %.2f s in the model", ++timed, now() - t0);
-        }
-        out.assign(wave.begin(), wave.end());  // the waveform branch, plus the spectrogram branch's inverse
-        for (int s = 0; s < kSources; s++)
-            for (int c = 0; c < 2; c++) {
-                const float* re = spec.data() + (size_t)(s * 4 + 2 * c) * kBins * kFrames;
-                inverse(re, re + (size_t)kBins * kFrames, out.data() + (size_t)(s * 2 + c) * kL);
-            }
+        int level = 0;
+        if (!runPredict(*sb.buf, sb->spec, out, &level, modelTime)) return false;
+        runInverse(sb->spec, out);
 #if RBM_MAC_X86 || defined(_WIN32)
         std::string why;
         if (usable(l, r, out, &why)) return true;
@@ -303,37 +412,188 @@ static bool separate(const float* inL, const float* inR, int n, float* const out
     // Segments across the input, overlapping, cross-faded with triangular weights (as Demucs' apply_model); a
     // shorter input is zero-padded around its middle.
     int count = n <= kL ? 1 : (int)ceil((n - kL) / (0.75 * kL)) + 1;
-    std::vector<float> weight(kL);
-    for (int j = 0; j < kL; j++) weight[j] = (float)std::min(j + 1, kL - j) / (kL / 2);
-    std::vector<float> acc((size_t)8 * n, 0.f), sum(n, 0.f), l(kL), r(kL), res;
     // Before each segment the caller gets a turn ("stemcache.betweenSegments", on this thread and outside the model's
     // lock): stemcache separates a window at a deck's playhead there when the DJ is waiting for stems, which is one
     // more call of this function, of one segment.
     auto between = service<void (*)()>("stemcache.betweenSegments");
-    for (int k = 0; k < count; k++) {
+    if (count == 1) {
         if (between) between();
-        int start = count == 1 ? -(kL - n) / 2 : (int)llround((double)k * (n - kL) / (count - 1));
-        for (int j = 0; j < kL; j++) {
-            int i = start + j;
-            l[j] = i >= 0 && i < n ? inL[i] : 0, r[j] = i >= 0 && i < n ? inR[i] : 0;
-        }
+        std::vector<float> l(kL, 0.f), r(kL, 0.f), res;
+        int pad = (kL - n) / 2;
+        memcpy(l.data() + pad, inL, (size_t)n * sizeof(float));
+        memcpy(r.data() + pad, inR, (size_t)n * sizeof(float));
         double segmentAt = now();
         if (!segment(l.data(), r.data(), res)) return false;
-        // While a deck plays, a rest after each segment (betterstems_live_rest times the segment's own time, half a
-        // second at most; 0: none): the model fills the GPU the waveforms are drawn with, segment after segment.
         if (double rest = slowdrive::deckPlays() ? opt::liveRest.number() : 0; rest > 0)
             std::this_thread::sleep_for(std::chrono::duration<double>(std::min(0.5, (now() - segmentAt) * rest)));
-        for (int j = 0; j < kL; j++) {
-            int i = start + j;
-            if (i < 0 || i >= n) continue;
-            float w = count == 1 ? 1 : weight[j];
-            sum[i] += w;
-            for (int o = 0; o < 8; o++) acc[(size_t)o * n + i] += w * res[(size_t)o * kL + j];
-        }
+        for (int o = 0; o < 8; o++) memcpy(out[o], res.data() + (size_t)o * kL + pad, (size_t)n * sizeof(float));
+        return true;
     }
-    for (int o = 0; o < 8; o++)
-        for (int i = 0; i < n; i++) out[o][i] = acc[(size_t)o * n + i] / sum[i];
+    std::vector<float> weight(kL);
+    for (int j = 0; j < kL; j++) weight[j] = (float)std::min(j + 1, kL - j) / (kL / 2);
+    std::vector<float> acc((size_t)8 * n, 0.f), sum(n, 0.f);
+    SegBufGuard sb[2];
+    sb[0]->ensureIn(), sb[0]->ensureOut();
+    sb[1]->ensureIn(), sb[1]->ensureOut();
+    auto segStart = [&](int k) { return (int)llround((double)k * (n - kL) / (count - 1)); };
+
+    // Double-buffered pipeline: compute segment k+1's STFT and segment k-1's iSTFT + overlap-add on CPU
+    // while the GPU runs predict(k).
+    prepSegment(*sb[0].buf, inL + segStart(0), inR + segStart(0));
+
+    std::mutex workerMx;
+    std::condition_variable workerCv;
+    bool workerDone = true;
+    int prevLevel = 0;
+
+    for (int k = 0; k < count; k++) {
+        if (!g_on || quitting()) return false;
+        if (between) between();
+        if (!g_on || quitting()) return false;
+        waitGridFirst();
+
+        int cur = k & 1;
+        int other = 1 - cur;
+        bool doPost = (k > 0);
+        bool doNext = (k + 1 < count);
+        int prevStart = doPost ? segStart(k - 1) : 0;
+        int nextStart = doNext ? segStart(k + 1) : 0;
+        bool postBad = false;
+        std::string postWhy;
+
+        if (doPost || doNext) {
+            {
+                std::lock_guard<std::mutex> lk(workerMx);
+                workerDone = false;
+            }
+            plat::background([&] {
+                if (doPost) {
+                    runInverse(sb[other]->spec, sb[other]->wave);
+#if RBM_MAC_X86 || defined(_WIN32)
+                    if (usable(inL + prevStart, inR + prevStart, sb[other]->wave, &postWhy))
+                        addWeighted(acc, sum, weight, sb[other]->wave, n, prevStart);
+                    else
+                        postBad = true;
+#else
+                    addWeighted(acc, sum, weight, sb[other]->wave, n, prevStart);
+#endif
+                }
+                if (doNext) prepSegment(*sb[other].buf, inL + nextStart, inR + nextStart);
+                {
+                    std::lock_guard<std::mutex> lk(workerMx);
+                    workerDone = true;
+                }
+                workerCv.notify_one();
+            });
+        }
+
+        double segmentAt = now();
+        int curLevel = 0;
+        bool predOk = runPredict(*sb[cur].buf, sb[cur]->spec, sb[cur]->wave, &curLevel, nullptr);
+        // While a deck plays, a rest after each segment (betterstems_live_rest times the segment's own time, half a
+        // second at most; 0: none): the model fills the GPU the waveforms are drawn with, segment after segment.
+        if (predOk) {
+            if (double rest = slowdrive::deckPlays() ? opt::liveRest.number() : 0; rest > 0)
+                std::this_thread::sleep_for(std::chrono::duration<double>(std::min(0.5, (now() - segmentAt) * rest)));
+        }
+
+        if (doPost || doNext) {
+            std::unique_lock<std::mutex> lk(workerMx);
+            workerCv.wait(lk, [&] { return workerDone; });
+        }
+
+        if (!predOk) return false;
+
+#if RBM_MAC_X86 || defined(_WIN32)
+        if (postBad) {
+            bool retry = false;
+            {
+                std::lock_guard<std::mutex> lk(g_lock);
+                if (g_state != 2 && g_state != 1) return false;
+                logf("betterstems: HTDemucs gave unusable stems (%s)", postWhy.c_str());
+                if (betterstems_backend::safer(prevLevel)) {
+                    retry = true;
+                } else {
+                    g_state = -1;
+                    logf("betterstems: HTDemucs is off until rekordbox restarts, rekordbox's own engine separates");
+                    betterstems_backend::unload();
+                    return false;
+                }
+            }
+            if (retry) {
+                std::vector<float> fixed;
+                if (!segment(inL + prevStart, inR + prevStart, fixed)) return false;
+                addWeighted(acc, sum, weight, fixed, n, prevStart);
+                // Re-run segment k at the safer level so it uses the safer session too.
+                if (!runPredict(*sb[cur].buf, sb[cur]->spec, sb[cur]->wave, &curLevel, nullptr)) return false;
+            }
+        }
+#else
+        (void)postBad;
+        (void)postWhy;
+        (void)prevLevel;
+        (void)prevStart;
+#endif
+        prevLevel = curLevel;
+    }
+
+    // Post-process the last segment (count - 1).
+    {
+        int last = (count - 1) & 1;
+        int lastStart = segStart(count - 1);
+        runInverse(sb[last]->spec, sb[last]->wave);
+#if RBM_MAC_X86 || defined(_WIN32)
+        std::string lastWhy;
+        if (usable(inL + lastStart, inR + lastStart, sb[last]->wave, &lastWhy)) {
+            addWeighted(acc, sum, weight, sb[last]->wave, n, lastStart);
+        } else {
+            bool retry = false;
+            {
+                std::lock_guard<std::mutex> lk(g_lock);
+                if (g_state != 2 && g_state != 1) return false;
+                logf("betterstems: HTDemucs gave unusable stems (%s)", lastWhy.c_str());
+                if (betterstems_backend::safer(prevLevel)) {
+                    retry = true;
+                } else {
+                    g_state = -1;
+                    logf("betterstems: HTDemucs is off until rekordbox restarts, rekordbox's own engine separates");
+                    betterstems_backend::unload();
+                    return false;
+                }
+            }
+            if (retry) {
+                std::vector<float> fixed;
+                if (!segment(inL + lastStart, inR + lastStart, fixed)) return false;
+                addWeighted(acc, sum, weight, fixed, n, lastStart);
+            }
+        }
+#else
+        addWeighted(acc, sum, weight, sb[last]->wave, n, lastStart);
+#endif
+    }
+
+    for (int i = 0; i < n; i++) sum[i] = 1.f / sum[i];
+    for (int o = 0; o < 8; o++) {
+        const float* src = acc.data() + (size_t)o * n;
+        for (int i = 0; i < n; i++) out[o][i] = src[i] * sum[i];
+    }
     return true;
+}
+
+static void tick() {
+    static double nextAt = 0;
+    double t = now();
+    if (t < nextAt) return;
+    nextAt = t + 10.0;
+    std::vector<std::unique_ptr<SegBuf>> drop;
+    {
+        std::lock_guard<std::mutex> lk(g_bufPoolLock);
+        if (!g_bufPool.empty() && t - g_bufPoolLastUsed > 30.0) drop.swap(g_bufPool);
+    }
+    if (!drop.empty()) {
+        auto box = std::make_shared<std::vector<std::unique_ptr<SegBuf>>>(std::move(drop));
+        plat::background([box] {});
+    }
 }
 
 static void init() {
@@ -369,7 +629,7 @@ namespace { const rbm::settings::Area kArea{"stems", "Stems",
     "How stems are separated and which ones are kept.",
     "<path d=\"M3 13V8M6.3 13V3M9.7 13V6M13 13V10\"/>", 20}; }
 
-RBM_MOD({.name = "betterstems", .init = init, .enabled = &g_on,
+RBM_MOD({.name = "betterstems", .init = init, .tick = tick, .enabled = &g_on,
          .title = "HTDemucs stems",
          .about = "Separates stems with HTDemucs v4 instead of rekordbox's own engine: cleaner stems.",
          .area = "stems", .order = 20});

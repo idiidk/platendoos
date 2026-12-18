@@ -3,6 +3,7 @@
 #pragma once
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -21,6 +22,10 @@ bool probe(const std::string& path, Info* out);
 bool readMono(const std::string& path, std::vector<float>* out, int* rate);
 // The same as 16-bit stereo, interleaved (L, R): for a 16-bit file, its exact samples.
 bool readStereo16(const std::string& path, std::vector<int16_t>* out, int* rate);
+// Streams 16-bit stereo PCM in chunks (~65536 frames), calling onChunk(interleaved, frames) after each chunk.
+// Return false from onChunk to stop early. Returns true if the entire file decoded cleanly.
+bool streamStereo16(const std::string& path, int* rate, long long* totalFrames,
+                    const std::function<bool(const int16_t*, size_t)>& onChunk);
 // True when both files decode to exactly the same 16-bit stereo samples (and the same length and rate).
 bool sameSamples(const std::string& a, const std::string& b);
 

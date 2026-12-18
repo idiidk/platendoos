@@ -14,12 +14,15 @@ last used. rekordbox's categories are under **rekordbox** in the sidebar.
 
 - Radio buttons become **one choice**, checkboxes **switches**; drop-downs and sliders stay.
 - rekordbox's **?** help is a small mark next to a setting: hover or click it.
-- **Search** finds rekordbox's settings and the mods' at once, and you can change them right in the results.
+- **Search** (`⌘F` on macOS, `Ctrl+F` on Windows) matches multiple words across rekordbox's settings and the mods'
+  at once, and you can change them right in the results. Use the **Changed** filter to see only options that differ
+  from their defaults, and navigate categories and results with the keyboard.
 - **Plan**, **Keyboard** and **DVS**, and sections with lists or text fields, show an **Open in rekordbox** button
   that opens rekordbox's own dialog on that page.
 
-Changes are saved by rekordbox itself, exactly as in its own dialog. On Windows the window can go behind rekordbox's;
-the gear brings it back.
+Changes are saved by rekordbox itself, exactly as in its own dialog. Tool windows close with `⌘W` on macOS and
+remember their size and position on Windows (on Windows the window can go behind rekordbox's; the gear brings it
+back).
 
 ## Settings
 

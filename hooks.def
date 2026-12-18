@@ -108,6 +108,9 @@ HOOK(an_embed, "__ZN8analyzer18CBeatAnalyzeThread7analyzeEv", 0, 1, "__ZN17featu
 HOOK(an_seek, "__ZN8analyzer18CBeatAnalyzeThread7analyzeEv", 0, 1, "__ZN8analyzer18CBeatAnalyzeThread15createSeekTableEv", -1)
 // timing: Thread::sleep(10) while the stream isn't ready yet: analyze() first chunk, getStreamAt() every chunk
 HOOK(an_wait1, "__ZN8analyzer18CBeatAnalyzeThread7analyzeEv", 1, 3, "__ZN4juce6Thread5sleepEi", -1)
+HOOK(an_chunkSleep, "__ZN8analyzer18CBeatAnalyzeThread7analyzeEv", 2, 3, "__ZN4juce6Thread5sleepEi", -1)
+HOOK(an_keyResample, "__ZN8analyzer18CBeatAnalyzeThread7analyzeEv", 0, 1, "__ZN8analyzer12BALibWrapper8ResampleEPfiS1_ifiiS1_", -1)
+HOOK(an_createWave, "__ZN8analyzer18CBeatAnalyzeThread7analyzeEv", 0, 1, "__ZN8analyzer11WaveCreator10createWaveEbbbb", -1)
 HOOK(an_wait2, "__ZN8analyzer18CBeatAnalyzeThread11getStreamAtEPN6rbxfrm17PcmReaderTemplateINS1_6Float2EEEmPsS6_mPfS7_m", 0, 1, "__ZN4juce6Thread5sleepEi", -1)
 // analyzer: execAnalyzeCollection -> bl CAnalyzerIF::cancel_analyze(id): queuing a newly loaded track cancels
 // the other running analyses whose stored status still says "needs analysis", which then start over
@@ -262,12 +265,28 @@ HOOK(output_sync, "__ZN2rb16CoreAudioClasses17CoreAudioInternal11audioIOProcEjPK
 HOOK(prefs_audio_row, "__ZN27PreferencePageItemComponent11setPageNameERKN4juce6StringE", 0, 1, "__ZN17ItemPageComponent11setItemListERKN4juce5ArrayIN14PreferenceItem4TypeENS0_20DummyCriticalSectionELi0EEE", -1)
 // spotifydl: spotify::Client::Client -> adr x8, HttpsHalHelper::getCallback (the SDK's HTTPS GET, used for audio downloads)
 HOOK(sp_https_get, "__ZN9streaming7spotify6ClientC2Ev", 0, 1, "__ZN9streaming7spotify14HttpsHalHelper11getCallbackEPKcPK12SpHTTPHeaderjjPFv14SpNetworkErroriS3_iS6_jPKhjPvESA_SA_", 8)
+// spotifydl: spotify::Client::Client -> adr/lea TimerHalHelper::startTimerCallback (the SDK's timer HAL)
+HOOK(sp_timer_start, "__ZN9streaming7spotify6ClientC2Ev", 0, 1, "__ZN9streaming7spotify14TimerHalHelper18startTimerCallbackEjPFvPvES2_S2_", 8)
+// spotifydl: FileReadOgg::FrameAnalyzer::analyze -> bl FileReader::fileOpen: DownloadThread calls analyzeDownloadDataOgg
+//   on every 512 KB chunk, re-scanning the entire downloaded Ogg stream from byte 0 (O(N^2), 0.5-1.1 s per track) just to
+//   read constant rate/channels/bitsPerSample. Cache those 3 header fields after chunk 0.
+HOOK(sp_ogg_open, "__ZN6rbxfrm11FileReadOgg13FrameAnalyzer7analyzeERNSt3__16vectorINS_10FileReader9FrameInfoENS2_9allocatorIS5_EEEEPN4juce11InputStreamERx", 0, 1, "__ZN6rbxfrm10FileReader8fileOpenEPN4juce11InputStreamERKNS1_6StringEb", -1)
+// spotifydl: shorten hardcoded 50 ms / 100 ms polling sleeps in Spotify streaming reader, search, and library loaders
+HOOK(sp_stream_sleep, "__ZN6rbxfrm15StreamingReader8fileReadEiPNS_6Float2Ei", 0, 1, "__ZN4juce6Thread5sleepEi", -1)
+HOOK(sp_search_sleep, "__ZN2db13SpotifyBridge15getSearchTracksERKNS_13TrackListPathERKNS_15SearchConditionEb", 0, 1, "__ZN4juce6Thread5sleepEi", -1)
+HOOK(sp_lib_sleep, "__ZN2db20SpotifyLibraryLoader3runEv", 0, 1, "__ZN4juce6Thread5sleepEi", -1)
+HOOK(sp_lib_async_sleep, "__ZN2db25SpotifyLibraryAsyncLoader3runEv", 0, 1, "__ZN4juce6Thread5sleepEi", -1)
 // quickdeck: CAnalyzerIF::createMusicAnalyzeFileFromAudioPath -> bl CMusicAnalyzeFile::create_pmai(path, int*): a track's first
 //   analysis creates its ANLZ0000.DAT (on the analysis thread)
 HOOK(qd_create, "__ZN8analyzer11CAnalyzerIF35createMusicAnalyzeFileFromAudioPathENSt3__110shared_ptrINS_10DataSourceEEES4_jb", 0, 1, "__ZN8analyzer17CMusicAnalyzeFile11create_pmaiERKN4juce6StringEPi", -1)
 // quickdeck: DatabaseMediator::getTrackInfo(id, type, long) -> bl DataPath::DataPath(String const&, unsigned) for the track's
 //   analysis file (the row's analysis path; the first of the two is the audio file)
 HOOK(qd_anlzPath, "__ZN2db16DatabaseMediator12getTrackInfoEjNS_12_browse_typeEl", 1, 2, "__ZN8DataPathC1ERKN4juce6StringEj", -1)
+// quickdeck: UiPlayer::importFile -> bl DatabaseIF::importBridgeTrack(browseType, tracks, flag, withoutProgress):
+//   pass withoutProgress=true for deck loads so un-imported Spotify tracks import inline without the modal "Importing..." popup
+HOOK(qd_importBridge, "__ZN6djplay8UiPlayer10importFileEPN2db20MovableItemBasicInfoERNS1_12RowDataTrackEb", 0, 1, "__ZN2db10DatabaseIF17importBridgeTrackENS_12_browse_typeERKN4juce10OwnedArrayINS_12RowDataTrackENS2_20DummyCriticalSectionEEEbb", -1)
+// quickdeck: DatabaseMediator::ImportManager::run -> bl Thread::wait(500 - elapsed): skip the artificial 500 ms popup hold
+HOOK(qd_importWait, "__ZN2db16DatabaseMediator13ImportManager3runEv", 0, 1, "__ZNK4juce6Thread4waitEd", -1)
 // tfpool: madmom::analyze(String, String, std::string const&, ...) -> bl madmom::analyze(String, String, float*, float*, int,
 //   long long, bool): its arguments are noted for the warm-up at the next launch
 HOOK(tf_madmom, "__ZN6madmom7analyzeEN4juce6StringES1_RKNSt3__112basic_stringIcNS2_11char_traitsIcEENS2_9allocatorIcEEEEiibRN8nlohmann10basic_jsonINSB_11ordered_mapENS2_6vectorES8_bxydS6_NSB_14adl_serializerENSE_IhNS6_IhEEEEEE", 0, 1, "__ZN6madmom7analyzeEN4juce6StringES1_PfS2_ixb", -1)
@@ -348,6 +367,17 @@ HOOK(widevine_exists, "__ZN9streaming33CastlabsDecryptorDrmCdmRepository13Initia
 //   images were made from is noted after it)
 HOOK(ctb_position, "__ZN16CustomTextButton19setDrawablePositionERKN4juce9RectangleIfEE", 0, 1, "__ZN16CustomTextButton11setDrawableEPKN4juce8DrawableES3_", -1)
 HOOK(ctb_images, "__ZN16CustomTextButton11setDrawableEPKN4juce8DrawableES3_", 0, 1, "__ZN16CustomTextButton11createImageEPKN4juce8DrawableES3_", -1)
+// relayout: UiPlayer DB/analysis updates -> Component::sendLookAndFeelChange (replaced with repaint() to avoid walking ~10k children)
+HOOK(relayout_lafAnalyze, "__ZN6djplay8UiPlayer46handleDBMessageTrackStatusWhenAnalyzeCompletedEjlN2db26DBMessageToPlayerParameterE", 0, 1, "__ZN4juce9Component21sendLookAndFeelChangeEv", -1)
+HOOK(relayout_lafDbList, "__ZN6djplay8UiPlayer19handleDBMessageListEv", 0, 1, "__ZN4juce9Component21sendLookAndFeelChangeEv", -1)
+
+// tidyui: hide Free Plus header button, floating ad banner, and trial expiration nag dialogs
+HOOK(tidyui_planUpdate, "__ZN13MainComponent41updateStatusDependingOnSubscriptionStatusEv", 0, 1, "__ZN13MainComponent30updatePlanNameButtonAppearanceEv", -1)
+HOOK(tidyui_adInit, "__ZN9MainPanel17handleAsyncUpdateEv", 0, 1, "__ZN13MainComponent23advertisementWindowInitEv", -1)
+HOOK(tidyui_trialExp, "__ZN13MainComponent41updateStatusDependingOnSubscriptionStatusEv", 0, 1, "__ZN13MainComponent33showTrialExpirationDialogIfNeededEv", -1)
+
+// cleanload: UiPlayer::eventLoadFile -> DjEngineIF::clearActiveLoops (reset stems & key shift on fresh deck load)
+HOOK(cleanload_clear, "__ZN6djplay8UiPlayer13eventLoadFileEPNS_8SongInfoEPNS_8WaveDataEPNS_9sWavPointEPNS_8BeatInfoEPNS_10HotCueInfoEttPNS_15sWholeWavePointESC_NS_17WaveNormalizeCoefEPN6rbxfrm20IAudioSourceGainInfoENS_9eLoadTypeEbii", 0, 1, "__ZN8djengine10DjEngineIF16clearActiveLoopsENS_15EnPlayerChannelE", -1)
 // idlewake: MidiOutputHelper::run -> bl juce::WaitableEvent::wait(ms) (1 ms, a thousand times a second: longer when
 //   no priority message is queued), LevelMeter::drawMetalTextures -> bl juce::MultiTimer::startTimer(1, ms), the
 //   second of its two (every frame: left out while the meter shows 0)
@@ -369,6 +399,13 @@ HOOK(linein_dropExternal, "__ZN6djplay8UiPlayer24handleMessageDragAndDropENS_9eS
 // relayout: a tool window that was key goes back in front)
 HOOK(browse_toFront, "__ZN6browse10BrowseMain7resizedEv", 0, 1, "__ZN4juce9Component7toFrontEb", -1)
 
+// bettergrid (replace mode): CBeatAnalyzeThread::analyze -> bl BALibWrapper::Create (clearing bpmRangeMask skips
+// BALibWrapper's beat-detection DSP while keeping blue/CDJ waveforms intact) and AnalyzeJobBeatDetector::Detect ->
+// bl highPrecisionBeatAnalyze / legacyBeatAnalyze (Beat This! + multi-band flux fills the result directly, skipping madmom)
+HOOK(an_baCreate, "__ZN8analyzer18CBeatAnalyzeThread7analyzeEv", 0, 1, "__ZN8analyzer12BALibWrapper6CreateEbmiibbb", -1)
+HOOK(beat_highPrec, "__ZN8analyzer22AnalyzeJobBeatDetector6DetectEv", 0, 1, "__ZN8analyzer22AnalyzeJobBeatDetector24highPrecisionBeatAnalyzeEv", -1)
+HOOK(beat_legacy, "__ZN8analyzer22AnalyzeJobBeatDetector6DetectEv", 0, 1, "__ZN8analyzer22AnalyzeJobBeatDetector17legacyBeatAnalyzeEv", -1)
+
 // zoomout: the value of a deck's zoom level: UiPlayer::getWaveRatioValue -> b getWaveRatioValueForDJ (the second one: not
 // Mix Point Link's), and handleSwitchEvent's zoom in and zoom out -> bl it (after its reset and Mix Point Link's two)
 HOOK(zoom_value, "__ZN6djplay8UiPlayer17getWaveRatioValueEv", 1, 2, "__ZN6djplay8UiPlayer22getWaveRatioValueForDJEib", -2)
@@ -379,10 +416,10 @@ HOOK(zoom_out, "__ZN6djplay8UiPlayer17handleSwitchEventENS_10eMessageIDENS_9eSwi
 // it couldn't read (the last of its three Thread::sleep), and WidgetWaveView::initializeWave -> bl WaveZoom::setAudioSource
 HOOK(zoom_read, "__ZN6djplay12WaveDataZoom12readWaveDataEmmbbbN4juce5ArrayIiNS1_20DummyCriticalSectionELi0EEE", 0, 1, "__ZN6djplay8WaveZoom12readWaveZoomEmmbbbN4juce5ArrayIiNS1_20DummyCriticalSectionELi0EEE", -1)
 HOOK(zoom_wait, "__ZN6djplay8WaveZoom12readWaveZoomEmmbbbN4juce5ArrayIiNS1_20DummyCriticalSectionELi0EEE", 2, 3, "__ZN4juce6Thread5sleepEi", -1)
-HOOK(zoom_source, "__ZN6djplay14WidgetWaveView14initializeWaveEllPNS_8SongInfoEPNS_8WaveDataENS_8WaveTypeENS_9ColorTypeENS_8PartFlagEPNS_8BeatInfoEbN8djengine15EnPlayerChannelENS_17WaveNormalizeCoefE", 0, 1, "__ZN6djplay8WaveZoom14setAudioSourceERKN4juce4FileE", -1)// zoomout: a finished piece of waveform goes on screen: WidgetWaveView::loadWaveInfo -> bl OpenGLWaveImage::setVertices (the
+HOOK(zoom_source, "__ZN6djplay14WidgetWaveView14initializeWaveEllPNS_8SongInfoEPNS_8WaveDataENS_8WaveTypeENS_9ColorTypeENS_8PartFlagEPNS_8BeatInfoEbN8djengine15EnPlayerChannelENS_17WaveNormalizeCoefE", 0, 1, "__ZN6djplay8WaveZoom14setAudioSourceERKN4juce4FileE", -1)
+// zoomout: a finished piece of waveform goes on screen: WidgetWaveView::loadWaveInfo -> bl OpenGLWaveImage::setVertices (the
 // second of four: Metal, pieces smaller than the view)
 HOOK(zoom_place, "__ZN6djplay14WidgetWaveView12loadWaveInfoEv", 1, 4, "__ZN6djplay14WidgetWaveView15OpenGLWaveImage11setVerticesEN4juce25ReferenceCountedObjectPtrINS_8WaveViewEEEi", -1)
-
 #ifdef RBM_HOOK_OR_UNUSED
 #undef HOOK_OR
 #undef RBM_HOOK_OR_UNUSED

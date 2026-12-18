@@ -80,4 +80,11 @@ bool predictChunk(Model::Impl& I, const float* mel, int len, float* beatOut, flo
     return true;
 }
 
+bool predictBatch(Model::Impl& I, int count, const float* const* mels, const int* lens,
+                  float* const* beatOuts, float* const* downOuts) {
+    for (int i = 0; i < count; i++)
+        if (!predictChunk(I, mels[i], lens[i], beatOuts[i], downOuts[i])) return false;
+    return true;
+}
+
 }  // namespace beatthis

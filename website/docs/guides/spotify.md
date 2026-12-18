@@ -9,14 +9,17 @@ or stuck. platendoos fixes most of that.
 |---|---|---|
 | No stems for Spotify tracks | Stems on the deck, separated in memory | [stemcache](/mods/stemcache) |
 | Analysed only on a deck | Whole playlists analysed ahead, six at once | [analyzer](/mods/analyzer) |
-| Deck empty until the analysis is done | Waveforms and grid as soon as they exist | [quickdeck](/mods/quickdeck) |
+| Deck empty until the analysis is done | Waveforms and grid as soon as they exist, no blocking import pop-up | [quickdeck](/mods/quickdeck) |
 | Track lists load one by one | Several at once, big playlists about twice as fast | [spotifyapi](/mods/spotifyapi) |
+| Slow per-chunk Ogg rescans and polling sleeps | Cached Ogg headers and trimmed polling delays | [spotifydl](/mods/spotifydl) |
 | Playlists reload in a loop; downloads lock up | Fixed | [spotifyfix](/mods/spotifyfix) |
 | (7.2.19 Windows) stuck "loading the library" | Fixed | [spotifystart](/mods/spotifystart) |
 | Covers downloaded over and over | Kept in memory | [artcache](/mods/artcache) |
 | Only rekordbox can read a Spotify track | Auto cues and genres read it too, into memory | [spotifyaudio](/mods/spotifyaudio) |
 | No genre in Spotify playlists | Genres detected and shown | [genres](/mods/genres) |
+| Blank BPM, Key and Genre on Search / un-imported lists | Filled in from tracks platendoos already knows | [spotifymeta](/mods/spotifymeta) |
 | No cues until you set them | Hot cues and memory cues from the arrangement | [autocue](/mods/autocue) |
+| Hard to spot tempo-compatible tracks in Search | Sortable **BPM Δ** column updates live against the master deck | [bpmdelta](/mods/bpmdelta) |
 
 Spotify audio is only streamed, never written to disk. What's kept is what rekordbox keeps too: the analysis and your
 cues.

@@ -10,12 +10,14 @@
 //   config: tfpool=0 to disable
 //           tfpool_warmup=0 to skip the warm-up at launch (see below)
 #include "../core/rbmod.h"
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <new>
 #include <map>
+#include <set>
 #include <thread>
 #include <tuple>
 #include <mutex>
@@ -42,9 +44,16 @@ struct Key {
         return std::tie(path, a, b, threads) < std::tie(o.path, o.a, o.b, o.threads);
     }
 };
+struct IdleModel {
+    void* pimpl;
+    double idleSince;
+};
+constexpr double kIdleTtl = 300.0;  // release excess idle TF sessions after 5 minutes
+constexpr size_t kMaxWarmTotal = 2; // keep at most 2 warm sessions (e.g. model7 + model8)
+
 static std::mutex g_lock;
-static std::map<Key, std::vector<void*>> g_idle;  // loaded models (Pimpl*) not in use
-static std::map<void*, Key> g_keys;               // every pooled Pimpl -> its key
+static std::map<Key, std::vector<IdleModel>> g_idle;  // loaded models (Pimpl*) not in use
+static std::map<void*, Key> g_keys;                   // every pooled Pimpl -> its key
 static int g_loaded, g_reused;
 
 // TFWrapper::Model is { vptr, Pimpl* }; deleting it deletes the Pimpl (the loaded session).
@@ -54,8 +63,72 @@ struct Model { void** vptr; void* pimpl; };
 static void giveBack(Model* m) {
     std::lock_guard<std::mutex> l(g_lock);
     auto it = g_keys.find(m->pimpl);
-    if (it != g_keys.end()) g_idle[it->second].push_back(m->pimpl);
+    if (it != g_keys.end()) g_idle[it->second].push_back({m->pimpl, now()});
     m->pimpl = nullptr;
+}
+
+static void destroyPimpl(void* pimpl) {
+    if (!pimpl) return;
+    void** orig = at<void**>(A_modelVptr);
+    Model tmp{orig, pimpl};
+#ifdef _WIN32
+    auto dtor = (void* (*)(Model*, unsigned))orig[0];
+    if (dtor) dtor(&tmp, 0);  // flags = 0: destroy pimpl without freeing stack Model
+#else
+    auto dtor = (void (*)(Model*))orig[0];
+    if (dtor) dtor(&tmp);  // D1 complete destructor: destroy pimpl without operator delete
+#endif
+}
+
+static void trimIdle() {
+    static double nextAt = 0;
+    double t = now();
+    if (t < nextAt) return;
+    nextAt = t + 30.0;
+    std::vector<void*> toDestroy;
+    int leftLoaded = 0;
+    {
+        std::lock_guard<std::mutex> l(g_lock);
+        if (g_idle.empty()) return;
+        // Keep up to kMaxWarmTotal most-recently-used sessions (at most 1 per key) warm; release other sessions idle > kIdleTtl.
+        std::vector<std::pair<double, void*>> newestPerKey;
+        newestPerKey.reserve(g_idle.size());
+        for (const auto& kv : g_idle) {
+            if (kv.second.empty()) continue;
+            const IdleModel* best = &kv.second[0];
+            for (const auto& entry : kv.second)
+                if (entry.idleSince > best->idleSince) best = &entry;
+            newestPerKey.push_back({best->idleSince, best->pimpl});
+        }
+        std::sort(newestPerKey.begin(), newestPerKey.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+        std::set<void*> keepWarm;
+        for (size_t i = 0; i < newestPerKey.size() && i < kMaxWarmTotal; i++) keepWarm.insert(newestPerKey[i].second);
+        double cutoff = t - kIdleTtl;
+        for (auto it = g_idle.begin(); it != g_idle.end();) {
+            auto& vec = it->second;
+            for (size_t i = 0; i < vec.size();) {
+                if (vec[i].idleSince < cutoff && !keepWarm.count(vec[i].pimpl)) {
+                    toDestroy.push_back(vec[i].pimpl);
+                    g_keys.erase(vec[i].pimpl);
+                    if (g_loaded > 0) g_loaded--;
+                    vec.erase(vec.begin() + i);
+                } else {
+                    i++;
+                }
+            }
+            if (vec.empty()) it = g_idle.erase(it);
+            else ++it;
+        }
+        leftLoaded = g_loaded;
+    }
+    if (toDestroy.empty()) return;
+    plat::background([toDestroy = std::move(toDestroy), leftLoaded] {
+        for (void* p : toDestroy) {
+            if (quitting()) return;
+            destroyPimpl(p);
+        }
+        logf("tfpool: released %zu idle beat model%s (%d loaded)", toDestroy.size(), toDestroy.size() == 1 ? "" : "s", leftLoaded);
+    });
 }
 #ifdef _WIN32
 // MSVC: one virtual, the scalar deleting destructor (this, flags; flag 1 = free the memory), after the
@@ -107,7 +180,7 @@ static Model* construct(Model* m, const std::string& path, bool a, int threads, 
         auto& idle = g_idle[k];
         if (!idle.empty()) {
             m->vptr = pooledVptr();
-            m->pimpl = idle.back();
+            m->pimpl = idle.back().pimpl;
             idle.pop_back();
             if (++g_reused % 50 == 1) logf("tfpool: reused a loaded model (%d loaded, %d reuses)", g_loaded, g_reused);
             return m;
@@ -223,6 +296,10 @@ static void warmUp() {
 #endif
     std::thread([lines] {
         std::this_thread::sleep_for(std::chrono::seconds(3));  // after rekordbox's own start-up work
+        if (auto rep = service<bool (*)()>("bettergrid.replaces"); rep && rep()) {
+            logf("tfpool: skipped warm-up (bettergrid replaces the beat job)");
+            return;
+        }
         {
             std::lock_guard<std::mutex> l(g_lock);
             if (g_loaded) return;  // an analysis came first
@@ -263,7 +340,7 @@ namespace { const rbm::settings::Area kArea{"speed", "Speed",
     "A quicker window and less work in the background.",
     "<path d=\"M9 1.5 3.5 9H8l-1 5.5L12.5 7H8z\"/>", 70}; }
 
-RBM_MOD({.name = "tfpool", .init = warmUp, .enabled = &g_on,
+RBM_MOD({.name = "tfpool", .init = warmUp, .tick = trimIdle, .enabled = &g_on,
          .title = "Beat model stays loaded",
          .about = "Keeps rekordbox's beat-detection model loaded between tracks instead of loading it for each one.",
          .area = "analysis", .order = 80});

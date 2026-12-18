@@ -48,5 +48,6 @@ struct TrackGenre {
 };
 void putGenre(const TrackGenre& g);  // insert or replace
 bool genre(const std::string& uri, TrackGenre* out);
+std::vector<std::string> genreUris();  // all URIs present in the genres table
 
 }  // namespace rbm::library

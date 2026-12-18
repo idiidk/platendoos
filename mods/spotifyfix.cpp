@@ -38,6 +38,10 @@ static void handedOver() {
     if (now() - loggedAt > 600) logf("spotifyfix: handed over %d client tokens", count), loggedAt = now(), count = 0;
 }
 
+static std::atomic<int> g_loggingOut{0};
+static std::atomic<int> g_tokenInFlight{0};
+static thread_local bool t_inTokenCb = false;
+
 #ifdef _WIN32
 // Windows inlines onRequestClientTokenCallback and setClientTokenDirect into the C callback that
 // Client::requestClientToken hands to the download library (callback(token, error, client)), so the hook takes
@@ -51,8 +55,14 @@ static void tokenLater(const char* token, int error, void* client) {
     std::string copy = has ? token : "";
     static plat::Queue q("rbm.spotifyfix.token");
     q.async([has, copy, error, client] {
-        g_cb(has ? copy.c_str() : nullptr, error, client);
-        handedOver();
+        g_tokenInFlight++;
+        t_inTokenCb = true;
+        if (g_loggingOut.load() == 0 && !quitting()) {
+            g_cb(has ? copy.c_str() : nullptr, error, client);
+            handedOver();
+        }
+        t_inTokenCb = false;
+        g_tokenInFlight--;
     });
 }
 
@@ -68,9 +78,15 @@ extern "C" void rbm_hook_spotify_token_set(void* service, const JStr& token) {
     std::string copy = token.text ? token.text : "";
     static plat::Queue q("rbm.spotifyfix.token");
     q.async([service, copy] {
-        JStr t(copy.c_str());
-        RBM_ORIG(spotify_token_set, SetTokenFn)(service, t);
-        handedOver();
+        g_tokenInFlight++;
+        t_inTokenCb = true;
+        if (g_loggingOut.load() == 0 && !quitting()) {
+            JStr t(copy.c_str());
+            RBM_ORIG(spotify_token_set, SetTokenFn)(service, t);
+            handedOver();
+        }
+        t_inTokenCb = false;
+        g_tokenInFlight--;
     });
 }
 #endif
@@ -88,7 +104,6 @@ static const Addr A_jobVt{"__ZTVN9streaming7spotify21DownloadConnectionJobE"};
 static const Offset V_jobRun{0x10, "__ZTVN9streaming7spotify21DownloadConnectionJobE", "vt:__ZN9streaming7spotify21DownloadConnectionJob3runEv", 0};
 typedef void* (*SelfFn)(void*);
 static SelfFn o_logOut, o_jobRun;
-static std::atomic<bool> g_loggingOut;
 static std::atomic<int> g_jobs, g_requests;  // download threads running; SDK requests inside rekordbox's callback
 static thread_local bool t_job;
 
@@ -100,20 +115,20 @@ static void* jobRun(void* self) {
 }
 static void* logOut(void* self) {
     if (!g_on) return o_logOut(self);
-    g_loggingOut = true;
+    g_loggingOut++;
+    struct Guard { ~Guard() { g_loggingOut--; } } guard;
     double t0 = now();
-    int mine = t_job ? 1 : 0, jobs = g_jobs;
-    while ((g_jobs > mine || g_requests > 0) && now() - t0 < 15) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    int mine = t_job ? 1 : 0, mineTok = t_inTokenCb ? 1 : 0, jobs = g_jobs;
+    while ((g_jobs > mine || g_requests > 0 || g_tokenInFlight > mineTok) && now() - t0 < 15)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
     logf("spotifyfix: Spotify logout: %d downloads running, waited %.1fs for them to end%s", jobs - mine, now() - t0,
          g_jobs > mine || g_requests > 0 ? " (still running: logging out anyway)" : "");
-    void* r = o_logOut(self);
-    g_loggingOut = false;
-    return r;
+    return o_logOut(self);
 }
 // For the hook on the SDK's HTTPS requests (spotifydl's): false = a logout is on, answer the request with an error.
 static bool httpEnter() {
     g_requests++;
-    if (!g_loggingOut || !g_on) return true;
+    if (g_loggingOut.load() <= 0 || !g_on) return true;
     g_requests--;
     return false;
 }

@@ -1,15 +1,17 @@
 // betterkey: musical key detection with a CNN instead of rekordbox's built-in (DSP) key detector.
 //
-// When rekordbox analyses a track, this decodes the track again at full quality with rekordbox's own
-// reader (so it works for streaming tracks too), off the analysis thread (from the start of the analysis
-// for tracks the analyzer queued, else from the key stage), runs the key CNN of
-// Korzeniowski & Widmer (ISMIR 2018, from madmom; see engines/keycnn.h) on it, and then, when rekordbox's
-// key job asks for the key, either reports rekordbox's answer (compare mode) or the CNN's (replace).
-// Every analysed track is logged with both keys, and appended to rekordbox-betterkey.csv next to the log.
+// When rekordbox analyses a track, this takes the track's audio (the audio pass's samples, or decoded with
+// rekordbox's own reader, so it works for streaming tracks too), off the analysis thread (from the start of the
+// analysis for tracks the analyzer queued, else from the key stage), runs OpenKeyScan 3 on it (the key CNN design of
+// Korzeniowski & Widmer, ISMIR 2018, trained by OpenKeyScan; see engines/keycnn.h), and then, when rekordbox's key job
+// asks for the key, reports the CNN's (replace, the default: rekordbox's own detection doesn't run then, unless the
+// CNN has no answer) or rekordbox's (compare: both run, and both keys are logged).
+// Every analysed track is logged and appended to rekordbox-betterkey.csv next to the log ("-" for rekordbox's key
+// when its detection was skipped).
 // The "CNN Key" column (id 56) shows the CNN's key and its probability for every track it has seen
 // (results are reloaded from the CSV at launch); other mods read them as track notes cnn_key/cnn_prob.
 //   config: betterkey=0 to disable
-//           betterkey_mode=compare   compare: keep rekordbox's key, log both; replace: use the CNN's key
+//           betterkey_mode=replace   replace: use the CNN's key (rekordbox's detection skipped); compare: keep rekordbox's key, log both
 //           betterkey_min_conf=0     replace only when the CNN's probability is at least this (0..1)
 //           betterkey_title=CNN Key  header name of the column
 //           betterkey_wait=120       seconds the key stage waits for the CNN's result before it keeps rekordbox's key
@@ -37,7 +39,7 @@ using namespace rbm;
 
 // Its settings (core/settings.h): what the settings window and the config file's list show of them.
 namespace opt {
-const Setting mode{"betterkey_mode", "compare", {.label = "Key to use", .choices = {{"compare", "rekordbox's (compare only)"}, {"replace", "The network's"}}}};
+const Setting mode{"betterkey_mode", "replace", {.label = "Key to use", .help = "With the network's, rekordbox's own key detection doesn't run.", .choices = {{"replace", "The network's"}, {"compare", "rekordbox's (compare only)"}}}};
 const Setting minConf{"betterkey_min_conf", 0, {.label = "Only when the network is at least this sure", .help = "0 to 1. 0: always.", .min = 0, .max = 1, .step = 0.05, .needs = "betterkey_mode=replace"}};
 const Setting title{"betterkey_title", "CNN Key", {.label = "Title of the key column"}};
 const Setting wait{"betterkey_wait", 120, {.label = "Wait for the network at most", .unit = "s", .min = 0, .max = 600, .step = 5, .advanced = true}};
@@ -46,7 +48,7 @@ const Setting wait{"betterkey_wait", 120, {.label = "Wait for the network at mos
 static const Offset O_jobSpecialInfo{0x60, "__ZN8analyzer13AnalyzeJobKey6DetectEv", "ldr x19", 2};  // AnalyzeJobKey: AnalyzeJobKeySpecialInfo*
 
 static volatile bool g_on = true;
-static std::atomic<bool> g_replace{false};
+static std::atomic<bool> g_replace{true};
 static std::atomic<float> g_minConf{0.f};
 
 namespace {
@@ -72,10 +74,13 @@ static std::unordered_map<std::string, int, SvHash, std::equal_to<>> g_rank;
 // A rank that changes during a sort makes the comparator inconsistent (rekordbox's sort can then run past the list).
 // rekordbox sorts on the main thread, so new ranks go into the map there, between sorts; the notes (text, other mods)
 // are set at once.
-static void putRanks(std::vector<std::pair<std::string, int>> v) {
-    auto put = [v = std::move(v)] {
+static void putRanks(std::vector<std::pair<std::string, int>> v, bool onlyIfMissing = false) {
+    auto put = [v = std::move(v), onlyIfMissing] {
         std::lock_guard<std::mutex> l(g_rankLock);
-        for (auto& [uri, rank] : v) g_rank[uri] = rank;
+        for (auto& [uri, rank] : v) {
+            if (onlyIfMissing) g_rank.emplace(uri, rank);
+            else g_rank[uri] = rank;
+        }
     };
     if (plat::isMainThread()) put();
     else plat::onMain(std::move(put));
@@ -98,13 +103,14 @@ static int keyIndex(const char* name) {
     return -1;
 }
 
-// Earlier results, from the CSV (later lines win).
+// Earlier results, from the CSV (later lines win; parsed off the main thread so startup doesn't stall).
 static void loadResults() {
     FILE* f = plat::openFile(csvPath(), "r");
     if (!f) return;
+    struct Row { int k = -1; float prob = 0; std::string rb; };
+    std::unordered_map<std::string, Row> rows;
     char line[4096];
     int n = 0;
-    std::vector<std::pair<std::string, int>> ranks;  // (one trip to the main thread)
     while (fgets(line, sizeof line, f)) {
         char rb[16], cnn[16];
         float prob;
@@ -113,10 +119,17 @@ static void loadResults() {
         std::string uri(q + 1);
         uri = uri.substr(0, uri.find('"'));
         int k = keyIndex(cnn);
-        if (k >= 0 && !uri.empty()) note(uri, k, prob, rb, &ranks), n++;
+        if (k >= 0 && !uri.empty()) rows[uri] = Row{k, prob, rb}, n++;
     }
     fclose(f);
-    putRanks(std::move(ranks));
+    std::vector<std::pair<std::string, int>> ranks;  // (one trip to the main thread)
+    ranks.reserve(rows.size());
+    for (const auto& [uri, r] : rows) {
+        if (!trackNote(uri, "cnn_key").empty()) continue;  // a live analysis already wrote fresher results
+        note(uri, r.k, r.prob, r.rb, &ranks);
+    }
+    putRanks(std::move(ranks), true);
+    if (n > 0) plat::onMain([] { refreshColumn(kColumnId); });
     logf("betterkey: %d earlier results", n);
 }
 
@@ -150,14 +163,17 @@ static int columnCompare(const char* a, const char* b) {
 
 static std::string columnTitle() { return opt::title.text(); }
 
+static const char* const g_modelName = "openkeyscan3";  // for the CSV
+
+// OpenKeyScan's model (openkeyscan.bin).
 static keycnn::Model& model() {
     static keycnn::Model m;
     static std::once_flag once;
     std::call_once(once, [] {
-        std::string res = plat::resourcesDir() + "/keycnn.bin", err;
-        bool there = std::filesystem::exists(plat::fsPath(res));
-        if (!there || !m.load(res, &err)) logf("betterkey: model not loaded: %s", there ? err.c_str() : "keycnn.bin missing");
-        else logf("betterkey: model loaded");
+        std::string res = plat::resourcesDir() + "/openkeyscan.bin", err;
+        if (!std::filesystem::exists(plat::fsPath(res))) logf("betterkey: no model (openkeyscan.bin): rekordbox's keys are kept");
+        else if (m.load(res, &err)) logf("betterkey: model loaded (openkeyscan.bin)");
+        else logf("betterkey: openkeyscan.bin not loaded: %s: rekordbox's keys are kept", err.c_str());
     });
     return m;
 }
@@ -168,13 +184,14 @@ typedef bool (*PassAudioFn)(const void** reader, const int16_t** l, const int16_
 static bool passAudioComing() { return service<PassAudioFn>("streamio.passAudio") && setting("streamio_phrase").integer() != 0; }
 
 // Decodes the song (analysisAudio) and runs the CNN. Takes its own copy of the path: the song source may go away if
-// rekordbox cancels the analysis.
-static std::function<Result()> cnnJob(const std::string& uri) {
-    return [uri]() {
+// rekordbox cancels the analysis. free: the audio isn't kept for others after this (the key stage is the last to
+// need it); a run started at the beat job leaves that to the key stage (keyJob), bettergrid may not have it yet.
+static std::function<Result()> cnnJob(const std::string& uri, bool free = true) {
+    return [uri, free]() {
         double t0 = now();
         int rate = 0;
         auto mono = analysisAudio(uri, &rate);
-        analysisAudioDone(uri);  // the key stage is the last to need it
+        if (free) analysisAudioDone(uri);
         Result res;
         res.path = uri;
         if (!mono || !g_on || !model().loaded()) return res;
@@ -211,14 +228,21 @@ static std::shared_future<Result> runAsync(std::function<Result()> job) {
     return f;
 }
 
-// CNN runs started at the start of an analysis: analysis thread -> (song, result).
-static std::map<const void*, std::pair<std::string, std::shared_future<Result>>> g_prefetched;
+// CNN runs started before the key stage: analysis thread -> the run.
+namespace {
+struct Prefetched {
+    std::string uri;
+    std::shared_future<Result> result;
+    bool freeAtKey = false;  // the key stage frees the track's audio (started at the beat job)
+};
+}  // namespace
+static std::map<const void*, Prefetched> g_prefetched;
 
 // Service "betterkey.prefetch" (called by the analyzer when an analysis it queued starts, on the analysis thread):
 // the key CNN starts right away, next to rekordbox's audio and beat passes, instead of at the key stage.
 static void keyPrefetch(const void* thread) {
     if (!g_on || !model().loaded()) return;
-    if (passAudioComing()) return;  // the beat job brings the audio; the CNN (~0.1 s) then runs next to the key job
+    if (passAudioComing()) return;  // the beat job brings the audio, and the CNN starts there (keyAtBeatJob)
     std::string uri;
     if (!analysisSong(thread, &uri)) return;
     auto f = runAsync(cnnJob(uri));
@@ -226,22 +250,42 @@ static void keyPrefetch(const void* thread) {
     g_prefetched[thread] = {uri, f};
 }
 
+// Service "betterkey.beatJob" (called by core's hook on the analysis thread at the beat job, once the audio pass's
+// samples are what analysisAudio gives): the CNN (~0.3 s) runs next to rekordbox's beat analysis, so its key is there
+// when the key stage asks for it (started at the key stage, that stage waited for it, rekordbox's own detection being
+// skipped in replace mode).
+static void keyAtBeatJob(const void* thread, const std::string& uri) {
+    if (!g_on || !model().loaded()) return;
+    {
+        std::lock_guard<std::mutex> l(g_lock);
+        auto it = g_prefetched.find(thread);
+        if (it != g_prefetched.end() && it->second.uri == uri) return;  // running since the analysis started
+    }
+    auto f = runAsync(cnnJob(uri, false));
+    std::lock_guard<std::mutex> l(g_lock);
+    g_prefetched[thread] = {uri, f, true};
+}
+
 // Service "betterkey.keyJob" (called by core's hook on the analysis thread, right before rekordbox's key job):
 // starts (or takes over the prefetched) CNN run for it; rbm_hook_key_getKey waits for the result.
 static void keyJob(const void* thread, const std::string& uri, void* info) {
     if (!model().loaded()) return;
     std::shared_future<Result> f;
+    bool free = false;
     {
         std::lock_guard<std::mutex> l(g_lock);
         auto it = g_prefetched.find(thread);
-        if (it != g_prefetched.end() && it->second.first == uri) f = it->second.second;
+        if (it != g_prefetched.end() && it->second.uri == uri) f = it->second.result, free = it->second.freeAtKey;
         if (it != g_prefetched.end()) g_prefetched.erase(it);
     }
+    if (free) analysisAudioDone(uri);  // (the run holds its own reference if it still needs it)
     if (!f.valid()) f = runAsync(cnnJob(uri));  // runs next to rekordbox's key job
     std::lock_guard<std::mutex> l(g_lock);
     g_results[info] = f;
 }
 RBM_PROVIDE("betterkey", "betterkey.prefetch", keyPrefetch, &g_on);
+RBM_PROVIDE("betterkey", "betterkey.beatJob", keyAtBeatJob, &g_on);
+RBM_PROVIDE("betterkey", "betterkey.earlyAudio", keyAtBeatJob, &g_on);
 RBM_PROVIDE("betterkey", "betterkey.keyJob", keyJob, &g_on);
 
 static const char* relation(int a, int b) {
@@ -259,21 +303,30 @@ static const char* relation(int a, int b) {
     return "other";
 }
 
-// AnalyzeJobKey::getKey(beats, bpm, pcm, n, flag, a, b) -> key code.
+// AnalyzeJobKey::getKey(beats, bpm, pcm, n, flag, a, b) -> key code. rekordbox's own detection (the original) only
+// computes the key from its arguments and returns it (no writes but to its own buffers: checked in 7.2.20 on the
+// Mac), so in replace mode it runs only when the CNN has no key to give.
 extern "C" int rbm_hook_key_getKey(void* job, void* beats, float bpm, void* pcm, unsigned n, bool flag, unsigned a, unsigned b) {
-    int rb = RBM_ORIG(key_getKey, int (*)(void*, void*, float, void*, unsigned, bool, unsigned, unsigned))(job, beats, bpm, pcm, n, flag, a, b);
+    auto own = [&] { return RBM_ORIG(key_getKey, int (*)(void*, void*, float, void*, unsigned, bool, unsigned, unsigned))(job, beats, bpm, pcm, n, flag, a, b); };
     const void* info = *(void* const*)((const char*)job + O_jobSpecialInfo);
     std::shared_future<Result> f;
+    bool found = false;
     {
         std::lock_guard<std::mutex> l(g_lock);
         auto it = g_results.find(info);
-        if (it == g_results.end()) {
-            logf("betterkey: key job finished without a CNN result (rekordbox=%d)", rb);
-            return rb;
+        if (it != g_results.end()) {
+            f = it->second;
+            g_results.erase(it);
+            found = true;
         }
-        f = it->second;
-        g_results.erase(it);
     }
+    if (!found) {
+        int rb = own();
+        logf("betterkey: key job finished without a CNN result (rekordbox=%d)", rb);
+        return rb;
+    }
+    bool replace = g_replace;
+    int rb = replace ? -1 : own();  // (compare: rekordbox's detection while the CNN runs, as before)
     double waitFrom = now();
     // (the CNN takes a second or two; one that has to decode the track itself from a stream that stalled would hold
     // this analysis thread for good)
@@ -281,13 +334,14 @@ extern "C" int rbm_hook_key_getKey(void* job, void* beats, float bpm, void* pcm,
     wait = std::isfinite(wait) ? std::max(0.0, std::min(wait, 600.0)) : 120;
     if (f.wait_for(std::chrono::milliseconds((long long)(wait * 1000))) != std::future_status::ready) {
         logf("betterkey: no CNN result after %.0f s, rekordbox's key kept", wait);
-        return rb;
+        return rb >= 0 ? rb : own();
     }
     Result res = f.get();
     double waited = now() - waitFrom;
-    if (res.key < 0 || !g_on) return rb;  // (no result, or switched off meanwhile)
-    bool use = g_replace && res.prob >= g_minConf;
-    const char* rbName = rb >= 0 && rb < 24 ? keycnn::kKeyNames[rb] : "?";
+    if (res.key < 0 || !g_on) return rb >= 0 ? rb : own();  // (no result, or switched off meanwhile)
+    bool use = replace && res.prob >= g_minConf;
+    if (!use && rb < 0) rb = own();  // (under betterkey_min_conf)
+    const char* rbName = rb >= 0 && rb < 24 ? keycnn::kKeyNames[rb] : "-";
     const char* rel = relation(rb, res.key);
     logf("betterkey: rekordbox=%s cnn=%s (%.2f) %s, %.1fs (waited %.1fs)%s  %s", rbName, keycnn::kKeyNames[res.key], res.prob,
          rel, res.seconds, waited, use ? ", using cnn" : "", res.path.c_str());
@@ -300,12 +354,22 @@ extern "C" int rbm_hook_key_getKey(void* job, void* beats, float bpm, void* pcm,
     if (FILE* f = plat::openFile(csv, "a")) {
         // title/artist: noted by the analyzer for tracks it loads (Spotify may relink a track to another URI).
         auto clean = [](std::string s) { for (char& c : s) if (c == '"') c = '\''; return s; };
-        if (fresh) fprintf(f, "time,rekordbox,cnn,cnn_prob,relation,used,path,title,artist\n");
-        fprintf(f, "%.0f,%s,%s,%.3f,%s,%d,\"%s\",\"%s\",\"%s\"\n", now(), rbName, keycnn::kKeyNames[res.key], res.prob, rel, use,
-                res.path.c_str(), clean(trackNote(res.path, "title")).c_str(), clean(trackNote(res.path, "artist")).c_str());
+        if (fresh) fprintf(f, "time,rekordbox,cnn,cnn_prob,relation,used,path,title,artist,model\n");
+        fprintf(f, "%.0f,%s,%s,%.3f,%s,%d,\"%s\",\"%s\",\"%s\",%s\n", now(), rbName, keycnn::kKeyNames[res.key], res.prob, rel, use,
+                res.path.c_str(), clean(trackNote(res.path, "title")).c_str(), clean(trackNote(res.path, "artist")).c_str(), g_modelName);
         fclose(f);
     }
     return use ? res.key : rb;
+}
+
+// windows-optional: an_keyResample
+// CBeatAnalyzeThread::analyze resamples the entire track solely for rekordbox's own key detector. Skip it when
+// OpenKeyScan is loaded in unconditional replace mode with passAudio available (~80-150 ms saved per track).
+extern "C" int rbm_hook_an_keyResample(void* wrapper, float* in, int inLen, float* out, int outLen, float ratio, int ch, int a, float* b) {
+    if (g_on && g_replace.load(std::memory_order_relaxed) && g_minConf.load(std::memory_order_relaxed) <= 0.0f &&
+        model().loaded() && provided("streamio.passAudio"))
+        return 0;
+    return RBM_ORIG(an_keyResample, int (*)(void*, float*, int, float*, int, float, int, int, float*))(wrapper, in, inLen, out, outLen, ratio, ch, a, b);
 }
 
 static void tick() {
@@ -315,7 +379,7 @@ static void tick() {
 
 static void init() {
     tick();
-    loadResults();
+    plat::background(loadResults);
     model();
 }
 

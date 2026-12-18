@@ -6,13 +6,14 @@
   #top { display: flex; align-items: center; gap: 8px; }
   #headline { flex: 1; min-width: 0; font-size: 17px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   button { white-space: nowrap; flex: none; }
-  button.primary:hover:not(:disabled) { background: #2b95ff; } button.primary:active:not(:disabled) { background: #0070e0; }
   #detect { min-width: 112px; }  /* (Detect genres / Stop: the buttons beside it stay put) */
   #detail { color: var(--fg2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 3px; }
   #prog { margin: 8px 0 2px; }
   #notice { margin-top: 6px; padding-left: 15px; text-indent: -15px; color: var(--fg2); overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
   #notice b { font-weight: inherit; color: var(--fg); }
   #bar { display: flex; align-items: center; gap: 8px; margin: 10px 0 6px; white-space: nowrap; }
+  #filterBar { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; white-space: nowrap; }
+  #rowFilter button { font-variant-numeric: tabular-nums; }
   .sp { flex: 1; }
   #wrap { flex: 1; min-height: 0; overflow: auto; }
   #empty { flex: 1; color: var(--fg2); font-size: 13px; margin-top: 24px; }
@@ -34,6 +35,7 @@
   td.s select:hover, td.s select:focus { background-color: #3a3a3c; border-color: #4a4a4d; }
   td.s option { background: var(--bg3); color: var(--fg); }
   th.c, td.c { text-align: right; padding-right: 10px; } td.c { color: var(--fg2); font-variant-numeric: tabular-nums; }
+  th.sort { cursor: pointer; } th.sort:hover, th.sort.on { color: var(--fg); }
   .meter { display: inline-block; width: 36px; height: 4px; margin-right: 8px; border-radius: 2px; background: #3a3a3c; vertical-align: middle; overflow: hidden; }
   .meter i { display: block; height: 100%; border-radius: 2px; background: #8e8e93; }
   .meter.hi i { background: var(--green); } .meter.lo i { background: var(--orange); } td.c.lo { color: var(--orange); }
@@ -55,10 +57,13 @@
   <div id="bar"><span class="muted">Suggest</span>
     <div class="seg" id="suggest"><button data-v="style" title="The specific style, like Liquid Funk or Deep House">Specific style</button><button data-v="broad" title="A broad genre, like Drum &amp; Bass or House">Broad genre</button></div>
     <span class="sp"></span><label class="check" id="onAnalyseBox"><input type="checkbox" id="onAnalyse"> Fill empty genres on analysis</label></div>
+  <div id="filterBar">
+    <div class="seg" id="rowFilter"><button data-f="all" class="on">All</button><button data-f="write">Will write</button><button data-f="unsure">Unsure</button><button data-f="existing">Existing</button></div>
+    <span class="sp"></span><label class="check"><input type="checkbox" id="follow" checked> Follow active</label></div>
   <div id="wrap"><table>
     <colgroup><col style="width:30px"><col><col style="width:19%"><col style="width:15%"><col style="width:24%"><col style="width:104px"></colgroup>
     <thead><tr><th class="k"><input type="checkbox" id="all" title="Tick or untick every suggestion"></th><th>Track</th><th>Artist</th><th>Genre now</th><th>Suggestion</th>
-      <th class="c" title="How sure the model is of the suggestion. Under 20% it's often wrong (those aren't ticked); from 30% it's usually right.">Confidence</th></tr></thead>
+      <th class="c sort" id="confHead" tabindex="0" role="button" title="Click to sort lowest confidence first (for quick review). Under 20% it's often wrong (those aren't ticked); from 30% it's usually right.">Confidence</th></tr></thead>
     <tbody id="rows"></tbody></table></div>
   <div id="empty"></div>
   <div id="model" title="The model listens to the music and knows 400 Discogs styles, best with electronic music. Unsure guesses (under 20%) aren't ticked. Discogs-EffNet by MTG (Essentia), CC BY-NC-SA 4.0: non-commercial use.">Discogs-EffNet style model by MTG (Essentia), CC BY-NC-SA 4.0: non-commercial use. Knows 400 Discogs styles, best with electronic music.</div>
@@ -72,7 +77,15 @@
   var $ = function (id) { return document.getElementById(id); }, esc = rbm.esc;
   function show(el, on) { el.style.display = on ? '' : 'none'; }
   function count(n, one, more) { return n + ' ' + (n === 1 ? one : more); }
-  var drawn = [], last = null, picked = false;  // drawn: each row's markup as it is shown; last: the state shown
+  var drawn = {}, last = null, picked = false, rowFilter = 'all', sortConf = false, lastFollowed = -1;  // drawn: each row's markup by r.i; last: the state shown
+  $('undo').title = rbm.key('Puts back the Genre fields as they were before the last Apply or Remove (⌘Z)');
+  function isUnsure(r) { return r.options.length > 0 && Math.round(r.score * 100) < 20; }
+  function matchesFilter(r) {
+    if (rowFilter === 'write') return !!r.writes;
+    if (rowFilter === 'unsure') return isUnsure(r);
+    if (rowFilter === 'existing') return !!r.genre;
+    return true;
+  }
   // A row of the table. The Suggestion cell is the row's status (a dot and why there's nothing to pick) or the model's
   // guesses: a dropdown when there is more than one, bright when Apply writes it.
   function rowHtml(r, s) {
@@ -99,8 +112,15 @@
       (has ? '<td class="c' + (p < 20 ? ' lo' : '') + '"><span class="meter' + (p < 20 ? ' lo' : p >= 30 ? ' hi' : '') + '"><i style="width:' + Math.min(100, p) + '%"></i></span>' + p + '%</td>' : '') + '</tr>';
   }
   rbm.onState = function (s) {
-    var todo = 0, guessed = 0, ticked = 0;
-    s.rows.forEach(function (r) { if (!r.done) todo++; if (r.options.length) guessed++; if (r.tick) ticked++; });
+    var todo = 0, guessed = 0, ticked = 0, nWrite = 0, nUnsure = 0, nExisting = 0;
+    s.rows.forEach(function (r) {
+      if (!r.done) todo++;
+      if (r.options.length) guessed++;
+      if (r.tick) ticked++;
+      if (r.writes) nWrite++;
+      if (isUnsure(r)) nUnsure++;
+      if (r.genre) nExisting++;
+    });
     var busy = s.listening || s.waitingForFiles;  // (waiting: goes on as tracks get their local files)
     $('headline').textContent = 'Genres' + (s.name ? ' · ' + s.name : '');
     $('headline').title = s.name || '';
@@ -116,13 +136,15 @@
     show($('fetch'), s.canFetch);
     if (s.canFetch) { $('fetch').textContent = s.fetchLabel; $('fetch').title = s.fetchTip; }
     [].forEach.call($('suggest').children, function (b) { b.className = b.getAttribute('data-v') === s.detail ? 'on' : ''; });
+    var counts = { all: 'All (' + s.rows.length + ')', write: 'Will write (' + nWrite + ')', unsure: 'Unsure (' + nUnsure + ')', existing: 'Existing (' + nExisting + ')' };
+    [].forEach.call($('rowFilter').children, function (b) { b.textContent = counts[b.getAttribute('data-f')]; });
     $('replace').checked = s.replace;
     $('onAnalyse').checked = s.onAnalyse && s.onAnalyseOk;
     $('onAnalyse').disabled = !s.onAnalyseOk;
     $('onAnalyseBox').className = 'check' + (s.onAnalyseOk ? '' : ' muted');
     $('onAnalyseBox').title = s.onAnalyseOk ? 'When rekordbox analyses a track (on import or by hand), an empty Genre field gets the best guess, if the model is sure enough. Filled fields are never changed. The same switch as Genre first in the analysis window.'
       : 'Not available with this rekordbox version';
-    show($('prog'), s.total); show($('bar'), s.total); show($('wrap'), s.total); show($('empty'), !s.total);
+    show($('prog'), s.total); show($('bar'), s.total); show($('filterBar'), s.total); show($('wrap'), s.total); show($('empty'), !s.total);
     $('empty').textContent = s.total ? '' : s.status;  // (no tracks: the status says why)
     $('status').textContent = $('status').title = s.total ? s.status : '';
     $('undo').disabled = !s.canUndo;
@@ -144,15 +166,31 @@
     // Rows are reused (rbm.syncRows): only the cells that changed are rewritten, so the list keeps its scroll position.
     // The row with an open dropdown is left as it is until its pick is sent.
     var a = document.activeElement, open = a && a.tagName === 'SELECT' && a.dataset.i !== undefined ? +a.dataset.i : -1;
-    if (last && last.name !== s.name) open = -1;  // (another playlist's rows)
+    if (last && last.name !== s.name) { open = -1; drawn = {}; lastFollowed = -1; }  // (another playlist's rows)
     last = s;
-    drawn.length = s.rows.length;
-    rbm.syncRows($('rows'), s.rows, function (r, i) { return i === open && drawn[i] ? drawn[i] : (drawn[i] = rowHtml(r, s)); });
+    var view = s.rows.filter(matchesFilter);
+    if (sortConf) {
+      view = view.slice().sort(function (x, y) {
+        var hx = x.options.length > 0 ? 0 : 1, hy = y.options.length > 0 ? 0 : 1;
+        if (hx !== hy) return hx - hy;
+        if (!hx && x.score !== y.score) return x.score - y.score;
+        return x.i - y.i;
+      });
+    }
+    rbm.syncRows($('rows'), view, function (r) { return r.i === open && drawn[r.i] ? drawn[r.i] : (drawn[r.i] = rowHtml(r, s)); }, function (r) { return r.i; });
     // (a tick or a pick the mod didn't take: the markup is unchanged, the control is put back)
+    var activeIdx = -1, activeId = -1;
     for (var i = 0, tr = $('rows').firstElementChild; tr; tr = tr.nextElementSibling, i++) {
-      var r = s.rows[i], box = tr.cells[0].firstChild, sel = tr.cells[4].lastChild;
+      var r = view[i], box = tr.cells[0].firstChild, sel = tr.cells[4].lastChild;
       if (box && box.checked !== r.tick) box.checked = r.tick;
-      if (i !== open && sel && sel.tagName === 'SELECT' && sel.value !== r.choice) sel.value = r.choice;
+      if (r.i !== open && sel && sel.tagName === 'SELECT' && sel.value !== r.choice) sel.value = r.choice;
+      if (activeIdx < 0 && r.state === 'Listening') { activeIdx = i; activeId = r.i; }
+    }
+    if (!s.listening) lastFollowed = -1;
+    else if ($('follow').checked && activeIdx >= 0 && activeId !== lastFollowed) {
+      lastFollowed = activeId;
+      var activeTr = $('rows').children[activeIdx];
+      if (activeTr) activeTr.scrollIntoView({ block: 'center' });
     }
   };
   $('rows').addEventListener('change', function (e) {
@@ -185,7 +223,40 @@
   ['apply', 'undo', 'close', 'fetch'].forEach(function (id) { $(id).onclick = function () { rbm.send({ cmd: id }); }; });
   var listening = false;
   $('detect').onclick = function () { rbm.send({ cmd: listening ? 'stop' : 'detect' }); };
-  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') rbm.send({ cmd: 'close' }); });
+  function setRowFilter(f) {
+    rowFilter = f; lastFollowed = -1;
+    [].forEach.call($('rowFilter').children, function (b) { b.className = b.getAttribute('data-f') === f ? 'on' : ''; });
+    if (last) rbm.onState(last);
+  }
+  $('rowFilter').onclick = function (e) {
+    var b = e.target.closest('button');
+    if (b) setRowFilter(b.getAttribute('data-f'));
+  };
+  function toggleSort() {
+    sortConf = !sortConf; lastFollowed = -1;
+    $('confHead').classList.toggle('on', sortConf);
+    $('confHead').textContent = sortConf ? 'Confidence ↑' : 'Confidence';
+    if (last) rbm.onState(last);
+  }
+  $('confHead').onclick = toggleSort;
+  $('confHead').onkeydown = function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleSort(); } };
+  $('follow').onchange = function () { lastFollowed = -1; if (this.checked && last) rbm.onState(last); };
+  rbm.undoKey = function (redo) {
+    if (redo || $('undo').disabled) return false;
+    rbm.send({ cmd: 'undo' });
+    return true;
+  };
+  document.addEventListener('keydown', function (e) {
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && (e.key === 'z' || e.key === 'Z')) {
+      if (!$('undo').disabled) { e.preventDefault(); rbm.send({ cmd: 'undo' }); }
+      return;
+    }
+    if (e.key === 'Escape') {
+      if (armed) { disarm(); return; }
+      if (rowFilter !== 'all') { setRowFilter('all'); return; }
+      rbm.send({ cmd: 'close' });
+    }
+  });
   rbm.ready();
 </script>
 </body></html>

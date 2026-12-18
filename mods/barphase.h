@@ -16,11 +16,34 @@
 #include <stddef.h>
 #include <algorithm>
 #include <array>
+#include <mutex>
+#include <utility>
 #include <vector>
 
 namespace barphase {
 
 static const int kBands = 12;
+
+namespace detail {
+struct FftWin {
+    dsp::RealFFT fft;
+    std::vector<float> win;
+    explicit FftWin(int log2n) : fft(log2n), win((size_t)(1 << log2n)) {
+        int len = 1 << log2n;
+        for (int i = 0; i < len; i++) win[(size_t)i] = (float)(0.5 - 0.5 * cos(2 * M_PI * i / len));
+    }
+};
+inline const FftWin& fftWin(int log2n) {
+    static std::mutex* mx = new std::mutex;
+    static std::vector<std::pair<int, const FftWin*>>* cache = new std::vector<std::pair<int, const FftWin*>>;
+    std::lock_guard<std::mutex> l(*mx);
+    for (const auto& kv : *cache)
+        if (kv.first == log2n) return *kv.second;
+    const FftWin* fw = new FftWin(log2n);
+    cache->push_back({log2n, fw});
+    return *fw;
+}
+}  // namespace detail
 
 struct Bands {
     double hop = 0;           // s between frames; frame i is centred on i * hop
@@ -46,26 +69,45 @@ inline Bands bands(const float* x, size_t n, int rate) {
         hi[k] = std::min(half, (int)ceil(edge[k + 1] * len / rate));
         if (hi[k] <= lo[k]) hi[k] = std::min(half, lo[k] + 1);
     }
-    std::vector<float> win((size_t)len), frame((size_t)len), re((size_t)half), im((size_t)half);
-    for (int i = 0; i < len; i++) win[(size_t)i] = (float)(0.5 - 0.5 * cos(2 * M_PI * i / len));
-    dsp::RealFFT fft(log2n);
+    const detail::FftWin& fw = detail::fftWin(log2n);
+    const float* win = fw.win.data();
+    const dsp::RealFFT& fft = fw.fft;
     b.power.assign(frames * kBands, 0.f);
+    constexpr size_t kBlock = 256;
+    size_t nBlocks = (frames + kBlock - 1) / kBlock;
+    std::vector<double> blockTotals(nBlocks, 0.0);
+    auto runBlock = [&](size_t bi) {
+        size_t f0 = bi * kBlock, f1 = std::min(frames, f0 + kBlock);
+        thread_local std::vector<float> frame, re, im;
+        if (frame.size() < (size_t)len) frame.resize((size_t)len);
+        if (re.size() < (size_t)half) re.resize((size_t)half);
+        if (im.size() < (size_t)half) im.resize((size_t)half);
+        double localTotal = 0;
+        for (size_t f = f0; f < f1; f++) {
+            ptrdiff_t start = (ptrdiff_t)(f * (size_t)hop) - len / 2;  // centred on f * hop
+            for (int i = 0; i < len; i++) {
+                ptrdiff_t j = start + i;
+                frame[(size_t)i] = j >= 0 && (size_t)j < n ? x[j] * win[(size_t)i] : 0.f;
+            }
+            fft.forward(frame.data(), re.data(), im.data());
+            float* p = &b.power[f * kBands];
+            for (int k = 0; k < kBands; k++) {
+                double s = 0;
+                for (int i = lo[k]; i < hi[k]; i++) s += (double)re[(size_t)i] * re[(size_t)i] + (double)im[(size_t)i] * im[(size_t)i];
+                p[k] = (float)s;
+                localTotal += s;
+            }
+        }
+        blockTotals[bi] = localTotal;
+    };
+#ifdef RBM_ORIG
+    if (nBlocks > 1) rbm::plat::parallelFor(nBlocks, runBlock);
+    else for (size_t bi = 0; bi < nBlocks; bi++) runBlock(bi);
+#else
+    for (size_t bi = 0; bi < nBlocks; bi++) runBlock(bi);
+#endif
     double total = 0;
-    for (size_t f = 0; f < frames; f++) {
-        long start = (long)(f * (size_t)hop) - len / 2;  // centred on f * hop
-        for (int i = 0; i < len; i++) {
-            long j = start + i;
-            frame[(size_t)i] = j >= 0 && (size_t)j < n ? x[j] * win[(size_t)i] : 0.f;
-        }
-        fft.forward(frame.data(), re.data(), im.data());
-        float* p = &b.power[f * kBands];
-        for (int k = 0; k < kBands; k++) {
-            double s = 0;
-            for (int i = lo[k]; i < hi[k]; i++) s += (double)re[(size_t)i] * re[(size_t)i] + (double)im[(size_t)i] * im[(size_t)i];
-            p[k] = (float)s;
-            total += s;
-        }
-    }
+    for (double bt : blockTotals) total += bt;
     double mean = total / (double)frames;
     if (mean > 0)
         for (float& v : b.power) v = (float)(v / mean);

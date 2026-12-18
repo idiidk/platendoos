@@ -27,6 +27,7 @@ earlier, with the same call:
 3. when the final grid is saved, before phrase and key analysis.
 
 On macOS the overview waveform also grows from the left while the track is still being read, and a new grid redraws
-only the grid lines instead of blanking the waveform. On Windows rekordbox's own grid usually comes with the waveforms
-in one redraw. Debug logging: `quickdeck_log=1`.
+only the grid lines instead of blanking the waveform. Loading an un-imported track onto a deck also runs the database
+import inline without rekordbox's blocking "Importing…" pop-up or its artificial 500 ms wait. On Windows rekordbox's
+own grid usually comes with the waveforms in one redraw. Debug logging: `quickdeck_log=1`.
 :::
