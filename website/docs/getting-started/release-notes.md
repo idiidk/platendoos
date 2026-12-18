@@ -5,7 +5,9 @@ To update, run the new patcher: it updates platendoos in place.
 
 ## 0.9.3 (not released yet)
 
-- **Two DDJ-FLX4s for four decks** (new mod flx4duo, macOS; Windows untested, `flx4duo=1`). One controls decks 1 and 2,
+- **Zoom out much further on the deck waveforms** (new mod zoomout, macOS, by [@jipvanb](https://github.com/jipvanb)). Five more levels on rekordbox's own zoom
+  button, from 24 seconds across the screen to 8 minutes: a whole track at once.
+- **Two DDJ-FLX4s for four decks** (new mod flx4duo, macOS; Windows untested, `flx4duo=1`, by [@jipvanb](https://github.com/jipvanb)). One controls decks 1 and 2,
   the other decks 3 and 4, each with its own beat FX; SHIFT + PLAY swaps them. `flx4duo=0` switches it off. Not tried
   with two real controllers yet.
 
