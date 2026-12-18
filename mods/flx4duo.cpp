@@ -16,4 +16,4 @@ static void init() {
 RBM_MOD({.name = "flx4duo", .init = init, .enabled = &g_on,
          .title = "Two DDJ-FLX4s",
          .about = "One DDJ-FLX4 controls decks 1 and 2, a second one decks 3 and 4. Needs the DDJ-FLX4 mod.",
-         .area = "controller", .order = 11});
+         .area = "controller", .order = 11, .untested = "win"});

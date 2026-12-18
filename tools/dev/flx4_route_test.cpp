@@ -23,6 +23,7 @@ intptr_t thisDelta(const Addr&) { return 0; }
 uintptr_t callSite(const char*, const char*, int) { return 0; }
 uintptr_t adrpAddBefore(uintptr_t, int) { return 0; }
 uintptr_t adrpAdd(const char*, int) { return 0; }
+uintptr_t leaBefore(uintptr_t, int) { return 0; }
 uintptr_t singleton(const char*, const char*) { return 0; }
 const Addr kHookOrig[HK_COUNT] = {
 #define HOOK(name, caller, nth, count, target, kind) {#name, intptr_t(0), ""},
@@ -68,10 +69,11 @@ void setMixerMarks(const MixerMarks&) {}
 void setTempoGauge(int, const TempoGauge&) {}
 void setLoopLabel(int, const std::string&) {}
 }  // namespace flx4ui
+static std::function<void(bool, const std::string&)> t_moveDone;
 namespace flx4move {
 bool available() { return false; }
-bool running() { return false; }
-void start(int, int, std::function<void(bool, const std::string&)>) {}
+bool running() { return (bool)t_moveDone; }
+void start(int, int, std::function<void(bool, const std::string&)> cb) { t_moveDone = std::move(cb); }
 bool channel(int, float*) { return false; }
 bool canSetTempoRange() { return false; }
 void setTempoRange(int, int) {}
@@ -187,15 +189,33 @@ int main(int argc, char**) {
     EQ(to(0, 0x92, 0x0B, 0x7F), "90 0B 7F"), EQ(to(1, 0x92, 0x0B, 0x7F), "");
     EQ(from(1, 0xB0, 0x13, 0x60), ""), EQ(from(1, 0xB0, 0x13, 0x10), "B0 13 10");  // deck 1's fader was at 20: picked up on the way
 
-    // A fader moved in the middle of a swap doesn't reach the new deck
+    // A fader moved in the middle of a swap doesn't reach the new deck (neither MSB nor LSB)
     from(0, 0xB0, 0x13, 0x7F);  // (the first FLX4's left fader, on deck 3, picks it up or not: make it)
     g_side[0].engaged[0x13] = true;
+    g_side[0].dropLsb[0x13] = false;
     from(1, 0x91, 0x0E, 0x7F);
-    std::string slipped;
-    t_during = [&] { for (int i = 0; i < 1; i++) { auto keep = t_rb; slipped = from(0, 0xB0, 0x13, 0x31); t_rb = keep; } };
+    std::string slipped, slippedLsb;
+    t_during = [&] {
+        auto keep = t_rb;
+        slipped = from(0, 0xB0, 0x13, 0x31);
+        slippedLsb = from(0, 0xB0, 0x33, 0x22);
+        t_rb = keep;
+    };
     pump(), t_during = nullptr;
-    EQ(slipped, "");
+    EQ(slipped, ""), EQ(slippedLsb, "");
+    // After a swap, an orphan LSB sent before a matching MSB is also dropped (not leaked to the new deck)
+    EQ(from(0, 0xB0, 0x33, 0x7F), "");
+    EQ(from(0, 0xB6, 0x37, 0x7F), "");
     from(1, 0x91, 0x0E, 0x7F), pump();  // (and back)
+
+    // Mid-move pair swap: beginMove's completion re-resolves sideOfDeck(dst) instead of assigning dst to the wrong FLX4
+    // (unit 0 is on 3/4, unit 1 is on 1/2; swapping mid-move puts unit 0 on 1/2 and unit 1 on 3/4)
+    beginMove(0, 1);  // deck 1 -> deck 2 (started on unit 1)
+    from(1, 0x91, 0x0E, 0x7F), pump();  // swap pairs mid-move: unit 0 now 1/2, unit 1 now 3/4
+    std::exchange(t_moveDone, nullptr)(true, ""), pump();
+    EQ(from(0, 0x91, 0x0B, 0x7F), "91 0B 7F"), from(0, 0x91, 0x0B, 0);  // unit 0 right has deck 2
+    EQ(from(1, 0x91, 0x0B, 0x7F), "93 0B 7F"), from(1, 0x91, 0x0B, 0);  // unit 1 right stayed deck 4 (not overwritten with deck 2!)
+    from(1, 0x91, 0x0E, 0x7F), pump();  // swap back so the rest of the test continues from the original state
 
     // The first unplugged: the second keeps its decks (1/2 now) and switches a side at a time again
     units().erase("DDJ-FLX4");
@@ -233,11 +253,13 @@ int main(int argc, char**) {
     EQ(from(0, 0xB0, 0x13, 0x62), "");
     EQ(from(0, 0x90, 0x0B, 0x7F), "90 0B 7F"), from(0, 0x90, 0x0B, 0), pump();
 
-    // flx4duo off: the second one is left to rekordbox, untouched, as before this mod
+    // flx4duo off: the second one is left to rekordbox, untouched, as before this mod (and does not pollute g_earlyLever)
     units().clear(), tick(), pump();
     t_two = false;
     plug(0, "DDJ-FLX4"), plug(1, "DDJ-FLX4-2");
     tick(), pump();
+    EQ(from(1, 0x95, 0x10, 0x7F), "95 10 7F");
+    EQ(g_earlyLever.empty() ? "empty" : "leaked", "empty");
     EQ(from(1, 0x90, 0x0B, 0x7F), "90 0B 7F"), EQ(from(1, 0xB6, 0x1F, 0x22), "B6 1F 22"), EQ(to(1, 0x92, 0x0B, 0x7F), "92 0B 7F");
     EQ(from(0, 0xB6, 0x1F, 0x70), "B6 1F 70"), EQ(from(0, 0x95, 0x47, 0x7F), "95 47 7F"), EQ(to(0, 0x95, 0x47, 0x7F), "95 47 7F");
     printf("%d checks, %d failed\n", checks, failed);

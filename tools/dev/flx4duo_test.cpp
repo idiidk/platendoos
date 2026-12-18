@@ -19,8 +19,9 @@ int main() {
     CHECK(pairDeck(0, false) == 0 && pairDeck(1, false) == 1 && pairDeck(2, false) == 2 && pairDeck(3, false) == 3);
     CHECK(pairDeck(0, true) == 2 && pairDeck(3, true) == 1);
     // names
-    CHECK(sameModel("DDJ-FLX4", "DDJ-FLX4") && sameModel("DDJ-FLX4-2", "DDJ-FLX4"));
+    CHECK(sameModel("DDJ-FLX4", "DDJ-FLX4") && sameModel("DDJ-FLX4-2", "DDJ-FLX4") && sameModel("2- DDJ-FLX4", "DDJ-FLX4"));
     CHECK(!sameModel("DDJ-FLX4-", "DDJ-FLX4") && !sameModel("DDJ-FLX4-2x", "DDJ-FLX4") && !sameModel("DDJ-FLX6", "DDJ-FLX4") && !sameModel("DDJ-FLX", "DDJ-FLX4"));
+    CHECK(!sameModel("- DDJ-FLX4", "DDJ-FLX4") && !sameModel("2x- DDJ-FLX4", "DDJ-FLX4") && !sameModel("2- DDJ-FLX6", "DDJ-FLX4"));
     // units
     { void* now[2] = {nullptr, nullptr}; auto u = assign(now, {a}); CHECK(u.dev[0] == a && !u.dev[1] && !u.moved); }
     { void* now[2] = {nullptr, nullptr}; auto u = assign(now, {a, b}); CHECK(u.dev[0] == a && u.dev[1] == b); }

@@ -38,7 +38,7 @@ on, and the other one comes back by itself on the decks it had. SHIFT + PLAY the
 
 | Option | Default | What it does |
 |---|---|---|
-| `flx4duo` | `1` | `0` turns the mod off (restart): rekordbox then handles the second FLX4 itself. |
+| `flx4duo` | `1` | `0` turns the mod off (restart): rekordbox then handles the second FLX4 itself. Off by default on Windows until tested on a PC (`flx4duo=1` turns it on). |
 
 `flx4_mixer=fixed` has no effect while two are connected.
 

@@ -12,11 +12,18 @@ namespace flx4duo {
 // The deck (0-3) a side has: the first FLX4 decks 1/2, the second 3/4; the other way round when swapped.
 inline int pairDeck(int side, bool swapped) { return (side & 1) + 2 * ((side >> 1) ^ (swapped ? 1 : 0)); }
 
-// rekordbox's name for a controller: `want`, or for a second one with the same name `want` + "-2" (juce numbers them).
+// rekordbox's name for a controller: `want`, or for a second one with the same name `want` + "-2" (macOS/juce)
+// or "2- " + `want` (Windows WinMM).
 inline bool sameModel(const std::string& name, const std::string& want) {
     if (name == want) return true;
-    if (name.size() < want.size() + 2 || name.compare(0, want.size(), want) != 0 || name[want.size()] != '-') return false;
-    return name.find_first_not_of("0123456789", want.size() + 1) == std::string::npos;
+    if (name.size() >= want.size() + 2 && name.compare(0, want.size(), want) == 0 && name[want.size()] == '-'
+        && name.find_first_not_of("0123456789", want.size() + 1) == std::string::npos)
+        return true;
+    size_t dash = name.find("- ");
+    if (dash > 0 && dash != std::string::npos && name.find_first_not_of("0123456789") == dash
+        && name.compare(dash + 2, std::string::npos, want) == 0)
+        return true;
+    return false;
 }
 
 // Which connected controller is which unit. One that is already a unit stays it; new ones fill the free places. A single
