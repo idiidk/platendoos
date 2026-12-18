@@ -15,7 +15,7 @@ def modname(f):
 edition = os.environ.get('RBM_EDITION', 'full') if os.path.isdir(os.path.join(repo, 'private')) else 'public'
 dirs = ('core', 'mods', 'engines') + (('private/mods',) if edition == 'full' else ())  # (the edition's sources, docs/editions.md)
 for f in sorted(f for d in dirs for f in glob.glob(os.path.join(repo, d, '*.cpp'))):
-    if f.endswith('_win.cpp'): continue
+    if f.endswith(('_mac.cpp', '_win.cpp')): continue
     src = open(f).read()
     consts = {(a or b): v for a, b, v in re.findall(r'const\s+char\s*(?:\*\s*(?:const\s+)?(k\w+)|(k\w+)\s*\[\s*\])\s*=\s*"([^"]+)"', src)}
     a = set()
