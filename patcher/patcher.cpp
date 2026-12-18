@@ -623,6 +623,8 @@ void onMessage(const std::string& m) {
         launch(g_target);
     } else if (cmd == "reveal") {
         reveal(g_job == "portable" && !g_made.empty() ? g_made : g_target.dest);
+    } else if (cmd == "openUrl") {
+        openUrl(web::jsonGet(m, "url"));
     } else if (cmd == "close") {
         if (g_phase != "working") quit();
         return;

@@ -215,6 +215,7 @@ void onAboutMessage(const std::string& m) {
     if (cmd == "ready") g_last.clear();
     else if (commonMessage(cmd)) { if (cmd == "restart") return; }
     else if (cmd == "close") { web::close(g_prefs); return; }
+    else if (cmd == "openUrl") { plat::openUrl(web::jsonGet(m, "url")); return; }
     else if (cmd == "went") { if (web::jsonGet(m, "n") == std::to_string(g_goN)) g_goCat.clear(); }
     else if (cmd == "live") settings::setLive(web::jsonGet(m, "id"), web::jsonGet(m, "on") == "true");  // (settings::liveSwitch)
     else if (cmd == "action") {  // a button of a mod's page (settings::action)

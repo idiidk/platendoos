@@ -63,6 +63,7 @@ uint64_t diskFree(const std::string& utf8);   // bytes free on the volume holdin
 // Thunderbolt / USB4 NVMe enclosure or an eSATA disk counts as internal there; macOS knows those are external.)
 bool externalVolume(const std::string& utf8);
 void openPath(const std::string& utf8);       // opens a file or folder as if double-clicked
+void openUrl(const std::string& url);         // opens an https:// URL in the default browser
 void revealPath(const std::string& utf8);     // shows it selected in Finder / Explorer
 void openTextFile(const std::string& utf8);   // opens a text file (one without an extension too) in TextEdit / Notepad
 std::string appVersion();                     // rekordbox's version ("7.2.19")

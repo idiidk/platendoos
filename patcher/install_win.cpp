@@ -961,6 +961,11 @@ void reveal(const std::string& path) {
     ShellExecuteW(nullptr, L"open", L"explorer.exe", p.c_str(), nullptr, SW_SHOWNORMAL);
 }
 
+void openUrl(const std::string& url) {
+    if (url.rfind("https://", 0) != 0) return;
+    ShellExecuteW(nullptr, L"open", wide(url).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
 }  // namespace patcher
 
 // ---- the app ----------------------------------------------------------------------------------------------

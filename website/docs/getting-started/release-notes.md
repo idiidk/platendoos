@@ -3,7 +3,7 @@
 What changed per release. Downloads are on the [releases page](https://github.com/idiidk/platendoos/releases).
 To update, run the new patcher: it updates platendoos in place.
 
-## 0.9.3 (not released yet)
+## 0.9.3 (2026-12-18)
 
 - **Zoom out much further on the deck waveforms** (new mod zoomout, macOS, by [@jipvanb](https://github.com/jipvanb)). Five more levels on rekordbox's own zoom
   button, from 24 seconds across the screen to 8 minutes: a whole track at once.

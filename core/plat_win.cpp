@@ -481,6 +481,10 @@ bool externalVolume(const std::string& s) {
     }
 }
 void openPath(const std::string& s) { ShellExecuteW(nullptr, L"open", wide(s).c_str(), nullptr, nullptr, SW_SHOWNORMAL); }
+void openUrl(const std::string& s) {
+    if (s.rfind("https://", 0) != 0) return;
+    ShellExecuteW(nullptr, L"open", wide(s).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
 void openTextFile(const std::string& s) {
     std::wstring w = wide(s);
     for (wchar_t& c : w) if (c == L'/') c = L'\\';

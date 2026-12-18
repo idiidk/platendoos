@@ -798,6 +798,11 @@ void reveal(const std::string& path) {
     [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[ [NSURL fileURLWithPath:ns(path)] ]];
 }
 
+void openUrl(const std::string& url) {
+    if (url.rfind("https://", 0) != 0) return;
+    if (NSURL* u = [NSURL URLWithString:ns(url)]) [NSWorkspace.sharedWorkspace openURL:u];
+}
+
 }  // namespace patcher
 
 // ---- the app ----------------------------------------------------------------------------------------------

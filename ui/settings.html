@@ -49,6 +49,8 @@
   .chead .title { font-size: 14px; font-weight: 600; display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; }
   .tag { font: 10.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--fg3); font-weight: 400; opacity: 0; transition: opacity .15s; user-select: text; -webkit-user-select: text; }
   .chead:hover .tag, .row:hover .tag { opacity: 1; }  /* (the name in the config file: for who edits it by hand) */
+  .by { font-size: 10.5px; font-weight: 400; color: var(--fg2); background: var(--bg3); border: 1px solid #3c3c40; border-radius: 4px; padding: 0 5px; text-decoration: none; cursor: pointer; vertical-align: 1px; }
+  .by:hover { color: var(--accent); border-color: var(--accent); text-decoration: underline; }
   .note { font-size: 11px; font-weight: 400; color: var(--fg2); }
   .note.wait { color: var(--orange); }
   .chead .blurb { color: var(--fg2); margin-top: 3px; max-width: 600px; }
@@ -1025,16 +1027,16 @@
       return '<div class="acts"><button data-act="' + esc(a.id) + '">' + esc(a.label) + '</button><span class="help">' + esc(a.help || '') + '</span></div>';
     }).join('');
     var ctl = flat && p.changed ? '<div class="mctl">' + modReset(p) + modSwitch(p) + '</div>' : modSwitch(p);
-    var byTag = p.author ? '<span class="tag">by ' + esc(p.author) + '</span>' : '';
+    var byTag = p.author ? '<a class="by" tabindex="0" role="link" data-author="' + esc(p.author) + '" title="Open ' + esc(p.author) + ' on GitHub">by ' + esc(p.author) + '</a>' : '';
     return '<div class="card' + (p.on ? '' : ' off') + '">' + (crumb || '') + '<div class="chead"><div class="txt"><div class="title">' + esc(p.title) +
-      stateNote(p) + '<span class="tag">' + esc(p.mod) + '</span>' + byTag + '</div><div class="blurb">' + esc(p.about) + '</div></div>' + ctl + '</div>' +
+      stateNote(p) + byTag + '<span class="tag">' + esc(p.mod) + '</span></div><div class="blurb">' + esc(p.about) + '</div></div>' + ctl + '</div>' +
       (grid.length || main.length || lives ? '<div class="rows">' + (grid.length ? table(grid) : '') + main.map(row).join('') + lives + '</div>' : '') +
       (p.status && !only ? '<div class="status">' + esc(p.status) + '</div>' : '') + acts +
       fold(':adv', 'More options', adv) + fold(':dbg', 'Fault-finding', dbg) + '</div>';
   }
   function slim(p, showReset) {
-    var byTag = p.author ? ' <span class="tag">by ' + esc(p.author) + '</span>' : '';
-    return '<div class="row tog"><div class="what"><div class="label">' + esc(p.title) + ' ' + stateNote(p) + ' <span class="tag">' + esc(p.mod) + '</span>' + byTag + '</div>' +
+    var byTag = p.author ? ' <a class="by" tabindex="0" role="link" data-author="' + esc(p.author) + '" title="Open ' + esc(p.author) + ' on GitHub">by ' + esc(p.author) + '</a>' : '';
+    return '<div class="row tog"><div class="what"><div class="label">' + esc(p.title) + ' ' + stateNote(p) + byTag + ' <span class="tag">' + esc(p.mod) + '</span></div>' +
       '<div class="help">' + esc(p.about) + '</div></div><div class="ctl">' + (showReset ? modReset(p) : '') + modSwitch(p) + '</div></div>';
   }
   // A mod that belongs with one of rekordbox's pages (Mod::rekordboxPage, "Audio/Configuration"): its card is shown
@@ -1046,8 +1048,8 @@
     return rbFind(cat, page) || (page !== null ? rbFind(cat, null) : null);
   }
   function homeLine(p, f) {
-    var byTag = p.author ? ' <span class="tag">by ' + esc(p.author) + '</span>' : '';
-    return '<div class="row"><div class="what"><div class="label">' + esc(p.title) + ' ' + stateNote(p) + ' <span class="tag">' + esc(p.mod) + '</span>' + byTag + '</div>' +
+    var byTag = p.author ? ' <a class="by" tabindex="0" role="link" data-author="' + esc(p.author) + '" title="Open ' + esc(p.author) + ' on GitHub">by ' + esc(p.author) + '</a>' : '';
+    return '<div class="row"><div class="what"><div class="label">' + esc(p.title) + ' ' + stateNote(p) + byTag + ' <span class="tag">' + esc(p.mod) + '</span></div>' +
       '<div class="help">' + esc(p.about) + '</div></div><div class="ctl"><a tabindex="0" role="link" data-goto="' + esc(f.cat.id) + '" data-page="' + esc(f.page.id) + '">' +
       esc('In ' + crumbText(f).replace(/^rekordbox · /, 'rekordbox › ').replace(/ · /g, ' › ')) + '</a></div></div>';
   }
@@ -1271,6 +1273,12 @@
   $('page').addEventListener('click', function (e) {
     var t = e.target, b;
     if (rbClick(e)) return;
+    if (t.dataset.author) {
+      e.preventDefault();
+      var h = t.dataset.author.replace(/^@/, '');
+      if (/^[A-Za-z0-9-]+$/.test(h)) rbm.send({ cmd: 'openUrl', url: 'https://github.com/' + h });
+      return;
+    }
     if (t.dataset.areaGoto) { area = t.dataset.areaGoto; filter = ''; $('search').value = ''; autoArea = false; render(true); $('main').scrollTop = 0; return; }
     if (t.dataset.fold) { open[t.dataset.fold] = !t.classList.contains('open'); render(true); return; }
     if (t.dataset.reset) { if (document.activeElement) document.activeElement.blur(); rbm.send({ cmd: 'unset', key: t.dataset.reset }); return; }
@@ -1344,6 +1352,7 @@
   });
   $('page').addEventListener('keydown', function (e) { if (e.target.tagName === 'SELECT') selectAt = Date.now(); }, true);
   $('page').addEventListener('keydown', function (e) {
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset && e.target.dataset.author) { e.preventDefault(); e.target.click(); return; }
     if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.target.blur();
     if (e.key === 'Escape' && /INPUT|SELECT/.test(e.target.tagName)) { e.stopPropagation(); e.target.blur(); render(true); }
   });

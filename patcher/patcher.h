@@ -93,6 +93,7 @@ bool rekordboxOpen();  // a rekordbox (or a platendoos) is running on this compu
 void pickFolder(std::function<void(const std::string&)> done);  // the system's folder chooser (main thread; "" cancelled)
 void launch(const Target& t);
 void reveal(const std::string& path);
+void openUrl(const std::string& url);
 void onMain(std::function<void()> fn);
 void background(std::function<void()> fn);
 void quit();

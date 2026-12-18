@@ -148,6 +148,12 @@ void openPath(const std::string& s) {
         [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:@(s.c_str())]];
     }
 }
+void openUrl(const std::string& s) {
+    if (s.rfind("https://", 0) != 0) return;
+    @autoreleasepool {
+        if (NSURL* u = [NSURL URLWithString:@(s.c_str())]) [NSWorkspace.sharedWorkspace openURL:u];
+    }
+}
 bool restartApp() {
     @autoreleasepool {
         NSString* bundle = NSBundle.mainBundle.bundlePath;
