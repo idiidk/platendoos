@@ -475,7 +475,13 @@ static unsigned long serveMainPredecode(void* thread, void* reader, size_t pos, 
         bool hasInfo = analysisReaderInfo(reader, &rRate, &rLen) && rRate > 0 && rLen > 0;
         if (hasInfo && analysisSong(thread, &uri) && !uri.empty()) {
             // Fast path 1: direct RAM PCM already being decoded/finished on the deck player!
+            // On macOS, only adopt LivePcm when liveStubPath() handed this analysis the sparse stub WAV (stubOpened):
+            // if CBeatAnalyzeThread opened a real SpotifyReader instead, adopting LivePcm would stop pulling from
+            // PcmReaderTemplate and deadlock waiting on that reader.
             using LivePcmFn = std::shared_ptr<LivePcm> (*)(const char*);
+#ifndef _WIN32
+            if (stubOpened)
+#endif
             if (auto getLive = service<LivePcmFn>("trackfiles.livePcm")) {
                 if (auto live = getLive(uri.c_str()); live && !live->failed.load(std::memory_order_acquire) &&
                     live->rate == rRate && std::llabs((long long)live->totalFrames - (long long)rLen) <= 16) {

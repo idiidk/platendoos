@@ -2,6 +2,14 @@
 
 What changed per release. Details of each mod are on the [documentation site](https://platendoos.idiidk.nl/mods/).
 
+## 0.9.4 (2026-12-18)
+
+- **Reliable batch analysis of streamed Spotify tracks** (streamio, analyzer). `streamio` no longer adopts a live RAM
+  buffer unless the analysis thread actually opened the live stub reader, preventing a 30-second self-deadlock during
+  Playlist Analysis or manual Track Analysis. `analyzer` also now detects aborted/no-audio Spotify analyses even when a
+  brief stream poll occurred (so they are retried rather than falsely marked analysed) and logs deck-playing throttling
+  per run.
+
 ## 0.9.3 (2026-12-18)
 
 - **Zoom out much further on the deck waveforms** (new mod zoomout, macOS, by `@jipvanb`). Five more levels on rekordbox's own zoom

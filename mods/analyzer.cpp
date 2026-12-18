@@ -179,6 +179,7 @@ struct Run {
     bool shown = true;               // the browser shows the playlist
     std::vector<int> held;           // rows another mod holds back for now (holdsBack)
     bool retryOnly = false;          // "Retry failed" on a finished or stopped run: only the retry list, not the rest
+    bool liveSaid = false;           // logged the "a deck plays: N track(s) at a time" throttle in this run
     std::string resumeWhy;           // how that run had ended (what it ends as again, if rows are still left)
 };
 }  // namespace
@@ -1290,18 +1291,23 @@ static bool directFinished(Slot& s, double t) {
     // seconds without ever reading its audio (no BPM). That's no result: it's tried again at the end of the run.
     // (Streaming only: a local file analysed to no BPM, a one-shot sample say, is a result.)
     bool empty = finished && !skipped && bpm <= 0 && !isLocalFile(s.uri);
-    // A re-analysis Spotify refused (its streaming limit) still "finishes", after ~33 s without audio and without a
-    // beat job, and the track keeps the BPM it had: no result either. It is queued again below (requeueIfLimited).
+    // A re-analysis Spotify refused (its streaming limit) or that aborted mid-stream still "finishes", after ~30-33 s
+    // without audio and without reaching beat/phrase/key/seek stages, and the track keeps the BPM it had: no result
+    // either. It is queued again below (requeueIfLimited / retry).
     // (Seen 12-01: 47 of 471 re-analysed tracks kept their old grids that way, counted as analysed.)
-    // Refused: logged under its own track, or another refusal less than a minute before it started (one is not always
-    // logged under its own track), or none logged at all and the shape says so (~33 s, no stream read; a Cloud Analysis
-    // hit, also without a beat job, is quick).
+    // Note: timing prints "(stream wait 0.0s)" whenever even a single 2 ms poll slept, so check that no post-audio
+    // stage was reached rather than checking for the absence of "stream wait".
     std::string stages = analysisTiming(s.uri, s.timingFrom);
-    bool noAudio = finished && !skipped && !empty && isSpotify(s.uri.c_str()) && stages.find("beat job") == std::string::npos &&
-                   (wasLimited(s.uri) || g_limitAt.load() >= s.startedAt - 60 ||
-                    (stages.find("stream wait") == std::string::npos && t - s.startedAt >= 25));
+    bool noStages = !stages.empty() &&
+                    stages.find("beat job") == std::string::npos &&
+                    stages.find("phrase") == std::string::npos &&
+                    stages.find("key") == std::string::npos &&
+                    stages.find("seek table") == std::string::npos;
+    bool limited = wasLimited(s.uri) || g_limitAt.load() >= s.startedAt - 60;
+    bool noAudio = finished && !skipped && !empty && isSpotify(s.uri.c_str()) && noStages &&
+                   (limited || t - s.startedAt >= 25);
     logf("analyze: row %d %s bpm=%.2f after %.1fs [%s] threads %s", s.row,
-         skipped ? "skipped" : empty ? "EMPTY" : noAudio ? "NO AUDIO (Spotify's streaming limit)" : finished ? "ok" : neverStarted ? "NOT STARTED" : "TIMEOUT",
+         skipped ? "skipped" : empty ? "EMPTY" : noAudio ? (limited ? "NO AUDIO (Spotify's streaming limit)" : "NO AUDIO") : finished ? "ok" : neverStarted ? "NOT STARTED" : "TIMEOUT",
          bpm, t - s.startedAt, stages.c_str(), runningIds().c_str());
     empty |= noAudio;
     // A wrong grid picked again (oldGrid, note bt_redo) that bettergrid didn't see this time (no beat job): told, so
@@ -1841,11 +1847,10 @@ static void tick() {
     // While a deck plays the run analyses one track at a time (analyze_live; 0: none until the decks have stopped):
     // rekordbox's beat detection takes every core for seconds, and one analysis alone already made the audio thread
     // miss cycles (2-6 CoreAudio overloads) and held the main thread up for 0.3 s; six at once is for when nobody plays.
-    static bool liveSaid;
     bool live = slowdrive::deckPlays();
     if (live && active >= std::max(0, opt::live.integer())) free = nullptr;
-    if (live != liveSaid) {
-        liveSaid = live;
+    if (live != g_run.liveSaid) {
+        g_run.liveSaid = live;
         if (live) logf("analyze: a deck plays: %d track(s) at a time until the decks have stopped", std::max(0, opt::live.integer()));
     }
     double gap = g_run.direct ? 0.2 : opt::gap.number();
