@@ -15,13 +15,13 @@ The mods' windows need **WebView2**, built into Windows 11.
 | | Mods |
 |---|---|
 <!--@public windows-mods-->
-| On Windows (33) | analyzer, artcache, autocue, badge, betterfx, bettergrid, betterkey, betterstems, fastwave, flx4, framerate, genres, idlewake, keepmaster, keycolumn, multisort, outputsync, parallel, quickdeck, relayout, spotifyapi, spotifyaudio, spotifydl, spotifyfix, spotifylog, spotifystart, stemcache, streamio, syncrate, tfpool, tidymenu, timing, xfadelock |
+| On Windows (40) | analyzer, artcache, autocue, badge, betterfx, bettergrid, betterkey, betterstems, bpmdelta, fastwave, flx4, flx4duo, framerate, genres, idlewake, keepmaster, keycolumn, linein, multisort, outputsync, parallel, prefs, quickdeck, relayout, spotifyapi, spotifyaudio, spotifydl, spotifyfix, spotifylog, spotifymeta, spotifystart, stemcache, streamio, syncrate, tfpool, tidymenu, timing, usbphrases, usbplayed, xfadelock |
 <!--@/public-->
-| macOS only (5) | audiomem, quickframe, fontcache, screeninfo, midipoll |
+| macOS only (11) | audiomem, cleanload, fastdb, fastviterbi, fontcache, midipoll, pcmastervol, quickframe, screeninfo, tidyui, zoomout |
 | Windows only | spotifystart (for rekordbox 7.2.19) |
 
 **Off by default until tried on Windows** (switch on in the config): [syncrate](/mods/syncrate), [idlewake](/mods/idlewake),
-[relayout](/mods/relayout), [outputsync](/mods/outputsync), [betterfx](/mods/betterfx) (filter, EQ and isolator
+[relayout](/mods/relayout), [outputsync](/mods/outputsync), [flx4duo](/mods/flx4duo), [betterfx](/mods/betterfx) (filter, EQ and isolator
 only), and flx4's move of a playing track (`flx4_move=1`).
 
 ## The graphics card

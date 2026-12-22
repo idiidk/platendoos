@@ -19,6 +19,8 @@ Waveforms scroll as smoothly as before.
 rekordbox's whole window is one picture, shown through a Metal layer that queues three frames, so every frame waits
 behind two others. quickframe queues two, which is just as smooth (measured on a 120 Hz MacBook Pro). While no deck
 plays, nothing scrolls, so each frame goes to the screen as soon as it's drawn. macOS's window server still puts the
-window on screen, so nothing tears. [framerate](./framerate) decides how often a frame is drawn; quickframe, how
-soon it shows.
+window on screen, so nothing tears. On Apple Silicon, it also skips `MetalContext::renderMetalContext`'s synchronous
+`[MTLCommandBuffer waitUntilScheduled]` stall after every commit and releases a leaked `+1` retained
+`MTLTextureDescriptor` allocated on MSAA texture resize. [framerate](./framerate) decides how often a frame is drawn;
+quickframe, how soon it shows.
 :::

@@ -34,8 +34,11 @@ Each part has its own switch, applied after a restart.
 | `betterfx_roll` | `1` | Roll, Reverse Roll and Slip Roll. |
 
 ::: details How it works
-- **Filter:** rekordbox's low-pass moved in 256 steps and had a +6 dB bump at its 12 kHz top; betterfx sweeps
-  smoothly with the same knob law and dead zone.
+- **Filter:** rebuilt around a Zero-Delay Feedback SVF (cytomic/TPT) with four live-switchable voicings
+  (`betterfx_filter_style`). The default *Smooth 24 dB* sweeps cleanly across the full 20 Hz–25 kHz range without the
+  +6 dB low-pass/high-pass volume spike; *Warm 24 dB* adds soft analog OTA saturation inside the feedback loop;
+  *Clean 12 dB* gives a gentle studio slope; *DJM-900NXS2* keeps the classic +6 dB resonant curve. All keep the same
+  knob law, dead zone, and bit-identical bypass at centre.
 - **EQ / isolator:** knob moves are smoothed over a fixed 5 ms (EQ) or about 8 ms (isolator) instead of one audio
   buffer or a 3.3 ms ramp, and no knob change is dropped.
 - **Reverb:** an 8-line feedback delay network with diffusion, slow modulation and frequency-dependent decay, in place

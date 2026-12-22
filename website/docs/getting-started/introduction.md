@@ -18,7 +18,7 @@ Both share your library, playlists and settings. Open rekordbox the usual way wh
 ## What it does
 
 <!--@public intro-count-->
-There are 38 mods, in five groups. Every one is on by default and can be switched off on its own.
+There are 51 mods, in five groups. Every one is on by default and can be switched off on its own.
 <!--@/public-->
 
 | Group | In short |

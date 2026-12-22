@@ -1,7 +1,8 @@
 # idlewake
 
-Less work while nothing plays: the MIDI thread, the level meters and the loudness measurement of silent channels rest
-until there's something to do. The sound is unchanged.
+Less work while nothing plays: the MIDI thread, level meters, silent channels, bypassed FX ring buffers, Merge FX/DMX
+pollers and streaming download queues rest until there's something to do, and Master Tempo workers drop their per-block
+sleep throttle. The sound is unchanged.
 
 <ModInfo name="idlewake" group="Quieter in the background" />
 
@@ -9,7 +10,7 @@ Off by default on Windows until tested on a PC: switch it on with `idlewake=1`.
 
 ## Settings
 
-The three parts can be switched while rekordbox runs.
+All seven parts can be switched while rekordbox runs.
 
 | Option | Default | What it does |
 |---|---|---|
@@ -30,6 +31,15 @@ Idle with no track loaded, rekordbox uses about a fifth of a core and wakes some
   it alone.
 - **Silence:** every channel measured its loudness for the *gate / comp* Color FX all the time. A channel silent for
   about 40 s now stops measuring until the first sample that isn't zero. Only the measurement is skipped, never audio.
+- **Bypassed FX rings (macOS):** even with FX off, `EffectLayerBase::processEffect` continuously wrote zeros across
+  hundreds of MB of 3 MB ring buffers, dirtying pages every few seconds. Once a ring has absorbed a full lap of exact
+  zeros, silent writes are skipped until non-zero audio arrives.
+- **1 ms pollers & download spins (macOS):** Merge FX (`MFXBuilder`) and DMX (`LightingClockController`, `DMXBuilder`)
+  polled every 1 ms to hit 4–12 ms cadences; sleeping their actual period cuts wake-ups 4×–12×. Streaming download
+  managers (`DownloadManager`, `SoundCloudDownloadManager`) called `Thread::sleep(0)` in tight loops (100 % CPU spin)
+  and now yield briefly.
+- **Master Tempo workers (macOS):** `TimeStretchFGPR` and `PitchTimeStretchFGPR` called `Thread::sleep(2)` after every
+  block; removing that artificial sleep lowers latency and CPU overhead while stretching.
 
 Measured idle on an M2 Pro MacBook Pro: the MIDI thread went from 1000 wake-ups a second to 37.
 `idlewake_check=1` (testing) measures anyway and logs whether a result would have changed.

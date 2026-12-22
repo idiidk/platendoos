@@ -27,8 +27,13 @@ clean during a set.
   main-thread freezes), and defers layout and theme updates on hidden panels.
 - **Faster analysis and stems:** [parallel](/mods/parallel) runs 8-way NEON waveform filters and parallel waveform
   builders on Apple Silicon, [streamio](/mods/streamio) stream-decodes local lossless files and feeds live audio
-  chunks into Beat This!, [betterstems](/mods/betterstems) pipelines CPU STFT/iSTFT alongside GPU HTDemucs, and
+  chunks into Beat This!, [fastviterbi](/mods/fastviterbi) caches madmom transition logs and fixes a 32-bit overflow
+  on long mixes, [betterstems](/mods/betterstems) pipelines CPU STFT/iSTFT alongside GPU HTDemucs, and
   [quickdeck](/mods/quickdeck) imports newly loaded tracks inline without the blocking 500 ms pop-up.
+- **Faster library database:** [fastdb](/mods/fastdb) (macOS) gives `master.db` a 64 MB decrypted page cache, memory
+  temp tables, `synchronous = NORMAL`, and backs off on `SQLITE_BUSY` instead of spinning at 100 % CPU.
+- **Lower render latency:** [quickframe](/mods/quickframe) (macOS) trims the Metal drawable queue to 2 frames, skips
+  the per-frame `[MTLCommandBuffer waitUntilScheduled]` driver stall, and fixes an MSAA `MTLTextureDescriptor` leak.
 - **One analysis at a time** while a deck plays (`analyze_live`), and stems wait while a track's beat grid is
   detected (`betterstems_grid_first`).
 - The models load one at a time at launch, about 6 s in the background.
@@ -67,6 +72,8 @@ On Windows no dropouts were found, plain or with the mods.
 ## Less work while idle
 
 [framerate](/mods/framerate) keeps the window at 30 fps unless a deck plays or you use the computer;
+[idlewake](/mods/idlewake) lets the MIDI thread, empty meters, silent envelope followers, bypassed FX ring buffers,
+1 ms Merge FX/DMX pollers, and streaming download queues rest (and removes Master Tempo's 2 ms per-block throttle);
 [fontcache](/mods/fontcache), [screeninfo](/mods/screeninfo) and [midipoll](/mods/midipoll) (macOS) remove slow calls
 rekordbox makes all the time; [spotifylog](/mods/spotifylog) stops it rewriting its Spotify log several times a
 second.
