@@ -17,6 +17,10 @@ The three parts can be switched while rekordbox runs.
 | `idlewake_midi` | `1` | `0`: the MIDI output thread wakes every millisecond again. |
 | `idlewake_meters` | `1` | `0`: level meters restart their timer on every frame again. |
 | `idlewake_envelope` | `1` | `0`: silent channels are measured again. |
+| `idlewake_fxring` | `1` | `0`: bypassed FX layers keep writing silent blocks to their 3 MB ring buffers (macOS). |
+| `idlewake_pollers` | `1` | `0`: Merge FX and DMX threads keep polling every 1 ms (macOS). |
+| `idlewake_dlspin` | `1` | `0`: streaming download queues revert to `sleep(0)` busy-spinning (macOS). |
+| `idlewake_stretch` | `1` | `0`: Master Tempo worker threads revert to sleeping 2 ms per block (macOS). |
 
 ::: details How it works
 Idle with no track loaded, rekordbox uses about a fifth of a core and wakes some 4000 times a second.

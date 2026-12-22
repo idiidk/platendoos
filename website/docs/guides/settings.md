@@ -121,6 +121,7 @@ Mixer effects: Better-sounding versions of rekordbox's filter, EQ, reverb, echo 
 | `betterfx_echo` | `1` | Echo and Pitch Echo. No dips while the tempo changes. (1 on, 0 off) (applies after a restart) |
 | `betterfx_eq` | `1` | EQ and isolator. The same curves, without thumps on fast moves. (1 on, 0 off) (applies after a restart) |
 | `betterfx_filter` | `1` | Color FX Filter. The FLX4's filter knob: a smooth sweep and the full range. (1 on, 0 off) (applies after a restart) |
+| `betterfx_filter_style` | `smooth` | Filter sound. Smooth 24 dB (Xone/studio, no volume spike), Warm 24 dB (analog OTA saturation), Clean 12 dB (flat/gentle), or DJM-900NXS2 (+6 dB resonant). (smooth: Smooth 24 dB (Xone / Studio); warm: Warm 24 dB (Analog OTA); clean: Clean 12 dB (Gentle); djm: DJM-900NXS2 (Classic +6 dB)) |
 | `betterfx_reverb` | `1` | Reverb. A new, smoother reverb. (1 on, 0 off) (applies after a restart) |
 | `betterfx_roll` | `1` | Roll, Reverse Roll and Slip Roll. No dip on every repeat. (1 on, 0 off) (applies after a restart) |
 
@@ -192,6 +193,27 @@ Clean deck on load: Unmutes stems and resets Key Shift when a new track loads on
 | `cleanload_key` | `1` | Reset Key Shift to 0 when loading a track (1 on, 0 off) |
 | `cleanload_keysync` | `0` | Turn off Key Sync when loading a track (1 on, 0 off) |
 | `cleanload_stems` | `1` | Unmute all stems when loading a track (1 on, 0 off) |
+
+### fastdb
+
+Faster library database: Gives master.db a 64 MB decrypted page cache, memory temp tables, faster writes, and fixes SQLITE_BUSY CPU spins. [More →](/mods/fastdb)
+
+| Option | Default | Meaning |
+|---|---|---|
+| `fastdb` | `1` (macOS), `0` (Windows) | `0` switches the mod off, `1` on. Applies after a restart of rekordbox. Off on Windows until it has run on a PC: `1` there to try it. |
+| `fastdb_busy_backoff` | `1` | Back off on SQLITE_BUSY instead of spinning (1 on, 0 off) |
+| `fastdb_busy_ms` | `5000` | SQLite busy timeout [ms] (applies after a restart) |
+| `fastdb_cache_mb` | `64` | SQLite page cache for master.db. In-memory cache for decrypted master.db pages (rekordbox default: 2 MB). [MB] (applies after a restart) |
+| `fastdb_sync_normal` | `1` | Faster database writes (synchronous = NORMAL). Reduces fsync stalls while keeping rollback-journal backups safe. (1 on, 0 off) (applies after a restart) |
+
+### fastviterbi
+
+Faster beat decoding: Speeds up madmom's Viterbi beat/downbeat decoder, caches transition logs, and fixes a 32-bit overflow on long mixes. [More →](/mods/fastviterbi)
+
+| Option | Default | Meaning |
+|---|---|---|
+| `fastviterbi` | `1` (macOS), `0` (Windows) | `0` switches the mod off, `1` on. Applies after a restart of rekordbox. Off on Windows until it has run on a PC: `1` there to try it. |
+| `fastviterbi_check` | `0` | Verify fast Viterbi output against rekordbox (1 on, 0 off) |
 
 ### fastwave
 
@@ -271,10 +293,14 @@ Idle work: Less work while nothing plays. [More →](/mods/idlewake)
 |---|---|---|
 | `idlewake` | `1` (macOS), `0` (Windows) | `0` switches the mod off, `1` on. Applies after a restart of rekordbox. Off on Windows until it has run on a PC: `1` there to try it. |
 | `idlewake_check` | `0` | Check the skipped envelope followers (1 on, 0 off) |
+| `idlewake_dlspin` | `1` | Fix 100% CPU spin in streaming download queue (1 on, 0 off) |
 | `idlewake_envelope` | `1` | Rest the envelope followers on silence (1 on, 0 off) |
+| `idlewake_fxring` | `1` | Skip bypassed FX ring writes on silence. Stops bypassed FX layers from dirtying hundreds of MB of ring buffers while silent. (1 on, 0 off) |
 | `idlewake_log` | `0` | Log what was left out every 10 seconds (1 on, 0 off) |
 | `idlewake_meters` | `1` | Rest the level meters' timers (1 on, 0 off) |
 | `idlewake_midi` | `1` | Rest the MIDI output thread (1 on, 0 off) |
+| `idlewake_pollers` | `1` | Coalesce 1 ms Merge FX / DMX polling loops (1 on, 0 off) |
+| `idlewake_stretch` | `1` | Remove 2 ms sleep per block in Master Tempo worker (1 on, 0 off) |
 
 ### keepmaster
 
@@ -357,6 +383,14 @@ Analysis on three cores: Spreads the heaviest part of analysing a track over thr
 |---|---|---|
 | `parallel` | `1` | `0` switches the mod off, `1` on. Applies after a restart of rekordbox. |
 
+### pcmastervol
+
+Master volume with PC Master OUT: Lets the controller's MASTER LEVEL knob (and the on-screen master knob) control volume while PC Master OUT is on. [More →](/mods/pcmastervol)
+
+| Option | Default | Meaning |
+|---|---|---|
+| `pcmastervol` | `1` (macOS), `0` (Windows) | `0` switches the mod off, `1` on. Applies after a restart of rekordbox. Off on Windows until it has run on a PC: `1` there to try it. |
+
 ### prefs
 
 rekordbox's preferences in this window: Shows rekordbox's own preferences in this window, next to the mods' settings: the same settings, set through rekordbox's own controls. rekordbox's Preferences command (⌘, its menu, the gear) opens this window too; pages it can't show open rekordbox's own dialog. [More →](/mods/prefs)
@@ -380,12 +414,13 @@ Decks show sooner: A track that isn't analysed yet shows its waveforms and a bea
 
 ### quickframe <span class="pd-tag">mac</span>
 
-Quicker clicks: What you click shows on screen sooner: a shorter queue of frames. [More →](/mods/quickframe)
+Quicker clicks: What you click shows on screen sooner: a shorter queue of frames and no per-frame Metal wait stall. [More →](/mods/quickframe)
 
 | Option | Default | Meaning |
 |---|---|---|
 | `quickframe` | `1` | `0` switches the mod off, `1` on. Applies after a restart of rekordbox. |
 | `quickframe_drawables` | `2` | Frames queued for the display (2: 2 (quicker); 3: 3 (rekordbox's own)) |
+| `quickframe_nowait` | `1` | Skip Metal waitUntilScheduled stall. Stops the Metal render thread from blocking after every command buffer commit. (1 on, 0 off) |
 | `quickframe_playing` | `0` | Also while a deck plays. Quicker clicks, but a frame that is late then shows as a small stutter. (1 on, 0 off) |
 | `quickframe_stopped` | `1` | Show frames at once while nothing plays (1 on, 0 off) |
 

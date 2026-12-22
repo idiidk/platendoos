@@ -104,6 +104,7 @@ One line each; every mod has its own page on the [documentation site](https://pl
 | **parallel** | Spreads the heaviest part of an analysis over three cores. |
 | **tfpool** | Keeps rekordbox's beat-detection network loaded between tracks. |
 | **streamio** | Reads audio smarter during analysis: about 10 % faster, phrase analysis 4× faster. |
+| **fastviterbi** | Speeds up madmom's beat/downbeat decoder and fixes a 32-bit overflow on long mixes (macOS). |
 | **timing** | Logs how long each step of an analysis takes. |
 
 ### Decks, stems and the track list
@@ -129,7 +130,8 @@ One line each; every mod has its own page on the [documentation site](https://pl
 | **usbplayed** | Marks tracks played from a USB stick as played, as rekordbox does for collection tracks. |
 | **outputsync** | Lines up speakers and headphones when rekordbox plays to two devices, such as Bluetooth speakers. |
 | **fontcache** | Makes drawing text much cheaper, so scrolling feels lighter (macOS). |
-| **quickframe** | Makes clicks show on screen sooner (macOS). |
+| **quickframe** | Makes clicks show on screen sooner and removes per-frame Metal wait stalls (macOS). |
+| **fastdb** | Gives `master.db` a 64 MB decrypted page cache, faster writes, and fixes SQLITE_BUSY CPU spins (macOS). |
 | **relayout** | Opens menus and Preferences sooner and makes resizing smoother. |
 
 ### Controllers and inputs
@@ -138,6 +140,7 @@ One line each; every mod has its own page on the [documentation site](https://pl
 |---|---|
 | **flx4** | Makes a Pioneer DDJ-FLX4 a four-deck controller with stems. |
 | **flx4duo** | Two DDJ-FLX4s: one controls decks 1 and 2, the other decks 3 and 4. |
+| **pcmastervol** | Keeps the controller's MASTER LEVEL knob working while PC Master OUT is enabled (macOS). |
 | **linein** | Plays a turntable, CD player or any audio input through a deck, with the mixer and FX working on it. |
 
 ### In the background

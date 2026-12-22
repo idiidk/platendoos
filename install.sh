@@ -52,6 +52,11 @@ if [[ $resign == 1 ]]; then
     [[ $id == - ]] && echo "signed rekordbox anew: macOS will ask again whether it may use the microphone. Click Allow (within 2 minutes, or it starts without sound)"
 fi
 [[ ${RBM_NOOPEN:-0} == 1 ]] && exit 0
-# Not straight after quitting: a few seconds for the old rekordbox and its agent to be gone for good.
-(( wasRunning && SECONDS - quitAt < 6 )) && sleep $(( 6 - (SECONDS - quitAt) ))
-open "$app"
+# Not straight after quitting: let the old rekordbox, rekordboxAgent, and macOS's MIDIServer (which idle-exits
+# ~5.5 s after its last client disconnects) finish shutting down so the new launch doesn't race MIDIServer's exit.
+if (( wasRunning )); then
+    (( SECONDS - quitAt < 6 )) && sleep $(( 6 - (SECONDS - quitAt) ))
+    for _ in 1 2 3 4; do pgrep -x MIDIServer >/dev/null || break; sleep 1; done
+fi
+# Strip ELECTRON_RUN_AS_NODE (set by Electron terminals/IDEs): rekordboxAgent.app is Electron and exits immediately with it.
+env -u ELECTRON_RUN_AS_NODE open "$app"

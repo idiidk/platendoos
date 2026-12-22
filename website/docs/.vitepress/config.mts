@@ -21,9 +21,9 @@ const trailer = process.env.PLATENDOOS_TRAILER === 'local' ? '/platendoos-traile
 // The mods, grouped as in the README. mac: macOS only; win: Windows only.
 const modGroups: { text: string; mods: [string, string?][] }[] = [
   { text: 'Spotify', mods: [['spotifyapi'], ['spotifyfix'], ['spotifystart', 'win'], ['autocue'], ['genres'], ['spotifymeta'], ['spotifyaudio'], ['artcache'], ['spotifylog'], ['spotifydl']] },
-  { text: 'Analysis', mods: [['analyzer'], ['bettergrid'], ['betterkey'], ['quickdeck'], ['parallel'], ['tfpool'], ['streamio'], ['timing']] },
-  { text: 'Browsing and playing', mods: [['stemcache'], ['betterstems'], ['fastwave'], ['audiomem', 'mac'], ['betterfx'], ['zoomout', 'mac'], ['keepmaster'], ['syncrate'], ['cleanload', 'mac'], ['tidymenu'], ['tidyui', 'mac'], ['multisort'], ['keycolumn'], ['bpmdelta'], ['xfadelock'], ['usbphrases'], ['usbplayed'], ['outputsync'], ['fontcache', 'mac'], ['quickframe', 'mac'], ['relayout']] },
-  { text: 'Controllers', mods: [['flx4'], ['flx4duo'], ['linein']] },
+  { text: 'Analysis', mods: [['analyzer'], ['bettergrid'], ['betterkey'], ['quickdeck'], ['parallel'], ['tfpool'], ['streamio'], ['fastviterbi', 'mac'], ['timing']] },
+  { text: 'Browsing and playing', mods: [['stemcache'], ['betterstems'], ['fastwave'], ['audiomem', 'mac'], ['betterfx'], ['zoomout', 'mac'], ['keepmaster'], ['syncrate'], ['cleanload', 'mac'], ['tidymenu'], ['tidyui', 'mac'], ['multisort'], ['keycolumn'], ['bpmdelta'], ['xfadelock'], ['usbphrases'], ['usbplayed'], ['outputsync'], ['fontcache', 'mac'], ['quickframe', 'mac'], ['fastdb', 'mac'], ['relayout']] },
+  { text: 'Controllers', mods: [['flx4'], ['flx4duo'], ['pcmastervol', 'mac'], ['linein']] },
   { text: 'Quieter in the background', mods: [['framerate'], ['badge'], ['prefs'], ['screeninfo', 'mac'], ['midipoll', 'mac'], ['idlewake']] },
 ]
 const tag = (p?: string) => (p === 'mac' ? ' <span class="pd-tag">mac</span>' : p === 'win' ? ' <span class="pd-tag">win</span>' : '')

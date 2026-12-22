@@ -26,10 +26,28 @@ namespace opt {
 const Setting drawables{"quickframe_drawables", 2, {.label = "Frames queued for the display", .choices = {{"2", "2 (quicker)"}, {"3", "3 (rekordbox's own)"}}}};
 const Setting stopped{"quickframe_stopped", true, {.label = "Show frames at once while nothing plays"}};
 const Setting playing{"quickframe_playing", false, {.label = "Also while a deck plays", .help = "Quicker clicks, but a frame that is late then shows as a small stutter.", .needs = "quickframe_stopped"}};
+const Setting nowait{"quickframe_nowait", true, {.label = "Skip Metal waitUntilScheduled stall", .help = "Stops the Metal render thread from blocking after every command buffer commit."}};
 }  // namespace opt
 
+static volatile bool g_on = true;
+static volatile bool g_nowait = true;
 static __weak CAMetalLayer* g_layer;
 static bool g_touched;  // we changed g_layer's settings (so there is something to put back)
+
+// MetalContext::renderMetalContext -> [commandBuffer waitUntilScheduled]: synchronous driver wait on every frame
+// after presentDrawable: + commit (which already retain all frame resources). arm64 only (x86_64 uses generic objc_msgSend).
+extern "C" void rbm_hook_metal_wait_sched(void* cmdBuf) {
+    if (g_on && g_nowait) return;
+    RBM_ORIG(metal_wait_sched, void (*)(void*))(cmdBuf);
+}
+
+// MetalContext::renderMetalContext -> [device newTextureWithDescriptor:desc]: fixes the leaked +1 retained
+// MTLTextureDescriptor allocated via objc_alloc_init right before this call when MSAA is enabled.
+extern "C" void* rbm_hook_metal_new_tex(void* device, void* sel, void* desc) {
+    void* tex = RBM_ORIG(metal_new_tex, void* (*)(void*, void*, void*))(device, sel, desc);
+    if (g_on && desc) CFRelease((CFTypeRef)desc);
+    return tex;
+}
 
 static CAMetalLayer* metalLayerIn(CALayer* l, int depth) {
     if ([l isKindOfClass:[CAMetalLayer class]]) return (CAMetalLayer*)l;
@@ -57,6 +75,7 @@ static void apply(CAMetalLayer* l, int drawables, bool sync) {
 }
 
 static void tick() {  // main thread, every 0.1 s
+    g_nowait = opt::nowait.on();
     CAMetalLayer* l = metalLayer();
     if (!l) return;
     bool playing = false;
@@ -80,7 +99,7 @@ static void restore() {
     g_touched = false;
 }
 
-RBM_MOD({.name = "quickframe", .tick = tick, .onDisable = restore,
+RBM_MOD({.name = "quickframe", .tick = tick, .onDisable = restore, .enabled = &g_on,
          .title = "Quicker clicks",
-         .about = "What you click shows on screen sooner: a shorter queue of frames.",
+         .about = "What you click shows on screen sooner: a shorter queue of frames and no per-frame Metal wait stall.",
          .area = "speed", .order = 20});

@@ -55,6 +55,7 @@ using namespace rbm;
 // Its settings (core/settings.h): what the settings window and the config file's list show of them.
 namespace opt {
 const Setting filter{"betterfx_filter", true, {.label = "Color FX Filter", .help = "The FLX4's filter knob: a smooth sweep and the full range.", .restart = true}};
+const Setting filterStyle{"betterfx_filter_style", "smooth", {.label = "Filter sound", .help = "Smooth 24 dB (Xone/studio, no volume spike), Warm 24 dB (analog OTA saturation), Clean 12 dB (flat/gentle), or DJM-900NXS2 (+6 dB resonant).", .choices = {{"smooth", "Smooth 24 dB (Xone / Studio)"}, {"warm", "Warm 24 dB (Analog OTA)"}, {"clean", "Clean 12 dB (Gentle)"}, {"djm", "DJM-900NXS2 (Classic +6 dB)"}}, .needs = "betterfx_filter"}};
 const Setting eq{"betterfx_eq", true, {.label = "EQ and isolator", .help = "The same curves, without thumps on fast moves.", .restart = true, .rekordboxPage = "Controller/Mixer"}};
 const Setting reverb{"betterfx_reverb", true, {.label = "Reverb", .help = "A new, smoother reverb.", .restart = true}};
 const Setting echo{"betterfx_echo", true, {.label = "Echo and Pitch Echo", .help = "No dips while the tempo changes.", .restart = true}};
@@ -71,6 +72,14 @@ const Setting roll{"betterfx_roll", true, {.label = "Roll, Reverse Roll and Slip
 static volatile bool g_on = true;
 // (each set by init from its switch and what this build has; until then rekordbox's own DSP)
 static bool g_filterOn, g_eqOn, g_reverbOn, g_echoOn, g_rollOn;
+static std::atomic<int> g_filterStyle{(int)bfx::FilterStyle::Smooth};
+
+static bfx::FilterStyle parseFilterStyle(const std::string& s) {
+    if (s == "warm") return bfx::FilterStyle::Warm;
+    if (s == "clean") return bfx::FilterStyle::Clean;
+    if (s == "djm") return bfx::FilterStyle::Djm;
+    return bfx::FilterStyle::Smooth;
+}
 
 // What the replacements did, for the "state" command: calls per part and the values last read (audio threads write
 // them relaxed; nothing waits).
@@ -219,7 +228,7 @@ static int cfxProcess(void* self, float* L, float* R, int n) {
     if (rate <= 0) return o_cfxProcess(self, L, R, n);
     float knob = paramValue(self, O_cfxKnob), param = paramValue(self, O_cfxParam);
     bool on = *(bool*)((char*)self + O_cfxOn);
-    f->process(L, R, n, knob, param, on, rate);
+    f->process(L, R, n, knob, param, on, rate, (bfx::FilterStyle)g_filterStyle.load(std::memory_order_relaxed));
     g_seenCfx.calls.fetch_add(1, std::memory_order_relaxed);
     g_seenCfx.a.store(knob, std::memory_order_relaxed), g_seenCfx.b.store(param, std::memory_order_relaxed);
     g_seenCfx.flag.store(on, std::memory_order_relaxed), g_seenCfx.rate.store(rate, std::memory_order_relaxed);
@@ -780,6 +789,7 @@ static void command() {
 }
 
 static void tick() {  // main thread, every 0.1 s
+    g_filterStyle.store((int)parseFilterStyle(opt::filterStyle.text()), std::memory_order_relaxed);
     command();
     if (g_checkReady.exchange(false, std::memory_order_acquire)) logf("%s", g_checkMsg);
     // A reverb not run for 30 s (its effect off; rekordbox keeps the objects) gives its buffer back: the pool has
@@ -791,6 +801,7 @@ static void tick() {  // main thread, every 0.1 s
 
 static void init() {
     g_filterOn = opt::filter.integer() != 0;
+    g_filterStyle.store((int)parseFilterStyle(opt::filterStyle.text()), std::memory_order_relaxed);
     g_eqOn = opt::eq.integer() != 0;
     g_reverbOn = opt::reverb.integer() != 0;
     g_echoOn = opt::echo.integer() != 0;

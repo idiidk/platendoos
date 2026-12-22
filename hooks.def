@@ -420,6 +420,38 @@ HOOK(zoom_source, "__ZN6djplay14WidgetWaveView14initializeWaveEllPNS_8SongInfoEP
 // zoomout: a finished piece of waveform goes on screen: WidgetWaveView::loadWaveInfo -> bl OpenGLWaveImage::setVertices (the
 // second of four: Metal, pieces smaller than the view)
 HOOK(zoom_place, "__ZN6djplay14WidgetWaveView12loadWaveInfoEv", 1, 4, "__ZN6djplay14WidgetWaveView15OpenGLWaveImage11setVerticesEN4juce25ReferenceCountedObjectPtrINS_8WaveViewEEEi", -1)
+
+// fastdb: SQLiteDB::open -> sqlite3_open_v2 / sqlite3_open / sqlite3_key (apply PRAGMAs + busy_timeout on master.db),
+//   and SQLiteDB::execSql -> sqlite3_step (2nd of 2, retry loop: backoff on SQLITE_BUSY instead of 100% CPU spin)
+HOOK(sqlite_open_v2, "__ZN8SQLiteDB4openERKN4juce4FileERKNS0_6StringEb", 0, 1, "stub:_sqlite3_open_v2", -1)
+HOOK(sqlite_open, "__ZN8SQLiteDB4openERKN4juce4FileERKNS0_6StringEb", 0, 1, "stub:_sqlite3_open", -1)
+HOOK(sqlite_key, "__ZN8SQLiteDB4openERKN4juce4FileERKNS0_6StringEb", 0, 1, "stub:_sqlite3_key", -1)
+HOOK(sqlite_step, "__ZNK8SQLiteDB7execSqlERKN4juce6StringERNS0_3varE", 1, 2, "stub:_sqlite3_step", -1)
+
+// idlewake: bypassed FX RingBuffer::write on silence (1st of 2 is m_activeEffect == -1),
+//   1 ms Merge FX / DMX poll loops, streaming DownloadManager sleep(0) busy-spins, and Master Tempo worker sleep(2)
+HOOK(fx_ring_write, "__ZN15EffectLayerBase13processEffectE17EffectPosition_idRN4juce11AudioBufferIfEE", 0, 2, "__ZN10RingBuffer5writeEPKfS1_iNS_9DirectionE", -1)
+HOOK(mfx_sleep, "__ZN7MergeFX10MFXBuilder3runEv", 0, 1, "__ZN4juce6Thread5sleepEi", -1)
+HOOK(dmx_clock_sleep, "__ZN3dmx23LightingClockController3runEv", 0, 1, "__ZN4juce6Thread5sleepEi", -1)
+HOOK(dmx_build_sleep, "__ZN3dmx10DMXBuilder3runEv", 0, 1, "__ZN4juce6Thread5sleepEi", -1)
+HOOK(dlmgr_sleep, "__ZN9streaming15DownloadManager16managerThreadRunEv", 0, 1, "__ZN4juce6Thread5sleepEi", -1)
+HOOK(sc_dlmgr_sleep, "__ZN10soundcloud25SoundCloudDownloadManager16managerThreadRunEv", 0, 1, "__ZN4juce6Thread5sleepEi", -1)
+HOOK(ts_fgpr_sleep, "__ZN6rbxfrm3dsp15TimeStretchFGPR3runEv", 0, 1, "__ZN4juce6Thread5sleepEi", -1)
+HOOK(pts_fgpr_sleep, "__ZN6rbxfrm3dsp20PitchTimeStretchFGPR3runEv", 0, 1, "__ZN4juce6Thread5sleepEi", -1)
+
+// quickframe: MetalContext::renderMetalContext -> [cmdBuf waitUntilScheduled] (per-frame driver stall) and
+//   [device newTextureWithDescriptor:] (fixes leaked +1 retained MTLTextureDescriptor on MSAA resize). arm64 only.
+HOOK(metal_wait_sched, "__ZN12MetalContext18renderMetalContextEP11MetalDevice", 0, 1, "_objc_msgSend$waitUntilScheduled", -1)
+HOOK_X86(metal_wait_sched, "", 0, 0, "", 0)
+HOOK(metal_new_tex, "__ZN12MetalContext18renderMetalContextEP11MetalDevice", 0, 1, "_objc_msgSend$newTextureWithDescriptor:", -1)
+HOOK_X86(metal_new_tex, "", 0, 0, "", 0)
+
+// fastviterbi: madmom::downbeat_tracking -> HiddenMarkovModel::viterbi (faster 64-bit-safe decoder + log cache)
+HOOK(madmom_viterbi, "__ZN6madmom17downbeat_trackingERKN2nc7NdArrayIfNSt3__19allocatorIfEEEERNS2_6vectorIiNS3_IiEEEEddiiifbd", 0, 1, "__ZN6madmom17HiddenMarkovModelINS_18BarTransitionModelENS_35RNNDownBeatTrackingObservationModelEE7viterbiERKN2nc7NdArrayIfNSt3__19allocatorIfEEEE", -1)
+
+// pcmastervol: keep software master volume enabled while PC Master OUT is on (restores controller MASTER LEVEL knob)
+HOOK(pc_master_vol_setting, "__ZN6djplay9SettingIF24updateMixerVolumeSettingEv", 0, 1, "__ZN6djplay10DeviceDefs21isMasterVolumeEnabledERKN4juce6StringE", -1)
+HOOK(pc_master_vol_action, "__ZN13MainComponent22actionListenerCallbackERKN4juce6StringE", 0, 1, "__ZN6djplay10DeviceDefs21isMasterVolumeEnabledERKN4juce6StringE", -1)
 #ifdef RBM_HOOK_OR_UNUSED
 #undef HOOK_OR
 #undef RBM_HOOK_OR_UNUSED

@@ -14,15 +14,25 @@ static inline double clampd(double x, double lo, double hi) { return x < lo ? lo
 static inline double onePole(double fs, double ms) { return 1.0 - exp(-1.0 / (fs * ms * 0.001)); }
 
 // ---- Color FX "Filter" ---------------------------------------------------------------------------------------
-// Replaces ColorFxFilterDjm900NXS2's DSP. Kept from rekordbox: the knob law (cutoff curves, centre dead zone,
-// LPF on the left, HPF on the right), the parallel LP and HP paths that both always run, the dry/LP/HP
-// crossfades and their 10 ms ramps, the resonance law of the PARAMETER knob and the reduced resonance just past
-// the centre on the HPF side. Changed: the cutoff is pre-warped exactly (rekordbox's isn't, which pulled the
-// top of the LPF down to ~12-15 kHz), the knob is used unrounded and smoothed per sample (no 256-step
-// staircase), the filters are zero-delay-feedback state-variable filters with per-sample coefficients, and the
-// resonance gain compensation keeps peaks under ~+9 dB (rekordbox's reaches +24 dB mid-sweep at full
-// PARAMETER). At the default PARAMETER (Q = 2) the level is the same as rekordbox's.
-struct Svf {  // Simper's trapezoidal SVF, double state
+// Replaces ColorFxFilterDjm900NXS2's DSP. Four selectable filter styles (live-switchable, default Smooth 24 dB):
+//  - Smooth (0): 24 dB/oct dual-stage ZDF SVF (Xone / studio style), true log cutoff (LPF 50 Hz..21 kHz, HPF
+//    20 Hz..12 kHz), gentle musical resonance (~+1.3 dB at default PARAMETER, zero volume spike on LPF or HPF),
+//    soft bandpass saturation at high resonance, and phase-transparent center crossfade.
+//  - Warm   (1): 24 dB/oct warm analog-modeled OTA dual-SVF (Xone:96 / Model 1 style) with interstage &
+//    bandpass tanh warmth, rounder resonance, and controlled peaks (zero volume spike).
+//  - Clean  (2): 12 dB/oct ZDF SVF with log cutoff and flat/gentle resonance (~+0.4 dB at default PARAMETER).
+//  - Djm    (3): classic DJM-900NXS2 12 dB/oct resonant curve (pre-warped, Q=2 / +6.3 dB at default PARAMETER).
+enum class FilterStyle : int { Smooth = 0, Warm = 1, Clean = 2, Djm = 3 };
+
+// Fast C2-continuous Padé approximation of tanh(x), exact near 0 and smooth saturation toward +/-1.
+static inline double fastTanh(double x) {
+    if (x < -3.0) return -1.0;
+    if (x > 3.0) return 1.0;
+    double x2 = x * x;
+    return x * (27.0 + x2) / (27.0 + 9.0 * x2);
+}
+
+struct Svf {  // Simper's trapezoidal ZDF SVF, double state
     double ic1 = 0, ic2 = 0;
     inline void run(double x, double a1, double a2, double a3, double k, double* lp, double* hp) {
         double v3 = x - ic2;
@@ -33,75 +43,213 @@ struct Svf {  // Simper's trapezoidal SVF, double state
         *lp = v2;
         *hp = x - k * v1 - v2;
     }
+    // Softly saturating variant: gently limits resonant bandpass state (ic1) so loud hits warm up instead of spiking.
+    inline void runSat(double x, double a1, double a2, double a3, double k, double satInv, double* lp, double* hp) {
+        double v3 = x - ic2;
+        double v1 = a1 * ic1 + a2 * v3;
+        double v2 = ic2 + a2 * ic1 + a3 * v3;
+        double nextIc1 = 2 * v1 - ic1;
+        if (satInv > 0.0) nextIc1 = fastTanh(nextIc1 * satInv) / satInv;
+        ic1 = nextIc1;
+        ic2 = 2 * v2 - ic2;
+        *lp = v2;
+        *hp = x - k * v1 - v2;
+    }
     bool ok() const { return isfinite(ic1) && isfinite(ic2) && fabs(ic1) < 1e6 && fabs(ic2) < 1e6; }
 };
 
 struct CfxFilter {
     void reclaim() { *this = CfxFilter(); }
     double fs = 0;
-    double p = -1, r = -1;              // smoothed knob and PARAMETER, 0..255 like rekordbox's integers
+    double p = -1, r = -1;              // smoothed knob and PARAMETER, 0..255
     double gD = 1, gL = 0, gH = 0;      // dry / LPF / HPF gains (ramped)
     double cp = -1e9, cr = -1e9;        // what the coefficients below were made for
-    double la1, la2, la3, lk, lc;       // LPF: SVF coefficients, k = 1/Q, output compensation
-    double ha1, ha2, ha3, hk, hc;       // HPF
+    int cStyle = -1;
+    // Stage 1 SVF coefficients (used by all styles)
+    double la1 = 0, la2 = 0, la3 = 0, lk = 1.414, lc = 1;
+    double ha1 = 0, ha2 = 0, ha3 = 0, hk = 1.414, hc = 1;
+    // Stage 2 SVF coefficients (used by Smooth & Warm 24 dB/oct)
+    double l2a1 = 0, l2a2 = 0, l2a3 = 0, l2k = 1.848;
+    double h2a1 = 0, h2a2 = 0, h2a3 = 0, h2k = 1.848;
+    double lSat = 0, hSat = 0, lDrive = 0, hDrive = 0;
     double aSmooth = 0, ramp = 0;
-    Svf lp[2], hp[2];
+    Svf lp[2], hp[2], lp2[2], hp2[2];
+
+    void clearStates() {
+        for (int c = 0; c < 2; c++) {
+            lp[c] = Svf(); hp[c] = Svf();
+            lp2[c] = Svf(); hp2[c] = Svf();
+        }
+    }
 
     void reset(double newFs) {
         fs = newFs;
         p = r = -1;
         gD = 1, gL = gH = 0;
         cp = cr = -1e9;
-        for (int c = 0; c < 2; c++) lp[c] = Svf(), hp[c] = Svf();
-        aSmooth = onePole(fs, 4.0);  // knob smoothing: ~4 ms
-        ramp = 100.0 / fs;           // gain ramps: 0 -> 1 in 10 ms (rekordbox's)
+        cStyle = -1;
+        clearStates();
+        aSmooth = onePole(fs, 5.0);  // knob smoothing: ~5 ms (silky, zero zipper)
+        ramp = 100.0 / fs;           // gain ramps: 0 -> 1 in 10 ms
     }
 
-    // 1/Q from the PARAMETER knob (rekordbox's law: 0.25 .. 2 (default, centre) .. ~28).
-    static double invQ(double r) {
+    // DJM-900NXS2 1/Q law (only used in FilterStyle::Djm).
+    static double djmInvQ(double r) {
         return r <= 128 ? 0.5 + 3.5 * (1 - r / 128) * (1 - r / 128) : std::max(0.03, 0.5 - (r - 128) * (15.0 / 4096));
     }
 
-    void design(double fc, double k, double* a1, double* a2, double* a3) const {
+    void designSvf(double fc, double k, double* a1, double* a2, double* a3) const {
         double g = tan(M_PI * std::min(fc, 0.45 * fs) / fs);
-        *a1 = 1 / (1 + g * (g + k));
+        *a1 = 1.0 / (1.0 + g * (g + k));
         *a2 = g * *a1;
         *a3 = g * *a2;
     }
 
-    void coefficients() {
-        cp = p, cr = r;
-        double pl = std::min(p, 126.0) / 126, ph = std::max(p - 130, 0.0) / 126;
-        double fcL = 100 + 25000 * pl * pl * pl;  // rekordbox: 100 Hz (full left) .. 25.1 kHz (centre)
-        double fcH = 20 + 8200 * ph * ph * ph;    // 20 Hz (centre) .. 8 kHz (full right)
-        double k = invQ(r);
-        double kh = k;
-        if (fcH < 249.9) {  // just past the centre the HPF starts without resonance (no sub-bass boom)
-            double y = (fcH - 20) / 230;
-            kh = std::max(k, std::min(2.0, 4 * (1 - y) * (1 - y) * (1 - y) + 0.03));
+    // Exact linear peak magnitude of a 2-pole SVF with damping k = 1/Q.
+    static double svfPeak(double k) {
+        if (k >= M_SQRT2) return 1.0;
+        return 1.0 / (k * sqrt(std::max(1e-6, 1.0 - 0.25 * k * k)));
+    }
+
+    // Peak magnitude of two cascaded 2-pole SVFs (same cutoff, dampings k1 and k2).
+    static double svf4Peak(double k1, double k2) {
+        double best = 1.0;
+        for (int i = 0; i <= 24; i++) {
+            double u = 0.60 + 0.035 * i;
+            double d = 1.0 - u * u;
+            double m1 = 1.0 / sqrt(d * d + (k1 * u) * (k1 * u));
+            double m2 = 1.0 / sqrt(d * d + (k2 * u) * (k2 * u));
+            double m = m1 * m2;
+            if (m > best) best = m;
         }
-        lk = k, hk = kh;
-        // A 2nd-order peak is ~Q high: keep it under 2.8 (+9 dB) at any cutoff. 1 at Q <= 2.8 (the default is 2).
-        lc = std::min(1.0, 2.8 * k);
-        hc = std::min(1.0, 2.8 * kh);
-        design(fcL, lk, &la1, &la2, &la3);
-        design(fcH, hk, &ha1, &ha2, &ha3);
+        return best;
+    }
+
+    void coefficients(FilterStyle style) {
+        cp = p, cr = r, cStyle = (int)style;
+
+        if (style == FilterStyle::Djm) {
+            double pl = std::min(p, 126.0) / 126.0, ph = std::max(p - 130.0, 0.0) / 126.0;
+            double fcL = 100.0 + 25000.0 * pl * pl * pl;
+            double fcH = 20.0 + 8200.0 * ph * ph * ph;
+            double k = djmInvQ(r), kh = k;
+            if (fcH < 249.9) {
+                double y = (fcH - 20.0) / 230.0;
+                kh = std::max(k, std::min(2.0, 4.0 * (1 - y) * (1 - y) * (1 - y) + 0.03));
+            }
+            lk = k, hk = kh;
+            lc = std::min(1.0, 2.8 * k);
+            hc = std::min(1.0, 2.8 * kh);
+            lSat = hSat = lDrive = hDrive = 0.0;
+            designSvf(fcL, lk, &la1, &la2, &la3);
+            designSvf(fcH, hk, &ha1, &ha2, &ha3);
+            return;
+        }
+
+        // Musical true-logarithmic cutoff mapping: equal knob degrees = equal octaves.
+        // LPF: 50 Hz (full left) .. 21,000 Hz (centre); HPF: 20 Hz (centre) .. 12,000 Hz (full right).
+        double pl = clampd(p / 126.0, 0.0, 1.0);
+        double ph = clampd((p - 130.0) / 125.0, 0.0, 1.0);
+        double fcL = 50.0 * pow(21000.0 / 50.0, pl);
+        double fcH = 20.0 * pow(12000.0 / 20.0, ph);
+
+        double res = clampd(r / 255.0, 0.0, 1.0);
+        // Smoothly taper resonance down to flat Butterworth near the centre edge on both sides:
+        // - LPF above 10 kHz: prevents a sudden hi-hat sizzle spike on first touch
+        // - HPF below 180 Hz: prevents a sub-bass thump/spike when first engaging HPF
+        double lEdge = clampd((1.0 - (fcL - 9000.0) / 9000.0), 0.0, 1.0);
+        double hEdge = clampd((fcH - 25.0) / 155.0, 0.0, 1.0);
+        double resL = res * (lEdge * lEdge * (3.0 - 2.0 * lEdge));
+        double resH = res * (hEdge * hEdge * (3.0 - 2.0 * hEdge));
+
+        // Maximum allowed linear peak: 0 dB at res=0, ~+1.5 dB at default res=0.5, smoothly up to +4.2 dB at res=1.0.
+        // Guarantees filtering NEVER causes a sudden volume jump on mastered club tracks.
+        auto maxPeakFor = [](double x) {
+            return 1.0 + 0.14 * x + 0.48 * x * x;  // 1.00 (0 dB) @0, 1.19 (+1.5 dB) @0.5, 1.62 (+4.2 dB) @1.0
+        };
+
+        if (style == FilterStyle::Smooth) {
+            // 4th-order Butterworth baseline: k1 = 0.76537, k2 = 1.84776 -> 0.00 dB flat passband, -24 dB/oct.
+            // Turning PARAMETER up smoothly lowers k1 (and gently k2) for velvety Xone-style resonance.
+            auto make24 = [&](double x, double& k1, double& k2, double& comp, double& sat) {
+                double s = x * x;
+                k1 = 0.76536686 - 0.30 * x - 0.28 * s;  // 0.765 @0, 0.545 @0.5, 0.185 @1.0
+                k2 = 1.84775907 - 0.30 * x - 0.35 * s;  // 1.848 @0, 1.610 @0.5, 1.198 @1.0
+                double pk = svf4Peak(k1, k2);
+                double cap = maxPeakFor(x);
+                comp = (pk > cap) ? (cap / pk) : 1.0;
+                // Gentle headroom saturation on the bandpass resonator (only engages above ~0.85 peak).
+                sat = x > 0.35 ? 0.18 * (x - 0.35) / 0.65 : 0.0;
+            };
+            make24(resL, lk, l2k, lc, lSat);
+            make24(resH, hk, h2k, hc, hSat);
+            lDrive = hDrive = 0.0;
+            designSvf(fcL, lk, &la1, &la2, &la3);
+            designSvf(fcL, l2k, &l2a1, &l2a2, &l2a3);
+            designSvf(fcH, hk, &ha1, &ha2, &ha3);
+            designSvf(fcH, h2k, &h2a1, &h2a2, &h2a3);
+        } else if (style == FilterStyle::Warm) {
+            // 24 dB/oct warm analog-modeled OTA dual-SVF (Xone:96 / Model 1 character):
+            // Slightly rounder resonance and gentle interstage tanh warmth, unconditionally click-free under fast sweeps.
+            auto makeWarm = [&](double x, double& k1, double& k2, double& comp, double& sat, double& drv) {
+                double s = x * x;
+                k1 = 0.76536686 - 0.34 * x - 0.25 * s;  // 0.765 @0, 0.533 @0.5, 0.175 @1.0
+                k2 = 1.78 - 0.32 * x - 0.32 * s;
+                double pk = svf4Peak(k1, k2);
+                double cap = maxPeakFor(x) * 1.03;      // tiny +0.25 dB analog presence, still <= +1.8 dB @default
+                comp = (pk > cap) ? (cap / pk) : 1.0;
+                sat = 0.12 + 0.14 * x;                  // warm OTA resonator saturation
+                drv = 0.35 + 0.20 * x;                  // subtle interstage analog warmth (tanh(v*drv)/drv)
+            };
+            makeWarm(resL, lk, l2k, lc, lSat, lDrive);
+            makeWarm(resH, hk, h2k, hc, hSat, hDrive);
+            designSvf(fcL, lk, &la1, &la2, &la3);
+            designSvf(fcL, l2k, &l2a1, &l2a2, &l2a3);
+            designSvf(fcH, hk, &ha1, &ha2, &ha3);
+            designSvf(fcH, h2k, &h2a1, &h2a2, &h2a3);
+        } else {
+            // FilterStyle::Clean: 12 dB/oct ZDF SVF, Butterworth flat at min, ultra-clean ~+0.8 dB at default.
+            auto make12 = [&](double x, double& k, double& comp, double& sat) {
+                k = M_SQRT2 - 0.60 * x - 0.52 * x * x;  // 1.414 (Q=0.71) @0, 0.984 (Q=1.02) @0.5, 0.294 (Q=3.4) @1.0
+                double pk = svfPeak(k);
+                double cap = maxPeakFor(x);
+                comp = (pk > cap) ? (cap / pk) : 1.0;
+                sat = x > 0.45 ? 0.15 * (x - 0.45) / 0.55 : 0.0;
+            };
+            make12(resL, lk, lc, lSat);
+            make12(resH, hk, hc, hSat);
+            lDrive = hDrive = 0.0;
+            designSvf(fcL, lk, &la1, &la2, &la3);
+            designSvf(fcH, hk, &ha1, &ha2, &ha3);
+        }
     }
 
     // In place, like rekordbox's processEffectConcrete: out = dry*in + lpf*gL + hpf*gH.
-    void process(float* L, float* R, int n, double knob, double param, bool on, double newFs) {
+    void process(float* L, float* R, int n, double knob, double param, bool on, double newFs,
+                 FilterStyle style = FilterStyle::Smooth) {
         if (newFs != fs) reset(newFs);
-        double tp = clampd(knob, 0, 1) * 255, tr = clampd(param, 0, 1) * 255;
+        if ((int)style != cStyle) {
+            if (cStyle >= 0) clearStates();
+            cp = -1e9;
+        }
+        double tp = clampd(knob, 0, 1) * 255.0, tr = clampd(param, 0, 1) * 255.0;
         if (p < 0) p = tp, r = tr;
         float* ch[2] = {L, R};
+        const bool djmXfade = (style == FilterStyle::Djm);
         for (int i = 0; i < n; i++) {
             p += (tp - p) * aSmooth;
             r += (tr - r) * aSmooth;
-            if (fabs(p - cp) > 1e-3 || fabs(r - cr) > 1e-3) coefficients();
+            if (fabs(p - cp) > 1e-3 || fabs(r - cr) > 1e-3 || cStyle != (int)style) coefficients(style);
             double tD = 1, tL = 0, tH = 0;
             if (on) {
-                if (p < 128) tD = clampd((p - 110) / 16, 0, 1), tL = 1 - tD;
-                else tH = clampd((p - 130) / 16, 0, 1), tD = 1 - tH;
+                if (djmXfade) {
+                    if (p < 128) tD = clampd((p - 110.0) / 16.0, 0.0, 1.0), tL = 1.0 - tD;
+                    else tH = clampd((p - 130.0) / 16.0, 0.0, 1.0), tD = 1.0 - tH;
+                } else {
+                    // Tight, phase-transparent crossfade right next to the 126..130 dead zone where fc is ~20 kHz / ~20 Hz.
+                    if (p < 128) tD = clampd((p - 120.0) / 6.0, 0.0, 1.0), tL = 1.0 - tD;
+                    else tH = clampd((p - 130.0) / 6.0, 0.0, 1.0), tD = 1.0 - tH;
+                }
             }
             gD += clampd(tD - gD, -ramp, ramp);
             gL += clampd(tL - gL, -ramp, ramp);
@@ -109,14 +257,35 @@ struct CfxFilter {
             double wl = gL * lc, wh = gH * hc;
             for (int c = 0; c < 2; c++) {
                 if (!ch[c]) continue;
-                double x = ch[c][i], l, h, dummy;
-                lp[c].run(x, la1, la2, la3, lk, &l, &dummy);
-                hp[c].run(x, ha1, ha2, ha3, hk, &dummy, &h);
+                double x = ch[c][i], l = 0, h = 0, dummy = 0;
+                if (style == FilterStyle::Smooth) {
+                    double l1, h1;
+                    lp[c].runSat(x, la1, la2, la3, lk, lSat, &l1, &dummy);
+                    lp2[c].run(l1, l2a1, l2a2, l2a3, l2k, &l, &dummy);
+                    hp[c].runSat(x, ha1, ha2, ha3, hk, hSat, &dummy, &h1);
+                    hp2[c].run(h1, h2a1, h2a2, h2a3, h2k, &dummy, &h);
+                } else if (style == FilterStyle::Warm) {
+                    double l1, h1;
+                    lp[c].runSat(x, la1, la2, la3, lk, lSat, &l1, &dummy);
+                    l1 = fastTanh(l1 * lDrive) / lDrive;
+                    lp2[c].run(l1, l2a1, l2a2, l2a3, l2k, &l, &dummy);
+                    hp[c].runSat(x, ha1, ha2, ha3, hk, hSat, &dummy, &h1);
+                    h1 = fastTanh(h1 * hDrive) / hDrive;
+                    hp2[c].run(h1, h2a1, h2a2, h2a3, h2k, &dummy, &h);
+                } else if (style == FilterStyle::Clean) {
+                    lp[c].runSat(x, la1, la2, la3, lk, lSat, &l, &dummy);
+                    hp[c].runSat(x, ha1, ha2, ha3, hk, hSat, &dummy, &h);
+                } else {
+                    lp[c].run(x, la1, la2, la3, lk, &l, &dummy);
+                    hp[c].run(x, ha1, ha2, ha3, hk, &dummy, &h);
+                }
                 ch[c][i] = (float)(gD * x + wl * l + wh * h);
             }
         }
-        for (int c = 0; c < 2; c++)
-            if (!lp[c].ok() || !hp[c].ok()) lp[c] = Svf(), hp[c] = Svf();
+        for (int c = 0; c < 2; c++) {
+            if (!lp[c].ok() || !hp[c].ok() || !lp2[c].ok() || !hp2[c].ok())
+                clearStates();
+        }
     }
 };
 

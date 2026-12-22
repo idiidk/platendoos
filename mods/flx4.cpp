@@ -500,10 +500,10 @@ static uint8_t ledValue(uint16_t key, int def = 0) {
 static int mixerDeck(int side);
 static bool route(int unit, uint8_t& st, uint8_t& n) {
     int kind = st & 0xF0, ch = st & 0x0F;
-    if (st == 0x9F && n <= 3) {  // decks' loaded indicators
-        int side = 2 * unit + (n & 1);
-        if (g_side[side].deck != n) return false;
-        n = side & 1;
+    if (st == 0x9F && n <= 7) {  // decks' loaded (0-3) and loop-active (4-7) indicators
+        int base = n & ~3, deck = n & 3, side = 2 * unit + (deck & 1);
+        if (g_side[side].deck != deck) return false;
+        n = (uint8_t)(base | (side & 1));
         return true;
     }
     if ((kind == 0x90 || kind == 0xB0) && ch <= 3) {  // a deck's controls
@@ -554,7 +554,7 @@ static void repaint(int side) {
     for (auto& [key, v] : leds) {
         uint8_t st = key >> 8, n = key & 0xFF;
         int ch = st & 0x0F, kind = st & 0xF0;
-        bool deckLed = (st == 0x9F && n <= 3 && (n & 1) == p) ||
+        bool deckLed = (st == 0x9F && n <= 7 && (n & 1) == p) ||
                        ((kind == 0x90 || kind == 0xB0) && ch <= 3 && (ch & 1) == p) ||
                        (kind == 0x90 && ch >= 7 && ch <= 14 && (((ch - 7) >> 1) & 1) == p);
         if (!deckLed || kind == 0xB0) continue;  // (level meters are refreshed constantly anyway)
@@ -562,7 +562,7 @@ static void repaint(int side) {
         bool visible = route(side >> 1, rst, rn);
         // the physical LED of this output if its deck were shown
         uint8_t pst = st, pn = n;
-        if (st == 0x9F) pn = n & 1;
+        if (st == 0x9F) pn = (uint8_t)((n & ~3) | (n & 1));
         else if (ch <= 3) pst = kind | (ch & 1);
         else pst = kind | (7 + 2 * p + ((ch - 7) & 1));
         uint16_t phys = pst << 8 | pn;

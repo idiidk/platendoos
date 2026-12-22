@@ -46,59 +46,106 @@ int main() {
 
     printf("Color FX Filter\n");
     {
-        // transparency at the centre
-        bfx::CfxFilter f;
-        std::vector<float> L(4096), R(4096), L0, R0;
-        for (int i = 0; i < 4096; i++) L[i] = (float)sin(i * 0.1) * 0.5f, R[i] = (float)cos(i * 0.07) * 0.5f;
-        L0 = L, R0 = R;
-        f.process(L.data(), R.data(), 4096, 0.5, 0.5, true, FS);
-        bool same = L == L0 && R == R0;
-        check(same, "knob at the centre: output bit-identical to the input");
-        // -3 dB point of the LPF vs the intended (analog) cutoff, and the resonance peak
-        for (double knob : {0.0, 0.25, 0.375, 0.42}) {
-            auto g = [&](double fr) {
-                bfx::CfxFilter x;
-                return gainDb([&](float* l, float* r, int n) { x.process(l, r, n, knob, 0.5, true, FS); }, fr);
-            };
-            double p = knob * 255, pl = std::min(p, 126.0) / 126, fc = 100 + 25000 * pl * pl * pl, at = 0;
-            double pk = peakOf(freqs, g, &at);
-            double m3 = 0;
-            for (double fr : freqs)
-                if (fr > at && g(fr) < -3) { m3 = fr; break; }
-            printf("    LPF knob %.3f: design %6.0f Hz, peak %+5.1f dB at %6.0f Hz, -3 dB at %6.0f Hz\n", knob, fc, pk, at, m3);
-            if (knob == 0.375) check(at > fc * 0.85 && at < fc * 1.15, "peak lands on the designed cutoff (pre-warped)");
-            check(pk < 7.0, "default PARAMETER: peak under +7 dB");
+        // transparency at the centre across all filter styles
+        for (int st = 0; st < 4; st++) {
+            bfx::CfxFilter f;
+            std::vector<float> L(4096), R(4096), L0, R0;
+            for (int i = 0; i < 4096; i++) L[i] = (float)sin(i * 0.1) * 0.5f, R[i] = (float)cos(i * 0.07) * 0.5f;
+            L0 = L, R0 = R;
+            f.process(L.data(), R.data(), 4096, 0.5, 0.5, true, FS, (bfx::FilterStyle)st);
+            bool same = L == L0 && R == R0;
+            if (st == 0) check(same, "knob at the centre: output bit-identical to the input (all styles)");
+            else if (!same) check(false, "non-default style not transparent at centre");
         }
-        for (double knob : {0.25, 0.75}) {
+
+        // Default Smooth (24 dB/oct) & Warm (24 dB/oct ladder) & Clean (12 dB/oct): zero volume spike!
+        const char* names[4] = {"Smooth 24dB", "Warm 24dB", "Clean 12dB", "DJM Classic"};
+        // Pink-ish broadband noise (music-like 1/f spectrum) to verify real-world RMS loudness never spikes.
+        std::vector<float> pinkL(22050), pinkR(22050);
+        {
+            uint32_t seed = 0x12345678u;
+            double b0 = 0, b1 = 0, b2 = 0;
+            for (size_t i = 0; i < pinkL.size(); i++) {
+                seed = seed * 1664525u + 1013904223u;
+                double w = ((int32_t)seed / 2147483648.0) * 0.25;
+                b0 = 0.99765 * b0 + w * 0.0990460;
+                b1 = 0.96300 * b1 + w * 0.2965164;
+                b2 = 0.57000 * b2 + w * 1.0526913;
+                pinkL[i] = pinkR[i] = (float)((b0 + b1 + b2 + w * 0.1848) * 0.15);
+            }
+        }
+        double dryPow = 0;
+        for (size_t i = pinkL.size() / 2; i < pinkL.size(); i++) dryPow += (double)pinkL[i] * pinkL[i];
+
+        for (int st = 0; st < 3; st++) {
+            auto style = (bfx::FilterStyle)st;
+            double maxDefPk = -99, maxFullPk = -99, maxRmsDb = -99;
+            for (double knob : {0.0, 0.20, 0.35, 0.45, 0.55, 0.65, 0.80, 1.0}) {
+                auto g = [&](double fr) {
+                    bfx::CfxFilter x;
+                    return gainDb([&](float* l, float* r, int n) { x.process(l, r, n, knob, 0.5, true, FS, style); }, fr);
+                };
+                double at = 0, pk = peakOf(freqs, g, &at);
+                if (pk > maxDefPk) maxDefPk = pk;
+                // Broadband RMS loudness vs dry
+                bfx::CfxFilter xf;
+                std::vector<float> l = pinkL, r = pinkR;
+                xf.process(l.data(), r.data(), (int)l.size(), knob, 0.5, true, FS, style);
+                double pOut = 0;
+                for (size_t i = l.size() / 2; i < l.size(); i++) pOut += (double)l[i] * l[i];
+                double rmsDb = 10.0 * log10(std::max(1e-12, pOut / dryPow));
+                if (rmsDb > maxRmsDb) maxRmsDb = rmsDb;
+            }
+            for (double knob : {0.25, 0.75}) {
+                auto g = [&](double fr) {
+                    bfx::CfxFilter x;
+                    return gainDb([&](float* l, float* r, int n) { x.process(l, r, n, knob, 1.0, true, FS, style); }, fr);
+                };
+                double at = 0, pk = peakOf(freqs, g, &at);
+                if (pk > maxFullPk) maxFullPk = pk;
+            }
+            printf("    %-11s: default max sine peak %+5.2f dB, max broadband RMS %+5.2f dB, full PARAM peak %+5.2f dB\n",
+                   names[st], maxDefPk, maxRmsDb, maxFullPk);
+            check(maxDefPk <= 2.2, "default PARAMETER: sine peak <= +2.2 dB (no volume spike)");
+            check(maxRmsDb <= 0.5, "default PARAMETER: broadband RMS never spikes above dry (+0.5 dB)");
+            check(maxFullPk <= 5.5, "full PARAMETER: resonant peak controlled <= +5.5 dB");
+        }
+
+        // DJM Classic style still matches classic pre-warped DJM-900NXS2 behavior
+        {
             auto g = [&](double fr) {
                 bfx::CfxFilter x;
-                return gainDb([&](float* l, float* r, int n) { x.process(l, r, n, knob, 1.0, true, FS); }, fr);
+                return gainDb([&](float* l, float* r, int n) { x.process(l, r, n, 0.375, 0.5, true, FS, bfx::FilterStyle::Djm); }, fr);
             };
             double at = 0, pk = peakOf(freqs, g, &at);
-            printf("    full PARAMETER, knob %.2f: peak %+5.1f dB at %6.0f Hz\n", knob, pk, at);
-            check(pk < 9.5, "full PARAMETER: peak under +9.5 dB");
+            double p = 0.375 * 255, pl = std::min(p, 126.0) / 126, fc = 100 + 25000 * pl * pl * pl;
+            printf("    DJM Classic knob 0.375: design %6.0f Hz, peak %+5.1f dB at %6.0f Hz\n", fc, pk, at);
+            check(at > fc * 0.85 && at < fc * 1.15 && pk > 5.5 && pk < 7.0, "DJM Classic preserves classic pre-warped +6.3 dB response");
         }
-        // fast sweep over a sine: no jumps far beyond the signal's own slope
-        bfx::CfxFilter s;
-        s.reset(FS);
-        double worst = 0, prev = 0;
-        const int n = 44100;
-        for (int blk = 0; blk < n / 64; blk++) {
-            float L2[64], R2[64];
-            for (int i = 0; i < 64; i++) L2[i] = R2[i] = (float)(0.5 * sin(2 * M_PI * 440 * (blk * 64 + i) / FS));
-            double knob = 0.5 + 0.5 * sin(blk * 64 / FS * 2 * M_PI * 2);  // two full sweeps a second
-            s.process(L2, R2, 64, knob, 0.8, true, FS);
-            for (int i = 0; i < 64; i++) worst = std::max(worst, fabs(L2[i] - prev)), prev = L2[i];
+
+        // fast sweep over a sine: no clicks across Smooth & Warm
+        for (int st = 0; st < 2; st++) {
+            bfx::CfxFilter s;
+            s.reset(FS);
+            double worst = 0, prev = 0;
+            const int n = 44100;
+            for (int blk = 0; blk < n / 64; blk++) {
+                float L2[64], R2[64];
+                for (int i = 0; i < 64; i++) L2[i] = R2[i] = (float)(0.5 * sin(2 * M_PI * 440 * (blk * 64 + i) / FS));
+                double knob = 0.5 + 0.5 * sin(blk * 64 / FS * 2 * M_PI * 2);  // two full sweeps a second
+                s.process(L2, R2, 64, knob, 0.8, true, FS, (bfx::FilterStyle)st);
+                for (int i = 0; i < 64; i++) worst = std::max(worst, fabs(L2[i] - prev)), prev = L2[i];
+            }
+            printf("    %-11s fast sweep, largest step %.4f (a 440 Hz sine at 0.5 has 0.031)\n", names[st], worst);
+            check(worst < 0.15, "fast sweep: no clicks");
         }
-        printf("    fast sweep, largest step between samples %.4f (a 440 Hz sine at 0.5 has 0.031)\n", worst);
-        check(worst < 0.2, "fast sweep: no clicks");
         // on -> off -> on
         bfx::CfxFilter o;
-        prev = 0, worst = 0;
+        double prev = 0, worst = 0;
         for (int blk = 0; blk < 200; blk++) {
             float L2[64], R2[64];
             for (int i = 0; i < 64; i++) L2[i] = R2[i] = (float)(0.5 * sin(2 * M_PI * 100 * (blk * 64 + i) / FS));
-            o.process(L2, R2, 64, 0.1, 0.5, (blk / 50) % 2 == 0, FS);
+            o.process(L2, R2, 64, 0.1, 0.5, (blk / 50) % 2 == 0, FS, bfx::FilterStyle::Smooth);
             for (int i = 0; i < 64; i++) worst = std::max(worst, fabs(L2[i] - prev)), prev = L2[i];
         }
         check(worst < 0.05, "switching on and off: no clicks");

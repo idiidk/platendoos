@@ -13,6 +13,7 @@ Waveforms scroll as smoothly as before.
 | `quickframe_drawables` | `2` | Frames queued for the display: `2`, or rekordbox's own `3`. |
 | `quickframe_playing` | `0` | `1`: show frames as soon as drawn while a deck plays too. Quicker clicks, but a late frame shows as a hitch in the waveform. |
 | `quickframe_stopped` | `1` | `0`: keep the display's rhythm while no deck plays too. |
+| `quickframe_nowait` | `1` | `0`: keep the per-frame `[MTLCommandBuffer waitUntilScheduled]` driver stall (Apple Silicon). |
 
 ::: details How it works
 rekordbox's whole window is one picture, shown through a Metal layer that queues three frames, so every frame waits

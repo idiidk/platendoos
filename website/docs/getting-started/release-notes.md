@@ -3,6 +3,30 @@
 What changed per release. Downloads are on the [releases page](https://github.com/idiidk/platendoos/releases).
 To update, run the new patcher: it updates platendoos in place.
 
+## 0.9.5 (2026-12-22)
+
+- **Smooth, spike-free Color FX Filter** (betterfx). Rebuilt the Color FX Filter around a Zero-Delay Feedback SVF
+  with four live-switchable voicings (`betterfx_filter_style`): *Smooth 24 dB* (default — Xone/studio sweep without
+  the +6 dB low-pass/high-pass volume spike), *Warm 24 dB* (analog OTA saturation), *Clean 12 dB* (gentle slope), and
+  *DJM-900NXS2* (classic +6 dB resonance).
+- **Controller MASTER LEVEL knob works with PC Master OUT** (new mod `pcmastervol`, macOS). Keeps rekordbox's
+  software master volume active whenever PC Master OUT is on, restoring both the controller's physical MASTER LEVEL
+  knob and the on-screen Master Level knob (and returning to normal bypass when PC Master OUT is turned off).
+- **4-deck DDJ-FLX4 loop halving/doubling fix** (flx4, patcher). Added `GetLoopActive` indicators (`9F06`/`9F07`) for
+  Decks 3 and 4 to the FLX4 MIDI mapping and LED router, fixing "Memory Cue Call Lock. Not available during playback."
+  when shortening or doubling active loops on Decks 3 and 4.
+- **Faster library database & SQLITE_BUSY spin fix** (new mod `fastdb`, macOS). Gives `master.db` a 64 MB decrypted
+  page cache (`fastdb_cache_mb`), in-memory temp tables, `synchronous = NORMAL`, and a 5 s `busy_timeout`, plus
+  bounded millisecond backoff in `SQLiteDB::execSql` instead of a 100% CPU spin on lock contention.
+- **Faster madmom beat decoding & 32-bit overflow fix** (new mod `fastviterbi`, macOS). Optimizes
+  `HiddenMarkovModel::viterbi` with cached transition log tables, pointer-swapping buffers, and 64-bit backpointer
+  indexing (fixing a 32-bit allocation overflow on multi-hour mixes).
+- **Lower idle CPU, fewer stalls, and cleaner Metal rendering** (idlewake, quickframe). `idlewake` now skips bypassed
+  FX `RingBuffer::write` on silent channels (stopping hundreds of MB of ring buffer page dirtying), coalesces 1 ms
+  Merge FX / DMX polling loops, fixes `Thread::sleep(0)` busy-spins in streaming download managers, and removes the
+  per-block `sleep(2)` throttle in Master Tempo workers. `quickframe` skips `[MTLCommandBuffer waitUntilScheduled]`
+  per-frame render stalls and fixes a leaked `+1` retained `MTLTextureDescriptor` on MSAA resize.
+
 ## 0.9.4 (2026-12-18)
 
 - **Reliable batch analysis of streamed Spotify tracks** (streamio, analyzer). `streamio` no longer adopts a live RAM

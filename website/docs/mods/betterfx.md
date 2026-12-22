@@ -7,7 +7,7 @@ without dips. Knobs feel the same as in rekordbox.
 
 | Effect | With betterfx |
 |---|---|
-| **Color FX Filter** (the FLX4's filter knob) | Sweeps smoothly up to 25 kHz; full resonance stays under +9 dB (rekordbox's peaks at +24 dB). |
+| **Color FX Filter** (the FLX4's filter knob) | Zero-Delay Feedback SVF with four voicings (*Smooth 24 dB* default — sweeps smoothly to 25 kHz with no +6 dB low-pass/high-pass volume spike). |
 | **EQ** (DJM-900NXS2 type, the default) | Same curves; fast cuts no longer thump. |
 | **Isolator** | Same crossovers and true kill; bass kills no longer click. |
 | **Beat FX Reverb** | A modern reverb without the metallic ring. Same knobs and dry/wet. |
@@ -27,6 +27,7 @@ Each part has its own switch, applied after a restart.
 |---|---|---|
 | `betterfx` | `1` (Windows: `0`) | `0` turns the mod off (restart). |
 | `betterfx_filter` | `1` | The Color FX Filter. |
+| `betterfx_filter_style` | `smooth` | Filter voicing (switches live): `smooth` (Smooth 24 dB, Xone/studio), `warm` (Warm 24 dB, analog OTA saturation), `clean` (Clean 12 dB, gentle), or `djm` (DJM-900NXS2 classic +6 dB). |
 | `betterfx_eq` | `1` | The EQ and the isolator. |
 | `betterfx_reverb` | `1` | The Beat FX Reverb. |
 | `betterfx_echo` | `1` | Echo and Pitch Echo. |

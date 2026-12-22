@@ -34,6 +34,7 @@ Windows only.
 | [parallel](./parallel) | Analyses on three cores instead of one. |
 | [tfpool](./tfpool) | Keeps the beat-detection network loaded between tracks. |
 | [streamio](./streamio) | Faster audio reading during analysis; phrase analysis 4× faster. |
+| [fastviterbi](./fastviterbi) <span class="pd-tag">mac</span> | Faster madmom beat/downbeat decoding and 64-bit-safe long-mix handling. |
 | [timing](./timing) | Logs how long each analysis step takes. |
 
 ## Browsing and playing
@@ -61,7 +62,8 @@ Windows only.
 | [usbplayed](./usbplayed) | Tracks played from a USB stick get the played colour. |
 | [outputsync](./outputsync) | Speakers and headphones in time when playing to two devices. |
 | [fontcache](./fontcache) <span class="pd-tag">mac</span> | Cheaper text drawing, so scrolling feels lighter. |
-| [quickframe](./quickframe) <span class="pd-tag">mac</span> | Clicks show on screen sooner. |
+| [quickframe](./quickframe) <span class="pd-tag">mac</span> | Clicks show on screen sooner and skips per-frame Metal wait stalls. |
+| [fastdb](./fastdb) <span class="pd-tag">mac</span> | 64 MB decrypted `master.db` page cache, faster writes, and no `SQLITE_BUSY` spins. |
 | [relayout](./relayout) | Menus and Preferences open sooner, resizing is smoother. |
 
 ## Controllers
@@ -70,6 +72,7 @@ Windows only.
 |---|---|
 | [flx4](./flx4) | Makes a DDJ-FLX4 a four-deck controller with stems. |
 | [flx4duo](./flx4duo) | Two DDJ-FLX4s: one controls decks 1 and 2, the other decks 3 and 4. |
+| [pcmastervol](./pcmastervol) <span class="pd-tag">mac</span> | Keeps the controller's MASTER LEVEL knob active while PC Master OUT is on. |
 | [linein](./linein) | Play a turntable or any audio input through a deck, on any controller. |
 
 ## Quieter in the background

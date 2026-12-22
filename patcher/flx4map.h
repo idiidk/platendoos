@@ -99,6 +99,7 @@ inline std::string make(std::string src, std::string* why, const std::string& de
         }
         if (r[1] == "Load" && r[4] == "9646" && r[5] == "9647") r[6] = "9648", r[7] = "9649";
         if (r[0] == "LoadedIndicator") r[11] = "9F02", r[12] = "9F03";
+        if (r[0] == "GetLoopActive") r[11] = "9F06", r[12] = "9F07";
         out.push_back(r);
     }
 
