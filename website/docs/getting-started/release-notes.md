@@ -3,6 +3,14 @@
 What changed per release. Downloads are on the [releases page](https://github.com/idiidk/platendoos/releases).
 To update, run the new patcher: it updates platendoos in place.
 
+## 0.9.7 (2026-12-23)
+
+- **Windows support for `skins`, `phrasebar`, and `radarfeed`.** All three new mods now work natively on Windows
+  (rekordbox 7.2.19, 7.2.20, and 7.3.0):
+  - `skins`: live JSON themes, custom 3-band waveform colors, bold BPM/Key readouts, and hideable panels.
+  - `phrasebar`: DPI-scaled GDI+ repeating phrase counter overlays per deck with click-to-align.
+  - `radarfeed`: WinHTTP and JSON file suggestion feeds for Streaming Radar (LIST), including UTF-8 BOM handling.
+
 ## 0.9.6 (2026-12-23)
 
 - **Customizable UI skins & minimalist performance mode** (new mod `skins`, macOS). Live theme engine backed by

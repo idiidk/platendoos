@@ -1,0 +1,190 @@
+[
+  {
+    "item": "__ZN10colorTheme22updateLookAndFeelColorERN4juce11LookAndFeelE14ColorThemeMode",
+    "kind": "sym",
+    "verdict": "ok",
+    "win": "0x1413f2070",
+    "confidence": "high",
+    "why": "skins (7.2.19). Loops edi=0x132 (306) over colorThemeColourId at 0x145de6160 (stride 12: id, darkArgb, lightArgb), calling LookAndFeel::setColour (0x142be3080). 7.2.20: 0x141479e60 (edi=0x134), 7.3.0: 0x1414bf710 (edi=0x135)."
+  },
+  {
+    "item": "__ZN4juce11LookAndFeel9setColourEiNS_6ColourE",
+    "kind": "sym",
+    "verdict": "ok",
+    "win": "0x142be3080",
+    "confidence": "high",
+    "why": "skins (7.2.19). Called inside colorTheme::updateLookAndFeelColor (0x1413f20b8, 0x1413f20f8) with (laf, colourId, argb); also matched by m8.pkl."
+  },
+  {
+    "item": "__ZN4juce14TopLevelWindow21getNumTopLevelWindowsEv",
+    "kind": "sym",
+    "verdict": "ok",
+    "win": "0x142b6ffc0",
+    "confidence": "high",
+    "why": "skins (7.2.19). Called in MainComponent theme switch (0x141827067, 0x141852a52) right before TopLevelWindow::getTopLevelWindow loop."
+  },
+  {
+    "item": "__ZN4juce14TopLevelWindow17getTopLevelWindowEi",
+    "kind": "sym",
+    "verdict": "ok",
+    "win": "0x142c2ae80",
+    "confidence": "high",
+    "why": "skins (7.2.19). Called in MainComponent theme switch loop (0x141827075, 0x141852a62), followed by sendLookAndFeelChange (0x142c10940)."
+  },
+  {
+    "item": "__ZN4juce9Component21sendLookAndFeelChangeEv",
+    "kind": "sym",
+    "verdict": "ok",
+    "win": "0x142c10940",
+    "confidence": "high",
+    "why": "skins (7.2.19). Called on every TopLevelWindow in MainComponent theme switch (0x1418270cd, 0x141852ab8); matched by m8.pkl."
+  },
+  {
+    "item": "__ZN4juce9Component10setVisibleEb",
+    "kind": "sym",
+    "verdict": "ok",
+    "win": "0x142c15680",
+    "confidence": "high",
+    "why": "skins (7.2.19). Slot 11 (+0x58) of juce::Component primary vtable 0x1457b2378 (.?AVComponent@juce@@), right next to visibilityChanged (0x142c15670). Toggles bit 1 of [this+0xe8]."
+  },
+  {
+    "item": "__ZN6djplay9SettingIF24getCurrentColorThemeModeEv",
+    "kind": "sym",
+    "verdict": "ok",
+    "win": "0x141dd5e20",
+    "confidence": "high",
+    "why": "skins (7.2.19). Called after SettingIF::getInstance() (0x141dbf8c0) before colorTheme::updateLookAndFeelColor (0x1418165a1, 0x141827008, 0x141852a0b); matched by m8.pkl."
+  },
+  {
+    "item": "__ZN11CustomLabel10updateTextEv",
+    "kind": "sym",
+    "verdict": "ok",
+    "win": "0x141740990",
+    "confidence": "high",
+    "why": "skins (7.2.19). Called right after Component::setColour(0x1000281, ...) on [MainComponent+0x9f8] in theme switch (0x141827052, 0x141852a4d); matched by m8.pkl."
+  },
+  {
+    "item": "__ZN4juce7ListBox13updateContentEv",
+    "kind": "sym",
+    "verdict": "ok",
+    "win": "0x142b9d1f0",
+    "confidence": "high",
+    "why": "skins (7.2.19). Sets [this+0x146]=1, calls model->getNumRows() (+8 on [this+0x100]), stores in [this+0x130], trims selection and updates viewport; called by ColumnPanel::Column::update (0x14144c570), FixtureMapComponent::buttonClicked (0x1417c7b40), MidiLearnComponent (0x141bde9d0)."
+  },
+  {
+    "item": "__ZN13MainComponent30updatePlanNameButtonAppearanceEv",
+    "kind": "sym",
+    "verdict": "ok",
+    "win": "0x141843fb0",
+    "confidence": "high",
+    "why": "skins (7.2.19). Called at the end of MainComponent theme switch (0x141852b78); matched by m8.pkl."
+  },
+  {
+    "item": "__ZNK4juce9Component7getPeerEv",
+    "kind": "sym",
+    "verdict": "ok",
+    "win": "0x142c2aeb0",
+    "confidence": "high",
+    "why": "skins (7.2.19). Matched by m8.pkl (call)."
+  },
+  {
+    "item": "__ZN6djplay8WaveView12fixWaveColorElPfS1_S1_S1_S1_",
+    "kind": "sym",
+    "verdict": "ok",
+    "win": "0x1425b9ab0",
+    "confidence": "high",
+    "why": "skins (7.2.19). Called from exactly 5 WaveView/EditWaveView createWaveInfo sites (0x141683e14, 0x141685a1d, 0x1425b36fd, 0x1425b55d8, 0x1425b72de); reads float arrays at [this+0x58/0x60/0x68] indexed by edx and writes RGB triplets to r8, r9, [rsp+0x28]."
+  },
+  {
+    "item": "wave_fix_color",
+    "kind": "hook",
+    "verdict": "ok",
+    "sites": ["0x141683e14", "0x141685a1d", "0x1425b36fd", "0x1425b55d8", "0x1425b72de"],
+    "confidence": "high",
+    "why": "skins (7.2.19). All 5 call sites to djplay::WaveView::fixWaveColor (0x1425b9ab0) in WaveView/EditWaveView createWaveInfo."
+  },
+  {
+    "item": "__ZNK8djengine10DjEngineIF11getBeatGridENS_15EnPlayerChannelE",
+    "kind": "sym",
+    "verdict": "ok",
+    "win": "0x14253dd20",
+    "confidence": "high",
+    "why": "phrasebar (7.2.19). Matched by m8.pkl and verified via caller 0x141aa3ad0: MSVC sret (this, IFormattedBeatGrid** out, int ch), returns ReferenceCountedObjectPtr with RCOX magic at +0xc."
+  },
+  {
+    "item": "__ZNK6rbxfrm17FormattedBeatGrid19indexOfNearbyBeatMsEdd",
+    "kind": "sym",
+    "verdict": "ok",
+    "win": "0x142ce33e0",
+    "confidence": "high",
+    "why": "phrasebar (7.2.19). Slot 7 (+0x38) of FormattedBeatGrid primary vtable 0x1457d1978 (.?AVFormattedBeatGrid@rbxfrm@@); binary searches 16-byte BeatEntry vector [this+0x18]..[this+0x20]."
+  },
+  {
+    "item": "__ZNK6rbxfrm17FormattedBeatGrid15getBeatLengthMsEi",
+    "kind": "sym",
+    "verdict": "ok",
+    "win": "0x142ce2510",
+    "confidence": "high",
+    "why": "phrasebar (7.2.19). Slot 11 (+0x58) of FormattedBeatGrid primary vtable 0x1457d1978 (.?AVFormattedBeatGrid@rbxfrm@@); computes beat[i+1].ms - beat[i].ms."
+  },
+  {
+    "item": "__ZNK2db15TrackSuggestion6searchERKNS_12RowDataTrackERKN4juce10OwnedArrayIS1_NS4_20DummyCriticalSectionEEERS7_b8MusicKey",
+    "kind": "sym",
+    "verdict": "ok",
+    "win": "0x14203e560",
+    "confidence": "high",
+    "why": "radarfeed (7.2.19). Slot 1 (+0x08) of db::TrackSuggestion vtable 0x143cf5fd8 (.?AVTrackSuggestion@db@@); dispatches type [this+0x48]==3 -> searchLocal (0x14203e6b0), ==4 -> searchCloud (0x14203f050)."
+  },
+  {
+    "item": "__ZNK2db15TrackSuggestion6searchERKNS_12RowDataTrackERKN4juce10OwnedArrayIS1_NS4_20DummyCriticalSectionEEERS7_b8MusicKey",
+    "kind": "offset",
+    "verdict": "ok",
+    "fn": "__ZNK2db15TrackSuggestion6searchERKNS_12RowDataTrackERKN4juce10OwnedArrayIS1_NS4_20DummyCriticalSectionEEERS7_b8MusicKey",
+    "kind_recipe": "ldr x23",
+    "nth": 0,
+    "win_fn": "0x14203e560",
+    "value": "0x48",
+    "confidence": "high",
+    "why": "radarfeed (7.2.19). O_tsType: 'mov eax, dword ptr [rbx + 0x48]; cmp eax, 3; ... cmp eax, 4' in TrackSuggestion::search (0x14203e5db)."
+  },
+  {
+    "item": "__ZN4juce15SingletonHolderIN2db23AsyncRelatedTrackSearchENS_15CriticalSectionELb1EE3getEv",
+    "kind": "sym",
+    "verdict": "ok",
+    "win": "0x14149db40",
+    "confidence": "high",
+    "why": "radarfeed (7.2.19). Called in TrackSuggestion::search (0x14203e59e) and searchCloud (0x14203f092) right before updateTargetTrackStatus (0x14202f430); matched by m8.pkl."
+  },
+  {
+    "item": "__ZN2db23AsyncRelatedTrackSearch23updateTargetTrackStatusERKN4juce6StringE",
+    "kind": "sym",
+    "verdict": "ok",
+    "win": "0x14202f430",
+    "confidence": "high",
+    "why": "radarfeed (7.2.19). Called in TrackSuggestion::search (0x14203e5ab) and searchCloud (0x14203f0ab) after AsyncRelatedTrackSearch::get; matched by m8.pkl."
+  },
+  {
+    "item": "__ZN4juce10OwnedArrayIN2db12RowDataTrackENS_20DummyCriticalSectionEE10clearQuickEb",
+    "kind": "sym",
+    "verdict": "ok",
+    "win": "0x140f60260",
+    "confidence": "high",
+    "why": "radarfeed (7.2.19). OwnedArray<RowDataTrack>::clear(true) called on outResults in TrackSuggestion::searchCloud (0x142040352, 0x14204035f, 0x142040376); deletes each element via vtable[0](elem, 1) and decrements [this+0xc]."
+  },
+  {
+    "item": "__ZN4juce9ArrayBaseIPN2db12RowDataTrackENS_20DummyCriticalSectionEE16setAllocatedSizeEi",
+    "kind": "sym",
+    "verdict": "ok",
+    "win": "0x140efd2d0",
+    "confidence": "high",
+    "why": "radarfeed (7.2.19). Called by OwnedArray<RowDataTrack>::addCopiesOf (0x141478ef3) and searchCloud (0x14203d92d) to grow OwnedArray pointer buffer [this+0x00] / [this+0x08]."
+  },
+  {
+    "item": "__Znwm",
+    "kind": "sym",
+    "verdict": "ok",
+    "win": "0x14280dfc8",
+    "confidence": "high",
+    "why": "radarfeed (7.2.19). rekordbox.exe CRT operator new(size_t), called before RowDataTrack copy ctor (0x141f044d4, 0x1418b5322, 0x141ffd532) so OwnedArray<RowDataTrack> owns heap allocations from rekordbox.exe's CRT heap."
+  }
+]

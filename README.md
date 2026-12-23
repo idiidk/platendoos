@@ -117,9 +117,9 @@ One line each; every mod has its own page on the [documentation site](https://pl
 | **audiomem** | Keeps rekordbox's audio memory in RAM, so playback doesn't click when the Mac runs short of memory (macOS). |
 | **betterfx** | Better-sounding Filter, EQ, isolator, Reverb, Echo and Roll. |
 | **zoomout** | Zooms the deck waveforms out up to 20 times further, far enough to see a whole track (macOS). |
-| **phrasebar** | Repeating 4/8/16/32-bar beatgrid-synced visual phrase counter per deck (macOS). |
-| **skins** | Live JSON UI skins, custom waveform colors, larger BPM/Key readouts, and minimalist mode (macOS). |
-| **radarfeed** | Injects custom ranked collection suggestions into Streaming Radar (LIST) via HTTP or JSON (macOS). |
+| **phrasebar** | Repeating 4/8/16/32-bar beatgrid-synced visual phrase counter per deck. |
+| **skins** | Live JSON UI skins, custom waveform colors, larger BPM/Key readouts, and minimalist mode. |
+| **radarfeed** | Injects custom ranked collection suggestions into Streaming Radar (LIST) via HTTP or JSON. |
 | **keepmaster** | Changing the sync master never changes the tempo of a deck you hear. |
 | **syncrate** | A synced deck stuck at half or double tempo goes back by itself. |
 | **cleanload** | Unmutes stems and resets Key Shift to 0 on fresh deck loads, preserving Instant Doubles (macOS). |

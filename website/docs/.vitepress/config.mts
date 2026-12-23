@@ -22,7 +22,7 @@ const trailer = process.env.PLATENDOOS_TRAILER === 'local' ? '/platendoos-traile
 const modGroups: { text: string; mods: [string, string?][] }[] = [
   { text: 'Spotify', mods: [['spotifyapi'], ['spotifyfix'], ['spotifystart', 'win'], ['autocue'], ['genres'], ['spotifymeta'], ['spotifyaudio'], ['artcache'], ['spotifylog'], ['spotifydl']] },
   { text: 'Analysis', mods: [['analyzer'], ['bettergrid'], ['betterkey'], ['quickdeck'], ['parallel'], ['tfpool'], ['streamio'], ['fastviterbi', 'mac'], ['timing']] },
-  { text: 'Browsing and playing', mods: [['stemcache'], ['betterstems'], ['fastwave'], ['audiomem', 'mac'], ['betterfx'], ['zoomout', 'mac'], ['phrasebar', 'mac'], ['skins', 'mac'], ['radarfeed', 'mac'], ['keepmaster'], ['syncrate'], ['cleanload', 'mac'], ['tidymenu'], ['tidyui', 'mac'], ['multisort'], ['keycolumn'], ['bpmdelta'], ['xfadelock'], ['usbphrases'], ['usbplayed'], ['outputsync'], ['fontcache', 'mac'], ['quickframe', 'mac'], ['fastdb', 'mac'], ['relayout']] },
+  { text: 'Browsing and playing', mods: [['stemcache'], ['betterstems'], ['fastwave'], ['audiomem', 'mac'], ['betterfx'], ['zoomout', 'mac'], ['phrasebar'], ['skins'], ['radarfeed'], ['keepmaster'], ['syncrate'], ['cleanload', 'mac'], ['tidymenu'], ['tidyui', 'mac'], ['multisort'], ['keycolumn'], ['bpmdelta'], ['xfadelock'], ['usbphrases'], ['usbplayed'], ['outputsync'], ['fontcache', 'mac'], ['quickframe', 'mac'], ['fastdb', 'mac'], ['relayout']] },
   { text: 'Controllers', mods: [['flx4'], ['flx4duo'], ['pcmastervol', 'mac'], ['linein']] },
   { text: 'Quieter in the background', mods: [['framerate'], ['badge'], ['prefs'], ['screeninfo', 'mac'], ['midipoll', 'mac'], ['idlewake']] },
 ]

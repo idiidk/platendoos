@@ -1,13 +1,13 @@
-// skins: customizable UI skins, high-contrast typography, waveform colors, and minimalist performance mode (macOS).
+// skins: customizable UI skins, high-contrast typography, waveform colors, and minimalist performance mode (macOS & Windows).
 //
-// 1. Color theme engine: snapshots rekordbox's 309-entry colorThemeColourId table and remaps ColourThemeLookAndFeel
+// 1. Color theme engine: snapshots rekordbox's colorThemeColourId table and remaps ColourThemeLookAndFeel
 //    live via juce::LookAndFeel::setColour() + TopLevelWindow::sendLookAndFeelChange(). Ships built-in presets
 //    (djay Pro High Contrast, Midnight OLED, Club Amber, Synthwave Neon) and loads community-created JSON skins
 //    from <configDir>/skins/<name>.json (supports both high-level palette tokens and exact 0x<colourId> overrides).
 // 2. Readability & typography: optionally scales & bolds deck BPM and Key labels inside TrackInfoView (restoring
 //    rekordbox's original juce::Font, colour, and bounds cleanly on disable).
 // 3. Customizable waveform colors: hooks WaveView::createWaveInfo -> WaveView::fixWaveColor to remap low/mid/high
-//    RGB waveform bands per skin (refreshed live via updateVertexWaveColor()).
+//    RGB waveform bands per skin (refreshed live via updateVertexWaveColor() on macOS).
 // 4. Minimalist performance mode & panel visibility: hide unused panels (FX panel, Mixer, Video/Lighting panels)
 //    via juce::Component::setVisible(false) and restore them cleanly when switched off.
 //
@@ -19,7 +19,8 @@
 //           skins_hide_mixer=0         hide the on-screen mixer panel
 //           skins_hide_fx=0            hide the Beat FX / CFX panel
 #include "../core/rbmod.h"
-#import <Cocoa/Cocoa.h>
+#include "rtti.h"
+#include "skins_platform.h"
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -35,7 +36,6 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
-#include <sys/stat.h>
 
 using namespace rbm;
 
@@ -59,7 +59,13 @@ namespace {
 
 // ---- rekordbox JUCE & theme symbols --------------------------------------------------------------------------
 
+#ifdef _WIN32
+// On Windows, colorTheme::updateLookAndFeelColor loads both the table pointer (lea rbx, [rip+disp32]) and the
+// build-dependent entry count (mov edi, count: 306 in 7.2.19, 308 in 7.2.20, 309 in 7.3.0).
+const Addr A_updateLafColor{"__ZN10colorTheme22updateLookAndFeelColorERN4juce11LookAndFeelE14ColorThemeMode"};
+#else
 const Addr A_colorTable{"__ZN10colorThemeL18colorThemeColourIdE"};
+#endif
 const Addr A_defaultLaf{"__ZN4juce11LookAndFeel21getDefaultLookAndFeelEv"};
 const Addr A_lafSetColour{"__ZN4juce11LookAndFeel9setColourEiNS_6ColourE"};
 const Addr A_numWindows{"__ZN4juce14TopLevelWindow21getNumTopLevelWindowsEv"};
@@ -74,18 +80,12 @@ const Addr A_updateVertexWave{"__Z21updateVertexWaveColorv", intptr_t(0), ""};
 const Addr A_customLabelUpdate{"__ZN11CustomLabel10updateTextEv", intptr_t(0), ""};
 const Addr A_listBoxUpdate{"__ZN4juce7ListBox13updateContentEv", intptr_t(0), ""};
 const Addr A_updatePlanBtn{"__ZN13MainComponent30updatePlanNameButtonAppearanceEv", intptr_t(0), ""};
-const Addr A_getPeer{"__ZNK4juce9Component7getPeerEv", intptr_t(0), ""};
-const Addr A_findMetalLayer{"__ZN12MetalHelpers14findMetalLayerEPN4juce13ComponentPeerE", intptr_t(0), ""};
-const Addr A_metalAttachTo{"__ZN10MetalLayer8attachToEPN4juce9ComponentE", intptr_t(0), ""};
-const Addr A_metalRenderStart{"__ZN10MetalLayer11renderStartEv", intptr_t(0), ""};
 
 const Addr A_mainComponent{"__ZN13MainComponent11getInstanceEv"};
 const Addr A_numChildren{"__ZNK4juce9Component21getNumChildComponentsEv"};
 const Addr A_child{"__ZNK4juce9Component17getChildComponentEi"};
 const Addr A_isShowing{"__ZNK4juce9Component9isShowingEv"};
 const Addr A_setVisible{"__ZN4juce9Component10setVisibleEb"};
-const Addr A_screenBounds{"__ZNK4juce9Component15getScreenBoundsEv"};
-const Addr A_setBounds{"__ZN4juce9Component9setBoundsEiiii"};
 
 // Label typography (optional, same proven symbols as flx4.cpp)
 const Addr A_setColour{"__ZN4juce9Component9setColourEiNS_6ColourE", intptr_t(0), ""};
@@ -98,7 +98,7 @@ const Addr A_fontCopy{"__ZN4juce4FontC1ERKS0_", intptr_t(0), ""};
 const Addr A_fontFree{"__ZN4juce4FontD1Ev", intptr_t(0), ""};
 const Addr A_fontHeight{"__ZNK4juce4Font9getHeightEv", intptr_t(0), ""};
 
-constexpr int kColorTableCount = 309;  // 0xe7c / 12, verified in colorTheme::updateLookAndFeelColor
+constexpr int kDefaultColorTableCount = 309;  // 0xe7c / 12 on macOS 7.3.0
 constexpr int kLabelTextColour = 0x1000281;
 
 struct RawColorEntry {
@@ -341,11 +341,14 @@ bool parseStr(const std::string& s, size_t& i, std::string& out) {
 }
 
 bool loadCustomSkin(const std::string& filePath, SkinDef& s) {
-    std::ifstream in(filePath);
+    std::ifstream in(plat::fsPath(filePath));
     if (!in) return false;
     std::ostringstream ss;
     ss << in.rdbuf();
     std::string text = ss.str();
+    if (text.size() >= 3 && (unsigned char)text[0] == 0xEF && (unsigned char)text[1] == 0xBB && (unsigned char)text[2] == 0xBF) {
+        text.erase(0, 3);
+    }
 
     s = builtinSkin("djay");  // start from clean dark defaults so partial JSON skins work nicely
     s.name = "custom:" + filePath;
@@ -424,9 +427,37 @@ std::vector<RawColorEntry> g_stockTable;
 bool g_themeApplied = false;
 
 void snapshotStockColors() {
-    if (!g_stockTable.empty() || !A_colorTable) return;
+    if (!g_stockTable.empty()) return;
+#ifdef _WIN32
+    if (!A_updateLafColor) return;
+    // Scan colorTheme::updateLookAndFeelColor for: 48 8d 1d <disp32> bf <count32>
+    // (lea rbx, [rip + disp32] -> colorThemeColourId; mov edi, count)
+    const uint8_t* fn = at<const uint8_t*>(A_updateLafColor);
+    const RawColorEntry* raw = nullptr;
+    int count = 0;
+    for (int i = 0; i < 0x80; i++) {
+        if (fn[i] == 0x48 && fn[i + 1] == 0x8D && fn[i + 2] == 0x1D && fn[i + 7] == 0xBF) {
+            int32_t disp = 0;
+            uint32_t cnt = 0;
+            memcpy(&disp, fn + i + 3, 4);
+            memcpy(&cnt, fn + i + 8, 4);
+            if (cnt >= 100 && cnt <= 2000) {
+                raw = (const RawColorEntry*)(fn + i + 7 + disp);
+                count = (int)cnt;
+                break;
+            }
+        }
+    }
+    if (!raw || count <= 0) {
+        logf("skins: failed to locate colorThemeColourId in updateLookAndFeelColor");
+        return;
+    }
+    g_stockTable.assign(raw, raw + count);
+#else
+    if (!A_colorTable) return;
     const auto* raw = at<const RawColorEntry*>(A_colorTable);
-    g_stockTable.assign(raw, raw + kColorTableCount);
+    g_stockTable.assign(raw, raw + kDefaultColorTableCount);
+#endif
 }
 
 void collectDesktopWindows(std::vector<void*>& out) {
@@ -442,35 +473,28 @@ void collectDesktopWindows(std::vector<void*>& out) {
             }
         }
     }
-    int n = at<int (*)()>(A_numWindows)();
-    for (int i = 0; i < n; i++) addUnique(at<void* (*)(int)>(A_getWindow)(i));
+    if (A_numWindows && A_getWindow) {
+        int n = at<int (*)()>(A_numWindows)();
+        for (int i = 0; i < n; i++) addUnique(at<void* (*)(int)>(A_getWindow)(i));
+    }
 }
 
-void markViewNeedsDisplay(NSView* v) {
-    if (!v) return;
-    [v setNeedsDisplay:YES];
-    for (NSView* sub in v.subviews) markViewNeedsDisplay(sub);
-}
-
-// Forward declarations for component tree helpers defined below.
-const char* className(void* c);
-bool isA(void* c, const char* mangled);
-int numChildren(void* c);
-void* child(void* c, int i);
-bool showing(void* c);
+int numChildren(void* c) { return at<int (*)(void*)>(A_numChildren)(c); }
+void* child(void* c, int i) { return at<void* (*)(void*, int)>(A_child)(c, i); }
+bool showing(void* c) { return at<bool (*)(void*)>(A_isShowing)(c); }
+bool isA(void* c, const char* mangled) { return rtti::is(c, mangled); }
 
 void repaintShowingTree(void* c, bool refreshWidgets, int depth = 0) {
     if (!c || depth > 48 || !showing(c)) return;
     if (refreshWidgets) {
-        const char* cn = className(c);
-        if (A_customLabelUpdate && !strcmp(cn, "11CustomLabel")) {
+        if (A_customLabelUpdate && isA(c, "11CustomLabel")) {
             at<void (*)(void*)>(A_customLabelUpdate)(c);
-        } else if (A_listBoxUpdate && (!strcmp(cn, "N4juce7ListBoxE") || !strcmp(cn, "N4juce12TableListBoxE"))) {
+        } else if (A_listBoxUpdate && (isA(c, "N4juce7ListBoxE") || isA(c, "N4juce12TableListBoxE"))) {
             at<void (*)(void*)>(A_listBoxUpdate)(c);
         }
     }
     // Calling Component::repaint() on every showing component (not just the top-level window) invalidates every
-    // descendant MetalCachedComponentImage / CachedComponentImage AFTER lookAndFeelChanged() has finished.
+    // descendant CachedComponentImage AFTER lookAndFeelChanged() has finished.
     at<void (*)(void*)>(A_repaint)(c);
     for (int i = 0, n = numChildren(c); i < n; i++) {
         repaintShowingTree(child(c, i), refreshWidgets, depth + 1);
@@ -481,11 +505,7 @@ void repaintAllShowingWindows(bool refreshWidgets) {
     std::vector<void*> wins;
     collectDesktopWindows(wins);
     for (void* w : wins) repaintShowingTree(w, refreshWidgets);
-    @autoreleasepool {
-        for (NSWindow* win in [NSApp windows]) {
-            if (win.visible && win.contentView) markViewNeedsDisplay(win.contentView);
-        }
-    }
+    skinsui::repaintPlatformWindows();
 }
 
 void broadcastLookAndFeelChange() {
@@ -499,27 +519,14 @@ void broadcastLookAndFeelChange() {
     if (A_mainComponent) {
         if (void* main = at<void* (*)()>(A_mainComponent)()) {
             if (A_updatePlanBtn) at<void (*)(void*)>(A_updatePlanBtn)(main);
-            // Re-attach MainComponent's MetalLayer so MetalDisplayLink runs finalizeMetal() + initializeMetal()
-            // on every MetalRenderer (VirtualDeckComp jog wheel backgrounds & rings, LevelMeter, CpuLoadMeter,
-            // WidgetWaveView), rebuilding all pre-rendered GPU textures in the new LookAndFeel palette.
-            if (A_getPeer && A_findMetalLayer && A_metalAttachTo && A_metalRenderStart) {
-                if (void* peer = at<void* (*)(void*)>(A_getPeer)(main)) {
-                    if (void* layer = at<void* (*)(void*)>(A_findMetalLayer)(peer)) {
-                        at<void (*)(void*, void*)>(A_metalAttachTo)(layer, main);
-                        at<void (*)(void*)>(A_metalRenderStart)(layer);
-                    }
-                }
-            }
+            skinsui::refreshPlatform(main);
         }
     }
 
     // Repaint every showing component after sendLookAndFeelChange() finishes, plus a short follow-up pass:
-    // MetalCachedComponentImage::paintComponent() runs on a background thread and can finish an in-flight frame
-    // mid-switch (overwriting validArea = fullBounds) right before our first invalidateAll().
+    // async cached images can finish an in-flight frame mid-switch right before our first invalidate.
     repaintAllShowingWindows(true);
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(100 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
-        repaintAllShowingWindows(false);
-    });
+    plat::onMainAfter(0.10, [] { repaintAllShowingWindows(false); });
 }
 
 void applyLookAndFeelSkin(const SkinDef& skin) {
@@ -591,16 +598,20 @@ void applyWaveSkin(const SkinDef& skin, bool enableWave) {
 
 // ---- Deck BPM & Key typography styling (safe juce::Label styling + exact restore) ----------------------------
 
-struct JRect { int x = 0, y = 0, w = 0, h = 0; };
 struct FontBuf { alignas(16) unsigned char b[128]; };
 struct LabelOrig { uint32_t colour; float height; FontBuf font; };
 std::map<void*, LabelOrig> g_styledLabels;
 
-const char* className(void* c) { return *(const char**)((char*)(*(void***)c)[-1] + 8); }
-bool isA(void* c, const char* mangled) { return strstr(className(c), mangled) != nullptr; }
-int numChildren(void* c) { return at<int (*)(void*)>(A_numChildren)(c); }
-void* child(void* c, int i) { return at<void* (*)(void*, int)>(A_child)(c, i); }
-bool showing(void* c) { return at<bool (*)(void*)>(A_isShowing)(c); }
+uint32_t findColour(void* c, int id) {
+#ifdef _WIN32
+    // MSVC returns juce::Colour (user-declared ctor) via a hidden pointer after `this`.
+    uint32_t argb = 0;
+    at<void* (*)(void*, uint32_t*, int, bool)>(A_findColour)(c, &argb, id, false);
+    return argb;
+#else
+    return at<uint32_t (*)(void*, int, bool)>(A_findColour)(c, id, false);
+#endif
+}
 
 bool canStyleLabels() {
     return O_labelFont.ok && A_setColour && A_findColour && A_labelSetFont && A_labelText &&
@@ -678,14 +689,14 @@ void styleDeckReadouts(const SkinDef& skin, bool enable) {
         auto it = g_styledLabels.find(l);
         if (it == g_styledLabels.end()) {
             LabelOrig orig;
-            orig.colour = at<uint32_t (*)(void*, int, bool)>(A_findColour)(l, kLabelTextColour, false);
+            orig.colour = findColour(l, kLabelTextColour);
             orig.height = at<float (*)(const void*)>(A_fontHeight)((char*)l + O_labelFont);
             at<void (*)(void*, const void*)>(A_fontCopy)(&orig.font, (char*)l + O_labelFont);
             it = g_styledLabels.emplace(l, orig).first;
         }
         uint32_t wantCol = bpm ? skin.bpmColor : skin.keyColor;
         float wantH = std::round(it->second.height * (bpm ? skin.bpmScale : skin.keyScale));
-        if (at<uint32_t (*)(void*, int, bool)>(A_findColour)(l, kLabelTextColour, false) != wantCol)
+        if (findColour(l, kLabelTextColour) != wantCol)
             at<void (*)(void*, int, uint32_t)>(A_setColour)(l, kLabelTextColour, wantCol);
         if (std::fabs(at<float (*)(const void*)>(A_fontHeight)((char*)l + O_labelFont) - wantH) > 0.2f) {
             FontBuf f;
@@ -751,7 +762,7 @@ std::string rgbFloatHex(Rgb c) {
 }
 
 void writeSkinJson(const std::string& filePath, const char* displayName, const SkinDef& s) {
-    std::ofstream f(filePath);
+    std::ofstream f(plat::fsPath(filePath));
     if (!f) return;
     char scales[96];
     snprintf(scales, sizeof scales, "  \"bpmScale\": %.2f,\n  \"keyScale\": %.2f,\n", s.bpmScale, s.keyScale);
@@ -816,7 +827,7 @@ void exportAllColourIds() {
     ensureBuiltinSkins();
     std::string outPath = skinsDir() + "/all-colour-ids.json";
     if (!g_stockTable.empty()) {
-        std::ofstream f(outPath);
+        std::ofstream f(plat::fsPath(outPath));
         f << "{\n  \"colours\": {\n";
         for (size_t i = 0; i < g_stockTable.size(); i++) {
             char line[96];
@@ -829,6 +840,12 @@ void exportAllColourIds() {
     }
     logf("skins: exported all %zu colour IDs to %s", g_stockTable.size(), outPath.c_str());
     plat::revealPath(outPath);
+}
+
+int64_t fileMtimeKey(const std::string& path) {
+    std::error_code ec;
+    auto t = std::filesystem::last_write_time(plat::fsPath(path), ec);
+    return ec ? 0 : (int64_t)t.time_since_epoch().count();
 }
 
 // ---- live state tracking -------------------------------------------------------------------------------------
@@ -864,9 +881,9 @@ static void init() {
     ensureBuiltinSkins();
     settings::list("skins", fillSkinList);
     settings::action("skins", "skins_open_folder", "Open skins folder",
-                     "Opens the skins/ folder in Finder so you can inspect the built-in JSON skins, edit them live, or add your own.",
+                     "Opens the skins/ folder so you can inspect the built-in JSON skins, edit them live, or add your own.",
                      [] { ensureBuiltinSkins(); plat::openPath(skinsDir()); });
-    settings::action("skins", "skins_export_ids", "Export all 309 colour IDs",
+    settings::action("skins", "skins_export_ids", "Export all colour IDs",
                      "Writes all-colour-ids.json into the skins/ folder with every rekordbox JUCE colour ID for fine-grained skinning.",
                      exportAllColourIds);
 }
@@ -887,11 +904,7 @@ static void tick() {
     std::string skinName = opt::preset.text();
     if (skinName == "default") skinName.clear();
     std::string skinPath = skinName.empty() ? "" : (skinsDir() + "/" + skinName + ".json");
-    time_t mtime = 0;
-    if (!skinPath.empty()) {
-        struct stat st{};
-        if (stat(skinPath.c_str(), &st) == 0) mtime = st.st_mtime;
-    }
+    int64_t mtime = skinPath.empty() ? 0 : fileMtimeKey(skinPath);
 
     std::string key = skinName + "|" + std::to_string(mtime);
     if (key != g_lastKey) {

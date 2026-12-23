@@ -2,6 +2,17 @@
 
 What changed per release. Details of each mod are on the [documentation site](https://platendoos.idiidk.nl/mods/).
 
+## 0.9.7 (2026-12-23)
+
+- **Windows support for `skins`, `phrasebar`, and `radarfeed`.** All three new mods now run natively on Windows 10/11
+  (verified on rekordbox 7.2.19, 7.2.20, and 7.3.0):
+  - `skins`: live JSON theme engine (auto-detecting the build-specific `colorThemeColourId` table and count), custom
+    3-band RGB waveform colors via `WaveView::fixWaveColor`, larger bold BPM/Key deck readouts, and hideable panels.
+  - `phrasebar`: DPI-scaled GDI+ layered popup phrase counters per deck with progress bar, beat dots, warning colors,
+    and click-to-align bar 1 without stealing focus from rekordbox.
+  - `radarfeed`: WinHTTP suggestion client (`http://` and `https://`) and hot-reloading JSON file feed (with UTF-8 BOM
+    handling) populating Streaming Radar's `OwnedArray<RowDataTrack>` in exact rank order.
+
 ## 0.9.6 (2026-12-23)
 
 - **Customizable UI skins & minimalist performance mode** (new mod `skins`, macOS). Live theme engine backed by

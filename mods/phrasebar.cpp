@@ -1,4 +1,4 @@
-// phrasebar: djay Pro-inspired repeating visual phrase counter for each deck (macOS).
+// phrasebar: djay Pro-inspired repeating visual phrase counter for each deck (macOS & Windows).
 //
 // Reads each loaded deck's live beatgrid (DjEngineIF::getBeatGrid -> FormattedBeatGrid) and playhead position
 // (DjEngineIF::getPlayingTimeFloatMs) at 30 Hz and renders a high-contrast, beatgrid-synchronized repeating phrase
@@ -17,12 +17,14 @@
 //           phrasebar_offset=0         global phrase alignment offset in bars (-31..31)
 //           phrasebar_size=normal      compact, normal, or large
 //           phrasebar_click_align=1    click a deck's counter to align bar 1; right-click/Shift+click to reset
-#import <AppKit/AppKit.h>
 #include "../core/rbmod.h"
+#include "phrasebar_overlay.h"
+#include "rtti.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -55,7 +57,7 @@ const char kEngineGet[] = "__ZN4juce15SingletonHolderIN8djengine10DjEngineIFENS_
 const Addr A_engineGet{kEngineGet};
 #if RBM_MAC_X86
 const Addr A_engine{"__ZN8djengine10DjEngineIF15singletonHolderE"};
-#else
+#elif !defined(_WIN32)
 const Addr A_engine{"SingletonHolder<DjEngineIF>", [] { return adrpAdd("__ZN22ChannelLevelDeviceUnit13timerCallbackEi", 0); }};
 #endif
 const Addr A_isLoaded{"__ZNK8djengine10DjEngineIF8isLoadedENS_15EnPlayerChannelE"};
@@ -71,9 +73,7 @@ const Addr A_child{"__ZNK4juce9Component17getChildComponentEi"};
 const Addr A_screenBounds{"__ZNK4juce9Component15getScreenBoundsEv"};
 const Addr A_isShowing{"__ZNK4juce9Component9isShowingEv"};
 
-struct JRect { int x = 0, y = 0, w = 0, h = 0; };
-
-// Matches juce::ReferenceCountedObjectPtr<const IFormattedBeatGrid> ABI (non-trivial dtor -> sret in x8/rdi).
+// Matches juce::ReferenceCountedObjectPtr<const IFormattedBeatGrid> ABI.
 struct GridRef {
     void* ptr = nullptr;
     GridRef() = default;
@@ -96,45 +96,43 @@ struct BeatEntry {
 };
 static_assert(sizeof(BeatEntry) == 16, "FormattedBeatGrid BeatEntry stride");
 
-struct DeckPhrase {
-    bool active = false;
-    bool playing = false;
-    int deck = 0;
-    int barInPhrase = 1;    // 1..N
-    int phraseBars = 16;    // 4, 8, 16, 32
-    int beatInBar = 1;      // 1..4
-    double beatFrac = 0.0;  // 0..1 within current beat
-    double progress = 0.0;  // 0..1 across full phrase
-    int warnLevel = 0;      // 0 normal, 1 amber, 2 urgent red (final bar)
-    int rawBarIndex = 0;    // un-offset absolute bar index (for click-to-align)
-    bool hasOffset = false; // non-zero per-deck alignment offset
-};
+#ifdef _WIN32
+// Verified in FormattedBeatGrid vtable slots 1/2/6/7/26 on Windows MSVC x64:
+constexpr size_t kGridBeginOff = 0x18;
+constexpr size_t kGridEndOff = 0x20;
+constexpr size_t kGridBarOffsetOff = 0x38;
+#else
+constexpr size_t kGridBeginOff = 0x10;
+constexpr size_t kGridEndOff = 0x18;
+constexpr size_t kGridBarOffsetOff = 0x30;
+#endif
 
-const char* className(void* c) { return *(const char**)((char*)(*(void***)c)[-1] + 8); }
-bool isA(void* c, const char* mangled) { return strstr(className(c), mangled) != nullptr; }
 int numChildren(void* c) { return at<int (*)(void*)>(A_numChildren)(c); }
 void* child(void* c, int i) { return at<void* (*)(void*, int)>(A_child)(c, i); }
 bool showing(void* c) { return at<bool (*)(void*)>(A_isShowing)(c); }
-JRect screenBounds(void* c) { return at<JRect (*)(void*)>(A_screenBounds)(c); }
+bool isA(void* c, const char* mangled) { return rtti::is(c, mangled); }
+
+phraseui::Rect screenBounds(void* c) {
+#ifdef _WIN32
+    phraseui::Rect r{};
+    at<void* (*)(void*, phraseui::Rect*)>(A_screenBounds)(c, &r);
+    return r;
+#else
+    return at<phraseui::Rect (*)(void*)>(A_screenBounds)(c);
+#endif
+}
 
 void* findComponent(void* main, const char* mangled) {
     static ComponentPath path;
     return rbm::findComponent(main, path, [mangled](void* c) { return isA(c, mangled); });
 }
 
-NSWindow* mainWindow() {
-    NSWindow* best = nil;
-    for (NSWindow* w in NSApp.windows) {
-        if (!w.visible || ![w.title isEqualToString:@"rekordbox"]) continue;
-        if (!best || w.frame.size.width * w.frame.size.height > best.frame.size.width * best.frame.size.height) best = w;
-    }
-    return best;
-}
-
-NSRect onWindowRect(NSView* host, JRect r) {
-    double top = NSMaxY(NSScreen.screens[0].frame);
-    NSRect s = NSMakeRect(r.x, top - r.y - r.h, r.w, r.h);
-    return [host convertRect:[host.window convertRectFromScreen:s] fromView:nil];
+void* getEngine() {
+#ifdef _WIN32
+    return at<void* (*)()>(A_engineGet)();
+#else
+    return at<void* (*)(uintptr_t)>(A_engineGet)(A_engine + g_slide);
+#endif
 }
 
 // Per-deck alignment state & track-change detection
@@ -156,8 +154,8 @@ void resetDeckAlign(int d) {
     logf("phrasebar: deck %d alignment reset", d + 1);
 }
 
-DeckPhrase readDeckPhrase(void* eng, int d) {
-    DeckPhrase out;
+phraseui::DeckPhrase readDeckPhrase(void* eng, int d) {
+    phraseui::DeckPhrase out;
     out.deck = d;
     int N = opt::bars.integer();
     if (N != 4 && N != 8 && N != 16 && N != 32) N = 16;
@@ -169,11 +167,16 @@ DeckPhrase readDeckPhrase(void* eng, int d) {
         return out;
     }
 
+#ifdef _WIN32
+    GridRef grid;
+    at<void* (*)(void*, void**, int)>(A_getBeatGrid)(eng, &grid.ptr, d);
+#else
     GridRef grid = at<GridRef (*)(void*, int)>(A_getBeatGrid)(eng, d);
+#endif
     if (!grid.ptr || *(const uint32_t*)((const char*)grid.ptr + 0x0c) != 0x52434f58u) return out;
 
-    const auto* begin = *(const BeatEntry* const*)((const char*)grid.ptr + 0x10);
-    const auto* end = *(const BeatEntry* const*)((const char*)grid.ptr + 0x18);
+    const auto* begin = *(const BeatEntry* const*)((const char*)grid.ptr + kGridBeginOff);
+    const auto* end = *(const BeatEntry* const*)((const char*)grid.ptr + kGridEndOff);
     if (!begin || end <= begin) return out;
     int totalBeats = (int)(end - begin);
     if (totalBeats < 2) return out;
@@ -213,7 +216,7 @@ DeckPhrase readDeckPhrase(void* eng, int d) {
         beatFrac = std::clamp((posMs - beatMs) / beatLen, 0.0, 0.999);
     }
 
-    int barOffset = *(const int*)((const char*)grid.ptr + 0x30);
+    int barOffset = *(const int*)((const char*)grid.ptr + kGridBarOffsetOff);
     if (barOffset < 0) barOffset = 0;
 
     int relBeat = effBeatIdx - barOffset;
@@ -241,197 +244,59 @@ DeckPhrase readDeckPhrase(void* eng, int d) {
     return out;
 }
 
-void readDeckRects(JRect out[4], int& count) {
+void readDeckRects(phraseui::Rect out[4], int& count) {
     count = 0;
     for (int i = 0; i < 4; i++) out[i] = {};
     void* main = at<void* (*)()>(A_mainComponent)();
     if (!main) return;
     void* panel = findComponent(main, "N6djplay15PlayerComponent12PlayerPanelLE");
     if (!panel || !showing(panel)) return;
-    std::vector<JRect> info;
+    std::vector<phraseui::Rect> info;
     for (int i = 0, n = numChildren(panel); i < n; i++) {
         void* c = child(panel, i);
         if (showing(c) && isA(c, "N6djplay13TrackInfoViewE")) {
-            JRect r = screenBounds(c);
+            phraseui::Rect r = screenBounds(c);
             if (r.w > 80 && r.h > 20) info.push_back(r);
         }
     }
     if (info.size() != 2 && info.size() != 4) return;
-    std::sort(info.begin(), info.end(), [](const JRect& a, const JRect& b) {
+    std::sort(info.begin(), info.end(), [](const phraseui::Rect& a, const phraseui::Rect& b) {
         return abs(a.y - b.y) > 20 ? a.y < b.y : a.x < b.x;
     });
     count = (int)info.size();
     for (int i = 0; i < count; i++) out[i] = info[i];
 }
 
-}  // namespace
+void updateOverlay() {
+    if (!g_on) { phraseui::hideAll(); return; }
+    void* eng = getEngine();
+    if (!eng) { phraseui::hideAll(); return; }
 
-// ---- Native AppKit visual phrase badge -----------------------------------------------------------------------
-
-@interface RBMPhraseBadge : NSView
-@property DeckPhrase state;
-@property int sizeMode;  // 0 compact, 1 normal, 2 large
-@end
-
-@implementation RBMPhraseBadge
-- (BOOL)isFlipped { return YES; }
-
-- (NSView*)hitTest:(NSPoint)p {
-    if (!opt::clickAlign.on()) return nil;
-    return NSPointInRect(p, self.frame) ? self : nil;
-}
-
-- (void)mouseDown:(NSEvent*)event {
-    if (!opt::clickAlign.on()) return;
-    if (event.modifierFlags & NSEventModifierFlagShift) resetDeckAlign(self.state.deck);
-    else alignDeckToBar1(self.state.deck);
-}
-
-- (void)rightMouseDown:(NSEvent*)event {
-    (void)event;
-    if (!opt::clickAlign.on()) return;
-    resetDeckAlign(self.state.deck);
-}
-
-- (void)drawRect:(NSRect)dirty {
-    (void)dirty;
-    const DeckPhrase s = self.state;
-    if (!s.active) return;
-    NSRect b = self.bounds;
-    double r = 7.0;
-
-    // Color palette: crisp cyan-blue normal, warm amber warning, pulsing coral-red final bar
-    double pulse = (s.warnLevel == 2 && s.playing) ? (1.0 - 0.35 * s.beatFrac) : 1.0;
-    NSColor* accent = s.warnLevel == 2
-        ? [NSColor colorWithSRGBRed:1.0 green:0.26 blue:0.26 alpha:pulse]
-        : s.warnLevel == 1
-        ? [NSColor colorWithSRGBRed:1.0 green:0.68 blue:0.12 alpha:1.0]
-        : [NSColor colorWithSRGBRed:0.18 green:0.62 blue:1.0 alpha:1.0];
-
-    NSColor* bg = s.warnLevel == 2
-        ? [NSColor colorWithSRGBRed:0.18 green:0.05 blue:0.06 alpha:0.92]
-        : s.warnLevel == 1
-        ? [NSColor colorWithSRGBRed:0.16 green:0.11 blue:0.04 alpha:0.92]
-        : [NSColor colorWithSRGBRed:0.06 green:0.08 blue:0.11 alpha:0.90];
-
-    [[NSBezierPath bezierPathWithRoundedRect:b xRadius:r yRadius:r] setClip];
-    [bg setFill];
-    NSRectFill(b);
-
-    // Subtle phrase-progress background wash along the bottom bar
-    double barH = self.sizeMode == 0 ? 4.0 : 5.0;
-    NSRect track = NSMakeRect(6, b.size.height - barH - 4, b.size.width - 12, barH);
-    [[NSColor colorWithWhite:1.0 alpha:0.12] setFill];
-    [[NSBezierPath bezierPathWithRoundedRect:track xRadius:barH / 2 yRadius:barH / 2] fill];
-
-    NSRect fill = NSMakeRect(track.origin.x, track.origin.y, std::max(barH, track.size.width * s.progress), barH);
-    [accent setFill];
-    [[NSBezierPath bezierPathWithRoundedRect:fill xRadius:barH / 2 yRadius:barH / 2] fill];
-
-    // Border
-    [accent colorWithAlphaComponent:s.warnLevel > 0 ? 0.90 : 0.45];
-    [[accent colorWithAlphaComponent:s.warnLevel > 0 ? 0.90 : 0.45] setStroke];
-    NSBezierPath* border = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(b, 0.75, 0.75) xRadius:r - 0.5 yRadius:r - 0.5];
-    border.lineWidth = s.warnLevel == 2 ? 1.8 : 1.2;
-    [border stroke];
-
-    // Main counter text: e.g. "13/16"
-    double mainPt = self.sizeMode == 0 ? 14.0 : self.sizeMode == 2 ? 22.0 : 18.0;
-    double subPt = self.sizeMode == 0 ? 10.0 : self.sizeMode == 2 ? 13.0 : 11.5;
-    NSFont* mainFont = [NSFont monospacedDigitSystemFontOfSize:mainPt weight:NSFontWeightBold];
-    NSFont* subFont = [NSFont monospacedDigitSystemFontOfSize:subPt weight:NSFontWeightSemibold];
-
-    NSString* barStr = [NSString stringWithFormat:@"%d", s.barInPhrase];
-    NSString* totStr = [NSString stringWithFormat:@"/%d", s.phraseBars];
-
-    NSMutableAttributedString* label = [NSMutableAttributedString new];
-    [label appendAttributedString:[[NSAttributedString alloc] initWithString:barStr
-        attributes:@{NSFontAttributeName: mainFont,
-                     NSForegroundColorAttributeName: s.warnLevel > 0 ? accent : NSColor.whiteColor}]];
-    [label appendAttributedString:[[NSAttributedString alloc] initWithString:totStr
-        attributes:@{NSFontAttributeName: subFont,
-                     NSForegroundColorAttributeName: [NSColor colorWithWhite:0.65 alpha:1.0]}]];
-    if (s.hasOffset) {
-        [label appendAttributedString:[[NSAttributedString alloc] initWithString:@"•"
-            attributes:@{NSFontAttributeName: subFont, NSForegroundColorAttributeName: accent}]];
-    }
-    NSSize lsz = label.size;
-    double topPad = (b.size.height - barH - 6 - lsz.height) * 0.5;
-    [label drawAtPoint:NSMakePoint(8, std::max(2.0, topPad))];
-
-    // 4-beat indicator dots on the right side
-    double dotD = self.sizeMode == 0 ? 5.0 : self.sizeMode == 2 ? 7.5 : 6.0;
-    double dotGap = self.sizeMode == 0 ? 3.5 : 4.5;
-    double dotsW = 4 * dotD + 3 * dotGap;
-    double dotsX = b.size.width - dotsW - 8;
-    double dotsY = (b.size.height - barH - 6 - dotD) * 0.5 + 1;
-    for (int i = 0; i < 4; i++) {
-        NSRect dr = NSMakeRect(dotsX + i * (dotD + dotGap), dotsY, dotD, dotD);
-        bool lit = (i + 1) == s.beatInBar;
-        bool past = (i + 1) < s.beatInBar;
-        NSColor* c = lit ? accent : past ? [accent colorWithAlphaComponent:0.35] : [NSColor colorWithWhite:1.0 alpha:0.16];
-        [c setFill];
-        [[NSBezierPath bezierPathWithOvalInRect:dr] fill];
-    }
-}
-@end
-
-static RBMPhraseBadge* g_badge[4];
-
-static void hideAll() {
-    for (int d = 0; d < 4; d++) {
-        if (g_badge[d]) g_badge[d].hidden = YES;
-    }
-}
-
-static void updateOverlay() {
-    if (!g_on) { hideAll(); return; }
-    NSView* host = mainWindow().contentView;
-    if (!host) { hideAll(); return; }
-
-    void* eng = at<void* (*)(uintptr_t)>(A_engineGet)(A_engine + g_slide);
-    if (!eng) { hideAll(); return; }
-
-    JRect rects[4];
+    phraseui::Rect rects[4];
     int deckCount = 0;
     readDeckRects(rects, deckCount);
-    if (deckCount == 0) { hideAll(); return; }
+    if (deckCount == 0) { phraseui::hideAll(); return; }
 
     std::string szStr = opt::size.text();
     int szMode = szStr == "compact" ? 0 : szStr == "large" ? 2 : 1;
-    double w = szMode == 0 ? 94 : szMode == 2 ? 142 : 116;
-    double h = szMode == 0 ? 30 : szMode == 2 ? 44 : 36;
 
-    for (int d = 0; d < 4; d++) {
-        if (d >= deckCount || rects[d].w <= 0) {
-            if (g_badge[d]) g_badge[d].hidden = YES;
-            continue;
-        }
-        DeckPhrase st = readDeckPhrase(eng, d);
-        if (!st.active) {
-            if (g_badge[d]) g_badge[d].hidden = YES;
-            continue;
-        }
-        RBMPhraseBadge* v = g_badge[d];
-        if (!v) {
-            v = g_badge[d] = [[RBMPhraseBadge alloc] initWithFrame:NSZeroRect];
-            [host addSubview:v positioned:NSWindowAbove relativeTo:nil];
-        } else if (v.superview != host) {
-            [v removeFromSuperview];
-            [host addSubview:v positioned:NSWindowAbove relativeTo:nil];
-        }
-        NSRect dr = onWindowRect(host, rects[d]);
-        // Anchor near the bottom-right corner of the deck's TrackInfoView (right above/beside the overview waveform).
-        double x = NSMaxX(dr) - w - 8;
-        double y = host.isFlipped ? (NSMaxY(dr) - h - 4) : (NSMinY(dr) + 4);
-        NSRect frame = NSMakeRect(std::round(x), std::round(y), w, h);
-        if (!NSEqualRects(v.frame, frame)) v.frame = frame;
-        v.sizeMode = szMode;
-        v.state = st;
-        v.hidden = NO;
-        v.needsDisplay = YES;
+    phraseui::DeckPhrase states[4];
+    for (int d = 0; d < deckCount; d++) {
+        if (rects[d].w > 0) states[d] = readDeckPhrase(eng, d);
     }
+    phraseui::update(states, rects, deckCount, szMode, opt::clickAlign.on());
 }
+
+}  // namespace
+
+namespace phraseui {
+
+void onClick(int deck, bool reset) {
+    if (reset) resetDeckAlign(deck);
+    else alignDeckToBar1(deck);
+}
+
+}  // namespace phraseui
 
 static void init() {
     plat::everyOnMain(0.033, [] { updateOverlay(); });
@@ -439,7 +304,7 @@ static void init() {
 }
 
 static void onDisable() {
-    plat::onMain([] { hideAll(); });
+    plat::onMain([] { phraseui::hideAll(); });
 }
 
 RBM_MOD({.name = "phrasebar", .init = init, .onDisable = onDisable, .enabled = &g_on,

@@ -25,20 +25,23 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <mutex>
 #include <sstream>
 #include <string>
 #include <unordered_map>
 #include <vector>
-#ifndef _WIN32
+#ifdef _WIN32
+#include <windows.h>
+#include <winhttp.h>
+#else
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <netdb.h>
 #include <poll.h>
 #include <sys/socket.h>
-#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -57,7 +60,6 @@ const Setting log{"radarfeed_log", false, {.label = "Log track suggestion querie
 
 static volatile bool g_on = true;
 
-#ifndef _WIN32
 namespace {
 
 const Addr A_tsVtable{"__ZTVN2db15TrackSuggestionE", 0x10};
@@ -76,9 +78,15 @@ const Addr A_getRow{"__ZN2db10DatabaseIF15getRowDataTrackEjRNS_12RowDataTrackENS
 const Addr A_isCollectionSong{"__ZN2db10DatabaseIF16isCollectionSongERKN4juce6StringERNS_12RowDataTrackE"};
 const Addr A_rowCtor{"__ZN2db12RowDataTrackC2Ev"};
 const Addr A_rowDtor{"__ZN2db12RowDataTrackD2Ev"};
+const Addr A_ownedClear{"__ZN4juce10OwnedArrayIN2db12RowDataTrackENS_20DummyCriticalSectionEE10clearQuickEb"};
+#ifdef _WIN32
+const Addr A_opNew{"__Znwm"};
+const Addr A_rowCopyCtor{"__ZN2db12RowDataTrackC2ERKS0_"};
+const Addr A_ownedGrow{"__ZN4juce9ArrayBaseIPN2db12RowDataTrackENS_20DummyCriticalSectionEE16setAllocatedSizeEi"};
+#else
 const Addr A_rowCopy{"__ZN4juce19createCopyIfNotNullIN2db12RowDataTrackEEEPT_PKS3_"};
 const Addr A_ownedAdd{"__ZN4juce10OwnedArrayIN2db12RowDataTrackENS_20DummyCriticalSectionEE3addEPS2_"};
-const Addr A_ownedClear{"__ZN4juce10OwnedArrayIN2db12RowDataTrackENS_20DummyCriticalSectionEE10clearQuickEb"};
+#endif
 const Addr A_searchHolder{"SingletonHolder<AsyncRelatedTrackSearch>", [] {
     return singleton("__ZNK2db15TrackSuggestion11searchCloudERKNS_12RowDataTrackERN4juce10OwnedArrayIS1_NS4_20DummyCriticalSectionEEE",
                      "__ZN4juce15SingletonHolderIN2db23AsyncRelatedTrackSearchENS_15CriticalSectionELb1EE3getEv");
@@ -87,7 +95,10 @@ const Addr A_searchGet{"__ZN4juce15SingletonHolderIN2db23AsyncRelatedTrackSearch
 const Addr A_updateStatus{"__ZN2db23AsyncRelatedTrackSearch23updateTargetTrackStatusERKN4juce6StringE"};
 
 const Offset O_rowId{0x8, "__ZNK2db12RowDataTrack5refIDEv", "add x0", 0};
-constexpr size_t S_rowDataTrack = 0x520;  // actual is 0x4e0; extra headroom for future builds
+#ifdef _WIN32
+constexpr size_t S_rowDataTrackAlloc = 0x4e0;  // verified sizeof(db::RowDataTrack) on macOS & Windows
+#endif
+constexpr size_t S_rowDataTrack = 0x520;       // stack scratch headroom
 
 using SearchFn = bool (*)(const void* self, const void* seed, const void* candidates, void* outResults, bool flag, const void* musicKey);
 SearchFn g_origSearch = nullptr;
@@ -263,12 +274,13 @@ bool parseSuggestionResponse(const std::string& body, std::vector<SuggestionItem
 
 std::mutex g_fileMu;
 std::string g_loadedPath;
-time_t g_loadedMtime = 0;
+int64_t g_loadedMtime = 0;
 std::unordered_map<std::string, std::vector<SuggestionItem>> g_fileMap;
 
 void reloadFileIfNeeded(const std::string& path) {
-    struct stat st{};
-    if (stat(path.c_str(), &st) != 0) {
+    std::error_code ec;
+    auto ftime = std::filesystem::last_write_time(plat::fsPath(path), ec);
+    if (ec) {
         std::lock_guard<std::mutex> l(g_fileMu);
         if (!g_fileMap.empty() && g_loadedPath == path) {
             g_fileMap.clear();
@@ -276,15 +288,19 @@ void reloadFileIfNeeded(const std::string& path) {
         }
         return;
     }
+    int64_t mtime = (int64_t)ftime.time_since_epoch().count();
     {
         std::lock_guard<std::mutex> l(g_fileMu);
-        if (g_loadedPath == path && g_loadedMtime == st.st_mtime) return;
+        if (g_loadedPath == path && g_loadedMtime == mtime) return;
     }
-    std::ifstream in(path);
+    std::ifstream in(plat::fsPath(path));
     if (!in) return;
     std::ostringstream ss;
     ss << in.rdbuf();
     std::string text = ss.str();
+    if (text.size() >= 3 && (unsigned char)text[0] == 0xEF && (unsigned char)text[1] == 0xBB && (unsigned char)text[2] == 0xBF) {
+        text.erase(0, 3);
+    }
 
     std::unordered_map<std::string, std::vector<SuggestionItem>> parsed;
     size_t i = 0;
@@ -307,7 +323,7 @@ void reloadFileIfNeeded(const std::string& path) {
     }
     std::lock_guard<std::mutex> l(g_fileMu);
     g_loadedPath = path;
-    g_loadedMtime = st.st_mtime;
+    g_loadedMtime = mtime;
     g_fileMap = std::move(parsed);
     if (opt::log.on()) logf("radarfeed: loaded %zu seed entries from %s", g_fileMap.size(), path.c_str());
 }
@@ -340,6 +356,70 @@ std::string urlEncode(const std::string& s) {
     return out;
 }
 
+#ifdef _WIN32
+std::wstring toWide(const std::string& s) {
+    if (s.empty()) return {};
+    int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0);
+    std::wstring w(n > 0 ? (size_t)n : 0, L'\0');
+    if (n > 0) MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), w.data(), n);
+    return w;
+}
+
+bool httpGet(const std::string& fullUrl, int timeoutMs, std::string& body) {
+    bool isHttps = fullUrl.rfind("https://", 0) == 0;
+    if (!isHttps && fullUrl.rfind("http://", 0) != 0) return false;
+    std::string rest = fullUrl.substr(isHttps ? 8 : 7);
+    std::string hostPort, reqPath = "/";
+    if (auto sl = rest.find('/'); sl != std::string::npos) {
+        hostPort = rest.substr(0, sl);
+        reqPath = rest.substr(sl);
+    } else {
+        hostPort = rest;
+    }
+    std::string host = hostPort;
+    INTERNET_PORT port = isHttps ? INTERNET_DEFAULT_HTTPS_PORT : INTERNET_DEFAULT_HTTP_PORT;
+    if (auto col = hostPort.rfind(':'); col != std::string::npos) {
+        host = hostPort.substr(0, col);
+        unsigned long p = strtoul(hostPort.substr(col + 1).c_str(), nullptr, 10);
+        if (p > 0 && p <= 65535) port = (INTERNET_PORT)p;
+    }
+    if (host.empty()) return false;
+
+    HINTERNET hSess = WinHttpOpen(L"platendoos/radarfeed", WINHTTP_ACCESS_TYPE_NO_PROXY,
+                                  WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!hSess) return false;
+    WinHttpSetTimeouts(hSess, timeoutMs, timeoutMs, timeoutMs, timeoutMs);
+
+    std::wstring wHost = toWide(host), wPath = toWide(reqPath);
+    HINTERNET hConn = WinHttpConnect(hSess, wHost.c_str(), port, 0);
+    HINTERNET hReq = hConn ? WinHttpOpenRequest(hConn, L"GET", wPath.c_str(), nullptr,
+                                                WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+                                                isHttps ? WINHTTP_FLAG_SECURE : 0) : nullptr;
+    bool ok = false;
+    if (hReq && WinHttpSendRequest(hReq, L"Accept: application/json\r\n", (DWORD)-1L,
+                                   WINHTTP_NO_REQUEST_DATA, 0, 0, 0)
+             && WinHttpReceiveResponse(hReq, nullptr)) {
+        DWORD status = 0, sz = sizeof(status);
+        if (WinHttpQueryHeaders(hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                                WINHTTP_HEADER_NAME_BY_INDEX, &status, &sz, WINHTTP_NO_HEADER_INDEX) && status == 200) {
+            body.clear();
+            char buf[4096];
+            DWORD avail = 0;
+            while (body.size() < 2 * 1024 * 1024 && WinHttpQueryDataAvailable(hReq, &avail) && avail > 0) {
+                DWORD want = (DWORD)std::min<size_t>(avail, sizeof(buf));
+                DWORD got = 0;
+                if (!WinHttpReadData(hReq, buf, want, &got) || got == 0) break;
+                body.append(buf, got);
+            }
+            ok = true;
+        }
+    }
+    if (hReq) WinHttpCloseHandle(hReq);
+    if (hConn) WinHttpCloseHandle(hConn);
+    WinHttpCloseHandle(hSess);
+    return ok;
+}
+#else
 bool httpGet(const std::string& fullUrl, int timeoutMs, std::string& body) {
     if (fullUrl.rfind("http://", 0) != 0) return false;
     std::string rest = fullUrl.substr(7);
@@ -433,6 +513,7 @@ bool httpGet(const std::string& fullUrl, int timeoutMs, std::string& body) {
     }
     return true;
 }
+#endif
 
 bool queryHttpFeed(uint32_t seedId, const std::string& title, const std::string& artist,
                    const std::string& path, std::vector<SuggestionItem>& out) {
@@ -472,17 +553,30 @@ bool hookSearch(const void* self, const void* seed, const void* candidates, void
     if (!got) got = queryFileFeed(seedId, path, items);
     if (!got) return g_origSearch(self, seed, candidates, outResults, flag, musicKey);
 
+#ifdef _WIN32
+    void* db = at<void* (*)()>(A_dbGet)();
+#else
     void* db = at<void* (*)(uintptr_t)>(A_dbGet)(A_dbHolder + g_slide);
+#endif
     if (!db) return g_origSearch(self, seed, candidates, outResults, flag, musicKey);
 
     // Clear status message (same as TrackSuggestion::searchCloud) and populate outResults in exact ranked order.
     if (A_searchHolder && A_searchGet && A_updateStatus) {
-        if (void* mgr = at<void* (*)(uintptr_t)>(A_searchGet)(A_searchHolder + g_slide)) {
+#ifdef _WIN32
+        void* mgr = at<void* (*)()>(A_searchGet)();
+#else
+        void* mgr = at<void* (*)(uintptr_t)>(A_searchGet)(A_searchHolder + g_slide);
+#endif
+        if (mgr) {
             JStr empty("");
             at<void (*)(void*, const JStr*)>(A_updateStatus)(mgr, &empty);
         }
     }
+#ifdef _WIN32
+    at<void (*)(void*)>(A_ownedClear)(outResults);
+#else
     at<void (*)(void*, bool)>(A_ownedClear)(outResults, true);
+#endif
 
     alignas(16) uint8_t rowBuf[S_rowDataTrack];
     int added = 0;
@@ -498,10 +592,26 @@ bool hookSearch(const void* self, const void* seed, const void* candidates, void
             ok = at<bool (*)(void*, const JStr*, void*)>(A_isCollectionSong)(db, &jpath, rowBuf);
         }
         if (ok) {
+#ifdef _WIN32
+            // Allocate from rekordbox.exe's own CRT heap and append to OwnedArray<RowDataTrack>.
+            if (void* copy = at<void* (*)(size_t)>(A_opNew)(S_rowDataTrackAlloc)) {
+                at<void (*)(void*, const void*)>(A_rowCopyCtor)(copy, rowBuf);
+                struct WinOwnedArray { void** data; int allocated; int numUsed; };
+                auto* arr = (WinOwnedArray*)outResults;
+                int need = arr->numUsed + 1;
+                if (need > arr->allocated) {
+                    int cap = (need + need / 2 + 8) & ~7;
+                    at<void (*)(void*, int)>(A_ownedGrow)(outResults, cap);
+                }
+                arr->data[arr->numUsed++] = copy;
+                ++added;
+            }
+#else
             if (void* copy = at<void* (*)(const void*)>(A_rowCopy)(rowBuf)) {
                 at<void* (*)(void*, void*)>(A_ownedAdd)(outResults, copy);
                 ++added;
             }
+#endif
         }
         at<void (*)(void*)>(A_rowDtor)(rowBuf);
     }
@@ -514,10 +624,8 @@ bool hookSearch(const void* self, const void* seed, const void* candidates, void
 }
 
 }  // namespace
-#endif
 
 static void init() {
-#ifndef _WIN32
     void** slot = (void**)(A_tsVtable + g_slide + V_tsSearch);
     g_origSearch = (SearchFn)patchSlot(slot, (void*)hookSearch);
     if (g_origSearch) {
@@ -525,10 +633,9 @@ static void init() {
     } else {
         logf("radarfeed: failed to patch TrackSuggestion vtable");
     }
-#endif
 }
 
 RBM_MOD({.name = "radarfeed", .init = init, .enabled = &g_on,
          .title = "Custom Streaming Radar feed",
          .about = "Populates the Streaming Radar panel with your own ranked collection tracks from a local HTTP server or JSON file.",
-         .area = "lists", .order = 55, .untested = "win", .live = true});
+         .area = "lists", .order = 55, .live = true});

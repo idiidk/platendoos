@@ -49,9 +49,9 @@ means macOS only, <span class="pd-tag">win</span> Windows only.
 | [audiomem](./audiomem) <span class="pd-tag">mac</span> | No dropouts when the Mac runs short of memory. |
 | [betterfx](./betterfx) | Better-sounding filter, EQ, isolator, reverb, echo and roll. |
 | [zoomout](./zoomout) <span class="pd-tag">mac</span> | Zooms the deck waveforms out up to 20 times further, far enough to see a whole track. |
-| [phrasebar](./phrasebar) <span class="pd-tag">mac</span> | Repeating 4/8/16/32-bar beatgrid-synced visual phrase counter per deck. |
-| [skins](./skins) <span class="pd-tag">mac</span> | Live JSON UI skins, custom waveform colors, larger BPM/Key readouts, and minimalist mode. |
-| [radarfeed](./radarfeed) <span class="pd-tag">mac</span> | Feed your own ranked collection suggestions into Streaming Radar (LIST) via HTTP or JSON. |
+| [phrasebar](./phrasebar) | Repeating 4/8/16/32-bar beatgrid-synced visual phrase counter per deck. |
+| [skins](./skins) | Live JSON UI skins, custom waveform colors, larger BPM/Key readouts, and minimalist mode. |
+| [radarfeed](./radarfeed) | Feed your own ranked collection suggestions into Streaming Radar (LIST) via HTTP or JSON. |
 | [keepmaster](./keepmaster) | Changing the sync master never changes the tempo you hear. |
 | [syncrate](./syncrate) | A synced deck stuck at half or double tempo goes back by itself. |
 | [cleanload](./cleanload) <span class="pd-tag">mac</span> | Unmutes stems and resets Key Shift on fresh deck loads. |

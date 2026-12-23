@@ -391,7 +391,7 @@ Master volume with PC Master OUT: Lets the controller's MASTER LEVEL knob (and t
 |---|---|---|
 | `pcmastervol` | `1` (macOS), `0` (Windows) | `0` switches the mod off, `1` on. Applies after a restart of rekordbox. Off on Windows until it has run on a PC: `1` there to try it. |
 
-### phrasebar <span class="pd-tag">mac</span>
+### phrasebar
 
 Repeating phrase counter: Independent beatgrid-synced 4/8/16/32-bar phrase counter per deck with progress bar, color warning, and click-to-align. [More →](/mods/phrasebar)
 
@@ -443,7 +443,7 @@ Custom Streaming Radar feed: Populates the Streaming Radar panel with your own r
 
 | Option | Default | Meaning |
 |---|---|---|
-| `radarfeed` | `1` (macOS), `0` (Windows) | `0` switches the mod off, `1` on. Applies after a restart of rekordbox. Off on Windows until it has run on a PC: `1` there to try it. |
+| `radarfeed` | `1` | `0` switches the mod off, `1` on. Applies after a restart of rekordbox. |
 | `radarfeed_file` | *(empty)* | Suggestions JSON file. Path to a JSON map of seed track ID/path to ordered suggestion IDs/paths (empty: radar-suggestions.json in the config folder). |
 | `radarfeed_log` | `0` | Log track suggestion queries (1 on, 0 off) |
 | `radarfeed_target` | `streaming` | Which radar panel to feed (streaming: Streaming Radar only (leaves Collection Radar alone); all: Both Streaming Radar and Collection Radar) |
@@ -470,7 +470,7 @@ Screen lookups: Stops rekordbox from asking macOS about your screen on every red
 |---|---|---|
 | `screeninfo` | `1` | `0` switches the mod off, `1` on. Applies after a restart of rekordbox. |
 
-### skins <span class="pd-tag">mac</span>
+### skins
 
 UI skins & performance mode: Customizable high-contrast UI skins loaded from JSON files in the skins/ folder, custom waveform colors, larger BPM/Key readouts, and minimalist mode. [More →](/mods/skins)
 

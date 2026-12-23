@@ -1,16 +1,16 @@
-# skins <span class="pd-tag">mac</span>
+# skins
 
 Live UI themes, larger high-contrast deck BPM/Key readouts, custom 3-band waveform colors, and a minimalist
-performance mode that hides clutter panels.
+performance mode that hides clutter panels. Works on both macOS and Windows.
 
-<ModInfo name="skins" platform="mac" group="Browsing and playing" />
+<ModInfo name="skins" group="Browsing and playing" />
 
 ## How to use
 
 Pick a skin from **Preferences → UI skins & performance mode**. Four starter JSON skins (`djay.json`, `oled.json`,
 `club.json`, `neon.json`) are placed in `<config>/skins/` automatically — click **Open skins folder** to inspect or
 edit them live (changes reload on save), or drop any new `.json` file into that folder to make it appear in the
-dropdown. Use **Export all 309 colour IDs** to dump rekordbox's full JUCE colour table for fine-grained `"colours"`
+dropdown. Use **Export all colour IDs** to dump rekordbox's full JUCE colour table for fine-grained `"colours"`
 overrides.
 
 ## Settings
@@ -26,7 +26,8 @@ overrides.
 | `skins_hide_fx` | `0` | Hides the Beat FX / CFX panel. |
 
 ::: details How it works
-`skins` remaps rekordbox's 309-entry `colorThemeColourId` palette on `juce::LookAndFeel::getDefaultLookAndFeel()`,
-broadcasts `sendLookAndFeelChange()`, re-attaches `MainComponent`'s `MetalLayer` so pre-rendered Metal jog-wheel
-textures rebuild in the new palette, and hooks `WaveView::fixWaveColor` for custom 3-band RGB waveform colors.
+`skins` snapshots rekordbox's `colorThemeColourId` palette on `juce::LookAndFeel::getDefaultLookAndFeel()`,
+broadcasts `sendLookAndFeelChange()`, forces every showing window and cached GPU layer to repaint cleanly
+(re-attaching `MetalLayer` on macOS and redrawing native windows on Windows), and hooks `WaveView::fixWaveColor`
+for custom 3-band RGB waveform colors.
 :::
