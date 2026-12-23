@@ -36,6 +36,8 @@ Your own rekordbox is never changed: platendoos runs next to it, and both share 
 - **Spotify without the waiting.** Big playlists load about twice as fast, waveforms show while the track is still
   loading, and rekordbox's Spotify freezes are fixed.
 - **Four decks on a DDJ-FLX4**, with stem pads and stem knobs, using SHIFT combinations the FLX4 doesn't use.
+- **Live UI skins.** Four built-in themes (`djay`, `oled`, `club`, `neon`) plus custom JSON skins that hot-reload on
+  save.
 - **Quieter and cooler.** Much less work while nothing changes on screen, and no clicks when the Mac runs low on
   memory.
 
@@ -43,6 +45,19 @@ Your own rekordbox is never changed: platendoos runs next to it, and both share 
   <tr>
     <td width="50%"><img src="website/docs/public/img/autocue.webp" alt="The Auto cues window"><br><sub><b>autocue</b>: cues from the arrangement, fine-tuned before writing.</sub></td>
     <td width="50%"><img src="website/docs/public/img/flx4.webp" alt="Four decks with a DECK 4 message"><br><sub><b>flx4</b>: SHIFT + PLAY switches a side to deck 3 or 4.</sub></td>
+  </tr>
+</table>
+
+### UI skins
+
+<table>
+  <tr>
+    <td width="50%"><img src="website/docs/public/img/skins-djay.webp" alt="rekordbox with the djay skin"><br><sub><b>djay</b>: deep slate-blue with sky-blue accents.</sub></td>
+    <td width="50%"><img src="website/docs/public/img/skins-oled.webp" alt="rekordbox with the oled skin"><br><sub><b>oled</b>: pitch-black surfaces with electric blue accents.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="website/docs/public/img/skins-club.webp" alt="rekordbox with the club skin"><br><sub><b>club</b>: warm charcoal booth palette with amber accents.</sub></td>
+    <td width="50%"><img src="website/docs/public/img/skins-neon.webp" alt="rekordbox with the neon skin"><br><sub><b>neon</b>: synthwave violet with hot pink accents.</sub></td>
   </tr>
 </table>
 

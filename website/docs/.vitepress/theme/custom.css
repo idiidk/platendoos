@@ -45,6 +45,12 @@
 }
 .vp-doc figure.shot.narrow img { max-width: 440px; width: 100%; }
 .vp-doc figure.shot.mid img { max-width: 620px; width: 100%; }
+.vp-doc .pd-shot-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 20px 0;
+}
+.vp-doc .pd-shot-grid figure.shot { margin: 0; }
+.vp-doc .pd-shot-grid figure.shot img { width: 100%; }
+@media (max-width: 640px) { .vp-doc .pd-shot-grid { grid-template-columns: 1fr; } }
 
 /* the facts box on a mod page */
 .pd-modinfo {

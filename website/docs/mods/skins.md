@@ -5,6 +5,15 @@ performance mode that hides clutter panels. Works on both macOS and Windows.
 
 <ModInfo name="skins" group="Browsing and playing" />
 
+## Built-in skins
+
+<div class="pd-shot-grid">
+<figure class="shot"><img src="/img/skins-djay.webp" alt="rekordbox with the djay Pro Dark UI skin: deep slate-blue surfaces, bright sky-blue accents, and matching jog wheel backgrounds" loading="lazy"><figcaption><b>djay</b> — deep slate-blue surfaces with bright sky-blue accents.</figcaption></figure>
+<figure class="shot"><img src="/img/skins-oled.webp" alt="rekordbox with the OLED Pitch Black UI skin: pure black panels with electric blue highlights" loading="lazy"><figcaption><b>oled</b> — pitch-black surfaces for OLED displays with electric blue accents.</figcaption></figure>
+<figure class="shot"><img src="/img/skins-club.webp" alt="rekordbox with the Warm Club Booth UI skin: warm charcoal panels with amber and gold accents" loading="lazy"><figcaption><b>club</b> — warm charcoal booth palette with amber accents.</figcaption></figure>
+<figure class="shot"><img src="/img/skins-neon.webp" alt="rekordbox with the Neon Synthwave UI skin: deep violet decks and panels with hot pink accents" loading="lazy"><figcaption><b>neon</b> — deep synthwave violet surfaces with hot pink accents.</figcaption></figure>
+</div>
+
 ## How to use
 
 Pick a skin from **Preferences → UI skins & performance mode**. Four starter JSON skins (`djay.json`, `oled.json`,
