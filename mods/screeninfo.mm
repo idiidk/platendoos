@@ -101,7 +101,7 @@ static void init() {
 RBM_MOD({.name = "screeninfo", .init = init, .enabled = &g_on,
          .title = "Screen lookups",
          .about = "Stops rekordbox from asking macOS about your screen on every redraw.",
-         .area = "speed", .order = 50});
+         .area = "speed", .order = 50, .live = true});
 #else
 RBM_MOD({.name = "screeninfo", .enabled = &g_on,
          .title = "Screen lookups",

@@ -69,4 +69,4 @@ extern "C" void rbm_hook_fastwave_retry(void* t, int id, int ms) {
 RBM_MOD({.name = "fastwave", .enabled = &g_on,
          .title = "Quick waveforms",
          .about = "Deck waveforms come back sooner after a stem is muted or a track is loaded.",
-         .area = "decks", .order = 70});
+         .area = "decks", .order = 70, .live = true});

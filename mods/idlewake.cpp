@@ -424,4 +424,4 @@ static void init() {
 RBM_MOD({.name = "idlewake", .init = init, .tick = tick, .enabled = &g_on,
          .title = "Idle work",
          .about = "Less work while nothing plays.",
-         .area = "speed", .order = 60, .untested = "win"});
+         .area = "speed", .order = 60, .untested = "win", .live = true});

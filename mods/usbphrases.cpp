@@ -376,4 +376,4 @@ RBM_MOD({.name = "usbphrases", .init = init, .tick = tick, .enabled = &g_on,
          .title = "Phrases from USB sticks",
          .about = "A track loaded straight from a USB stick shows its phrases under the waveform, as a collection track does. "
                   "They come from the stick's export; nothing is copied into your collection, and phrase edits on such a deck are not saved.",
-         .area = "decks", .order = 60});
+         .area = "decks", .order = 60, .live = true});

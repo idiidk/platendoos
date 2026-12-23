@@ -59,4 +59,4 @@ extern "C" void rbm_hook_cleanload_clear(void* eng, int ch) {
 RBM_MOD({.name = "cleanload", .enabled = &g_on,
          .title = "Clean deck on load",
          .about = "Unmutes stems and resets Key Shift when a new track loads onto a deck (Instant Doubles keep their state).",
-         .area = "decks", .order = 55, .untested = "win"});
+         .area = "decks", .order = 55, .untested = "win", .live = true});

@@ -2,6 +2,26 @@
 
 What changed per release. Details of each mod are on the [documentation site](https://platendoos.idiidk.nl/mods/).
 
+## 0.9.6 (2026-12-23)
+
+- **Customizable UI skins & minimalist performance mode** (new mod `skins`, macOS). Live theme engine backed by
+  editable JSON skins in `<config>/skins/` (ships with *High Contrast (djay-inspired)*, *Midnight OLED*, *Club Amber*,
+  and *Neon Synthwave*; drop any `.json` file into the folder and it appears in the dropdown automatically and reloads
+  on save). Rebuilds Metal jog-wheel textures and repaints every window cleanly on switch, with custom 3-band RGB
+  waveform colors, larger bold BPM/Key deck readouts, and hideable FX/Mixer/Video/Lighting panels.
+- **Repeating visual phrase counter** (new mod `phrasebar`, macOS). Independent beatgrid-synced phrase counter per
+  deck (4, 8, 16, or 32 bars) anchored next to each deck's waveform, with live beat dots, progress bar, amber/pulsing-red
+  warning before the next phrase, global bar offset, and click-to-align bar 1.
+- **Custom ranked track suggestions in Streaming Radar** (new mod `radarfeed`, macOS). Lets external tools inject
+  their own ranked collection tracks into rekordbox's Track Suggestion panel (Streaming Radar -> LIST) via a local HTTP
+  endpoint (`radarfeed_url`) or hot-reloading JSON file (`radarfeed_file`), browsable and loadable straight from a
+  controller without touching the laptop.
+- **Live mod & effect switching without restarting** (core, betterfx, tidyui, xfadelock, and 36 more mods). 40 of 54
+  mods — plus all five `betterfx` effect toggles and `tidyui_ads` — now switch on and off live within 0.1 s with no
+  restart banner.
+- **Fixed:** `relayout` now refreshes visible `TrackInfoView::TitleView` components during analysis and DB updates so
+  newly analysed tracks immediately show their deck BPM, key, and artwork instead of staying at `0.00`.
+
 ## 0.9.5 (2026-12-22)
 
 - **Smooth, spike-free Color FX Filter** (betterfx). Rebuilt the Color FX Filter around a Zero-Delay Feedback SVF

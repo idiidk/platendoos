@@ -137,4 +137,4 @@ namespace { const rbm::settings::Area kArea{"decks", "Decks & sound",
 RBM_MOD({.name = "keepmaster", .init = init, .tick = tick, .enabled = &g_on,
          .title = "Steady sync master",
          .about = "Changing the sync master never changes the tempo of a deck you hear.",
-         .area = "decks", .order = 50});
+         .area = "decks", .order = 50, .live = true});

@@ -102,4 +102,4 @@ static void restore() {
 RBM_MOD({.name = "quickframe", .tick = tick, .onDisable = restore, .enabled = &g_on,
          .title = "Quicker clicks",
          .about = "What you click shows on screen sooner: a shorter queue of frames and no per-frame Metal wait stall.",
-         .area = "speed", .order = 20});
+         .area = "speed", .order = 20, .live = true});

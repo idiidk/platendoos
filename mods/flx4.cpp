@@ -2170,4 +2170,4 @@ namespace { const rbm::settings::Area kArea{"controller", "Hardware",
 RBM_MOD({.name = "flx4", .init = init, .tick = tick, .enabled = &g_on,
          .title = "DDJ-FLX4",
          .about = "Four decks and stems on a DDJ-FLX4, on SHIFT combinations the controller doesn't use itself.",
-         .area = "controller", .order = 10});
+         .area = "controller", .order = 10, .live = true});

@@ -21,11 +21,11 @@ isolator are improved; reverb, echo and roll are macOS only.
 
 ## Settings
 
-Each part has its own switch, applied after a restart.
+Every switch applies live without restarting, so you can A/B compare each effect mid-track.
 
 | Option | Default | What it does |
 |---|---|---|
-| `betterfx` | `1` (Windows: `0`) | `0` turns the mod off (restart). |
+| `betterfx` | `1` (Windows: `0`) | `0` turns the mod off (applies live). |
 | `betterfx_filter` | `1` | The Color FX Filter. |
 | `betterfx_filter_style` | `smooth` | Filter voicing (switches live): `smooth` (Smooth 24 dB, Xone/studio), `warm` (Warm 24 dB, analog OTA saturation), `clean` (Clean 12 dB, gentle), or `djm` (DJM-900NXS2 classic +6 dB). |
 | `betterfx_eq` | `1` | The EQ and the isolator. |

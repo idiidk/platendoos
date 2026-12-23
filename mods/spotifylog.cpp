@@ -117,4 +117,4 @@ void tick() {
 RBM_MOD({.name = "spotifylog", .tick = tick, .enabled = &g_on,
          .title = "Spotify log",
          .about = "Stops rekordbox from rewriting its Spotify log file several times a second, and reads it for what needs attention (Spotify's streaming limit, playback taken over by another device).",
-         .area = "spotify", .order = 80});
+         .area = "spotify", .order = 80, .live = true});

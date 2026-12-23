@@ -118,12 +118,12 @@ Mixer effects: Better-sounding versions of rekordbox's filter, EQ, reverb, echo 
 | Option | Default | Meaning |
 |---|---|---|
 | `betterfx` | `1` (macOS), `0` (Windows) | `0` switches the mod off, `1` on. Applies after a restart of rekordbox. Off on Windows until it has run on a PC: `1` there to try it. |
-| `betterfx_echo` | `1` | Echo and Pitch Echo. No dips while the tempo changes. (1 on, 0 off) (applies after a restart) |
-| `betterfx_eq` | `1` | EQ and isolator. The same curves, without thumps on fast moves. (1 on, 0 off) (applies after a restart) |
-| `betterfx_filter` | `1` | Color FX Filter. The FLX4's filter knob: a smooth sweep and the full range. (1 on, 0 off) (applies after a restart) |
+| `betterfx_echo` | `1` | Echo and Pitch Echo. No dips while the tempo changes. (1 on, 0 off) |
+| `betterfx_eq` | `1` | EQ and isolator. The same curves, without thumps on fast moves. (1 on, 0 off) |
+| `betterfx_filter` | `1` | Color FX Filter. The FLX4's filter knob: a smooth sweep and the full range. (1 on, 0 off) |
 | `betterfx_filter_style` | `smooth` | Filter sound. Smooth 24 dB (Xone/studio, no volume spike), Warm 24 dB (analog OTA saturation), Clean 12 dB (flat/gentle), or DJM-900NXS2 (+6 dB resonant). (smooth: Smooth 24 dB (Xone / Studio); warm: Warm 24 dB (Analog OTA); clean: Clean 12 dB (Gentle); djm: DJM-900NXS2 (Classic +6 dB)) |
-| `betterfx_reverb` | `1` | Reverb. A new, smoother reverb. (1 on, 0 off) (applies after a restart) |
-| `betterfx_roll` | `1` | Roll, Reverse Roll and Slip Roll. No dip on every repeat. (1 on, 0 off) (applies after a restart) |
+| `betterfx_reverb` | `1` | Reverb. A new, smoother reverb. (1 on, 0 off) |
+| `betterfx_roll` | `1` | Roll, Reverse Roll and Slip Roll. No dip on every repeat. (1 on, 0 off) |
 
 ### bettergrid
 
@@ -391,6 +391,19 @@ Master volume with PC Master OUT: Lets the controller's MASTER LEVEL knob (and t
 |---|---|---|
 | `pcmastervol` | `1` (macOS), `0` (Windows) | `0` switches the mod off, `1` on. Applies after a restart of rekordbox. Off on Windows until it has run on a PC: `1` there to try it. |
 
+### phrasebar <span class="pd-tag">mac</span>
+
+Repeating phrase counter: Independent beatgrid-synced 4/8/16/32-bar phrase counter per deck with progress bar, color warning, and click-to-align. [More →](/mods/phrasebar)
+
+| Option | Default | Meaning |
+|---|---|---|
+| `phrasebar` | `1` | `0` switches the mod off, `1` on. Applies after a restart of rekordbox. |
+| `phrasebar_bars` | `16` | Phrase length. Repeating bar interval for the phrase counter. (4: 4 bars; 8: 8 bars; 16: 16 bars; 32: 32 bars) |
+| `phrasebar_click_align` | `1` | Click counter to align phrase. Left-click sets the current bar to 1; right-click or Shift+click resets the deck's offset. (1 on, 0 off) |
+| `phrasebar_offset` | `0` | Global phrase offset. Shift bar alignment across all decks (or click a deck's counter directly). [bars] |
+| `phrasebar_size` | `normal` | Counter size (compact: Compact; normal: Normal; large: Large) |
+| `phrasebar_warn_bars` | `2` | Warning before next phrase. Highlight the counter amber/red on the final bars of each phrase. (0: Off; 1: Last 1 bar; 2: Last 2 bars; 4: Last 4 bars) |
+
 ### prefs
 
 rekordbox's preferences in this window: Shows rekordbox's own preferences in this window, next to the mods' settings: the same settings, set through rekordbox's own controls. rekordbox's Preferences command (⌘, its menu, the gear) opens this window too; pages it can't show open rekordbox's own dialog. [More →](/mods/prefs)
@@ -424,6 +437,19 @@ Quicker clicks: What you click shows on screen sooner: a shorter queue of frames
 | `quickframe_playing` | `0` | Also while a deck plays. Quicker clicks, but a frame that is late then shows as a small stutter. (1 on, 0 off) |
 | `quickframe_stopped` | `1` | Show frames at once while nothing plays (1 on, 0 off) |
 
+### radarfeed
+
+Custom Streaming Radar feed: Populates the Streaming Radar panel with your own ranked collection tracks from a local HTTP server or JSON file. [More →](/mods/radarfeed)
+
+| Option | Default | Meaning |
+|---|---|---|
+| `radarfeed` | `1` (macOS), `0` (Windows) | `0` switches the mod off, `1` on. Applies after a restart of rekordbox. Off on Windows until it has run on a PC: `1` there to try it. |
+| `radarfeed_file` | *(empty)* | Suggestions JSON file. Path to a JSON map of seed track ID/path to ordered suggestion IDs/paths (empty: radar-suggestions.json in the config folder). |
+| `radarfeed_log` | `0` | Log track suggestion queries (1 on, 0 off) |
+| `radarfeed_target` | `streaming` | Which radar panel to feed (streaming: Streaming Radar only (leaves Collection Radar alone); all: Both Streaming Radar and Collection Radar) |
+| `radarfeed_timeout_ms` | `800` | HTTP timeout [ms] |
+| `radarfeed_url` | *(empty)* | Suggestion server URL. Local HTTP endpoint (e.g. http://127.0.0.1:8765/suggest) queried with ?id=&title=&artist=&path= and returning a JSON array of track IDs or paths. |
+
 ### relayout
 
 Lighter layout: Menus and Preferences open sooner and resizing is smoother: rekordbox no longer lays out what isn't showing. [More →](/mods/relayout)
@@ -443,6 +469,20 @@ Screen lookups: Stops rekordbox from asking macOS about your screen on every red
 | Option | Default | Meaning |
 |---|---|---|
 | `screeninfo` | `1` | `0` switches the mod off, `1` on. Applies after a restart of rekordbox. |
+
+### skins <span class="pd-tag">mac</span>
+
+UI skins & performance mode: Customizable high-contrast UI skins loaded from JSON files in the skins/ folder, custom waveform colors, larger BPM/Key readouts, and minimalist mode. [More →](/mods/skins)
+
+| Option | Default | Meaning |
+|---|---|---|
+| `skins` | `1` | `0` switches the mod off, `1` on. Applies after a restart of rekordbox. |
+| `skins_big_readouts` | `1` | Larger high-contrast BPM & Key readouts. Scales and bolds deck BPM and Key labels when a skin is active. (1 on, 0 off) |
+| `skins_hide_fx` | `0` | Hide effects panel (1 on, 0 off) |
+| `skins_hide_mixer` | `0` | Hide on-screen mixer panel (1 on, 0 off) |
+| `skins_minimal` | `0` | Minimalist performance mode. Hides non-essential FX, Video, and Lighting panels so decks and waveforms stand out. (1 on, 0 off) |
+| `skins_preset` | *(empty)* | UI skin. Loads &lt;name>.json from the skins/ folder live (reloads on save). Edit a built-in JSON or drop a new .json file in the skins folder and it appears here. |
+| `skins_wave_colors` | `1` | Custom waveform colors. Applies the active skin's 3-band waveform palette. (1 on, 0 off) |
 
 ### spotifyapi
 
@@ -572,7 +612,7 @@ Calm header: Hides the Free Plus button, floating ad banner and trial upgrade po
 | Option | Default | Meaning |
 |---|---|---|
 | `tidyui` | `1` (macOS), `0` (Windows) | `0` switches the mod off, `1` on. Applies after a restart of rekordbox. Off on Windows until it has run on a PC: `1` there to try it. |
-| `tidyui_ads` | `1` | Hide the floating ad banner (1 on, 0 off) (applies after a restart) |
+| `tidyui_ads` | `1` | Hide the floating ad banner (1 on, 0 off) |
 | `tidyui_nags` | `1` | Suppress trial and upgrade pop-up dialogs (1 on, 0 off) |
 | `tidyui_plan` | `1` | Hide the plan / Free Plus button in the header (1 on, 0 off) |
 

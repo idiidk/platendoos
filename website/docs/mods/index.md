@@ -1,8 +1,8 @@
 # All mods
 
-Every mod is on by default. Switch one off in the Preferences window (the PLATENDOOS chip) or with `<mod>=0` in the
-config, then restart rekordbox. <span class="pd-tag">mac</span> means macOS only, <span class="pd-tag">win</span>
-Windows only.
+Every mod is on by default. Switch one on or off in the Preferences window (the PLATENDOOS chip) or with `<mod>=0` in
+the config — most mods apply live without restarting, while deep startup mods ask for a restart. <span class="pd-tag">mac</span>
+means macOS only, <span class="pd-tag">win</span> Windows only.
 
 ## Spotify
 
@@ -49,6 +49,9 @@ Windows only.
 | [audiomem](./audiomem) <span class="pd-tag">mac</span> | No dropouts when the Mac runs short of memory. |
 | [betterfx](./betterfx) | Better-sounding filter, EQ, isolator, reverb, echo and roll. |
 | [zoomout](./zoomout) <span class="pd-tag">mac</span> | Zooms the deck waveforms out up to 20 times further, far enough to see a whole track. |
+| [phrasebar](./phrasebar) <span class="pd-tag">mac</span> | Repeating 4/8/16/32-bar beatgrid-synced visual phrase counter per deck. |
+| [skins](./skins) <span class="pd-tag">mac</span> | Live JSON UI skins, custom waveform colors, larger BPM/Key readouts, and minimalist mode. |
+| [radarfeed](./radarfeed) <span class="pd-tag">mac</span> | Feed your own ranked collection suggestions into Streaming Radar (LIST) via HTTP or JSON. |
 | [keepmaster](./keepmaster) | Changing the sync master never changes the tempo you hear. |
 | [syncrate](./syncrate) | A synced deck stuck at half or double tempo goes back by itself. |
 | [cleanload](./cleanload) <span class="pd-tag">mac</span> | Unmutes stems and resets Key Shift on fresh deck loads. |

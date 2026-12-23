@@ -874,4 +874,4 @@ static void init() {
 RBM_MOD({.name = "genres", .init = init, .tick = tick, .playlistMenu = playlistMenu, .trackMenu = trackMenu, .enabled = &g_on, .menuOrder = 35,
          .title = "Genres",
          .about = "Fills the Genre field from what the music sounds like.",
-         .area = "analysis", .order = 40});
+         .area = "analysis", .order = 40, .live = true});

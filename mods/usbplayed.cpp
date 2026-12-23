@@ -427,5 +427,4 @@ RBM_MOD({.name = "usbplayed", .init = init, .tick = tick, .enabled = &g_on,
          .title = "Played marks for USB tracks",
          .about = "A track played straight from a USB stick gets rekordbox's played colour in the stick's lists, as a "
                   "collection track does (Performance mode). Nothing is written to your collection or the stick.",
-         .area = "lists", .order = 40,
-         });  // (Windows: a real stick's track marked on the PC, 7.2.19, 2026-12-03)
+         .area = "lists", .order = 40, .live = true});  // (Windows: a real stick's track marked on the PC, 7.2.19, 2026-12-03)

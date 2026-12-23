@@ -114,4 +114,4 @@ RBM_COLUMN({.id = kColumnId, .title = title, .text = text, .compare = compare, .
 RBM_MOD({.name = "keycolumn", .init = init, .tick = tick, .enabled = &g_on,
          .title = "Key at master tempo",
          .about = "A column with each track's key as it would sound at the master deck's tempo.",
-         .area = "lists", .order = 10});
+         .area = "lists", .order = 10, .live = true});

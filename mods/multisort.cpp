@@ -378,4 +378,4 @@ namespace { const rbm::settings::Area kArea{"lists", "Track list",
 RBM_MOD({.name = "multisort", .init = init, .tick = tick, .enabled = &g_on,
          .title = "Sort by several columns",
          .about = "Each click on a column header adds it to the sort.",
-         .area = "lists", .order = 20});
+         .area = "lists", .order = 20, .live = true});

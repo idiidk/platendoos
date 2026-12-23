@@ -182,14 +182,41 @@ extern "C" void rbm_hook_ctb_position(void* button, const void* drawable, const 
 // ---- 4: UiPlayer DB/analysis updates calling PlayerComponent::sendLookAndFeelChange -----------------------------------
 // handleDBMessageTrackStatusWhenAnalyzeCompleted and handleDBMessageList both call sendLookAndFeelChange() on the
 // whole PlayerComponent (~10,000 children), stalling the main thread 50-251 ms on quickdeck reloads, analysis completion,
-// and mid-set genre writes. PlayerComponent::lookAndFeelChanged() is a no-op; a plain repaint() updates the deck cleanly.
+// and mid-set genre writes. Only TrackInfoView::TitleView::lookAndFeelChanged() actually reloads DB metadata (title,
+// artist, BPM, key, artwork) on analysis/DB updates; calling it directly on showing TitleViews (~4 components, <0.2 ms)
+// plus a plain repaint() updates newly-analysed decks without walking the other 10,000 children.
 static const Addr A_compRepaint{"__ZN4juce9Component7repaintEv"};
+static const Addr A_titleViewLaf{"__ZN6djplay13TrackInfoView9TitleView18lookAndFeelChangedEv", intptr_t(0), ""};
+static const Addr A_isShowing{"__ZNK4juce9Component9isShowingEv"};
+static const Addr A_numChildren{"__ZNK4juce9Component21getNumChildComponentsEv"};
+static const Addr A_child{"__ZNK4juce9Component17getChildComponentEi"};
 static std::atomic<int> g_deckLafSkipped{0};
+
+#ifndef _WIN32
+static void refreshTitleViews(void* c, int depth = 0) {
+    if (!c || depth > 5 || !at<bool (*)(void*)>(A_isShowing)(c)) return;
+    const char* cn = *(const char**)((char*)(*(void***)c)[-1] + 8);
+    if (!strcmp(cn, "N6djplay13TrackInfoView9TitleViewE")) {
+        at<void (*)(void*)>(A_titleViewLaf)(c);
+        return;
+    }
+    for (int i = 0, n = at<int (*)(void*)>(A_numChildren)(c); i < n; i++) {
+        refreshTitleViews(at<void* (*)(void*, int)>(A_child)(c, i), depth + 1);
+    }
+}
+#endif
+
+static void refreshDeckFast(void* comp) {
+    g_deckLafSkipped.fetch_add(1, std::memory_order_relaxed);
+#ifndef _WIN32
+    if (A_titleViewLaf) refreshTitleViews(comp);
+#endif
+    at<void (*)(void*)>(A_compRepaint)(comp);
+}
 
 extern "C" void rbm_hook_relayout_lafAnalyze(void* comp) {
     if (g_on && opt::deckLaf.integer() && comp) {
-        g_deckLafSkipped.fetch_add(1, std::memory_order_relaxed);
-        at<void (*)(void*)>(A_compRepaint)(comp);
+        refreshDeckFast(comp);
         return;
     }
     RBM_ORIG(relayout_lafAnalyze, void (*)(void*))(comp);
@@ -197,8 +224,7 @@ extern "C" void rbm_hook_relayout_lafAnalyze(void* comp) {
 
 extern "C" void rbm_hook_relayout_lafDbList(void* comp) {
     if (g_on && opt::deckLaf.integer() && comp) {
-        g_deckLafSkipped.fetch_add(1, std::memory_order_relaxed);
-        at<void (*)(void*)>(A_compRepaint)(comp);
+        refreshDeckFast(comp);
         return;
     }
     RBM_ORIG(relayout_lafDbList, void (*)(void*))(comp);
@@ -206,9 +232,6 @@ extern "C" void rbm_hook_relayout_lafDbList(void* comp) {
 
 // ---- 3: hidden panels ------------------------------------------------------------------------------------------------
 
-static const Addr A_isShowing{"__ZNK4juce9Component9isShowingEv"};
-static const Addr A_numChildren{"__ZNK4juce9Component21getNumChildComponentsEv"};
-static const Addr A_child{"__ZNK4juce9Component17getChildComponentEi"};
 static const Addr A_desktop{"__ZN4juce7Desktop11getInstanceEv"};
 static const Addr A_desktopComponent{"__ZNK4juce7Desktop12getComponentEi"};  // nullptr past the end
 
@@ -541,7 +564,17 @@ static void init() {
 #endif
 }
 
+// Offered to mods like skins: drop cached CustomTextButton images when the LookAndFeel palette changes.
+static void invalidateButtons() {
+#ifndef _WIN32
+    if (!plat::isMainThread()) return;
+    g_screens++;
+    g_made.clear();
+#endif
+}
+RBM_PROVIDE("relayout", "relayout.invalidateButtons", &invalidateButtons, nullptr);
+
 RBM_MOD({.name = "relayout", .init = init, .tick = tick, .enabled = &g_on,
          .title = "Lighter layout",
          .about = "Menus and Preferences open sooner and resizing is smoother: rekordbox no longer lays out what isn't showing.",
-         .area = "speed", .order = 30, .untested = "win"});
+         .area = "speed", .order = 30, .untested = "win", .live = true});

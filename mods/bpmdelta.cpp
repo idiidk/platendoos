@@ -124,4 +124,4 @@ RBM_COLUMN({.id = kColumnId, .title = title, .text = text, .compare = compare, .
 RBM_MOD({.name = "bpmdelta", .init = init, .tick = tick, .enabled = &g_on,
          .title = "BPM difference",
          .about = "A column showing each track's tempo distance (%) from the master deck, sorted closest first (including half/double time).",
-         .area = "lists", .order = 15});
+         .area = "lists", .order = 15, .live = true});

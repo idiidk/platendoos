@@ -935,8 +935,10 @@
     if (o.kind === 'list') {
       var items = (state.lists && state.lists[o.list]) || [], list = [''].concat(items);
       if (list.indexOf(o.value) < 0) list.push(o.value);
+      var emptyLabel = o.list === 'skins' ? 'Default (stock rekordbox)' : 'None';
+      var missingTag = o.list === 'skins' ? ' (not found)' : ' (not connected)';
       return '<select' + k + tip + '>' + list.map(function (c) {
-        return '<option value="' + esc(c) + '"' + (c === o.value ? ' selected' : '') + '>' + esc(c === '' ? 'None' : c + (items.indexOf(c) < 0 ? ' (not connected)' : '')) + '</option>';
+        return '<option value="' + esc(c) + '"' + (c === o.value ? ' selected' : '') + '>' + esc(c === '' ? emptyLabel : c + (items.indexOf(c) < 0 ? missingTag : '')) + '</option>';
       }).join('') + '</select>';
     }
     if (o.kind === 'switch') { var on = o.value !== '0' && o.value !== ''; return '<div class="sw' + (on ? ' on' : '') + '"' + swAttr(on, false) + k + tip + '></div>'; }

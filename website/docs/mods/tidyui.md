@@ -15,9 +15,9 @@ licensing or feature checks are touched.
 
 | Option | Default | What it does |
 |---|---|---|
-| `tidyui` | `1` | `0` turns the mod off (restart). |
+| `tidyui` | `1` | `0` turns the mod off (applies live). |
 | `tidyui_plan` | `1` | `0`: show the plan / Free Plus button in the header (applies live). |
-| `tidyui_ads` | `1` | `0`: keep the floating advertisement banner (restart). |
+| `tidyui_ads` | `1` | `0`: keep the floating advertisement banner (applies live). |
 | `tidyui_nags` | `1` | `0`: keep trial and plan-upgrade pop-up dialogs. |
 
 ::: details How it works

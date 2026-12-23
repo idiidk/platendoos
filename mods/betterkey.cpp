@@ -387,4 +387,4 @@ RBM_COLUMN({.id = kColumnId, .title = columnTitle, .text = columnText, .compare 
 RBM_MOD({.name = "betterkey", .init = init, .tick = tick, .enabled = &g_on,
          .title = "Keys",
          .about = "Detects keys with a neural network trained for it, which is right more often than rekordbox.",
-         .area = "analysis", .order = 30});
+         .area = "analysis", .order = 30, .live = true});

@@ -115,4 +115,4 @@ RBM_PROVIDE("timing", "timing.report", report, &g_on);
 RBM_MOD({.name = "timing", .enabled = &g_on,
          .title = "Analysis timing",
          .about = "Logs how long each step of an analysis takes.",
-         .area = "analysis", .order = 100});
+         .area = "analysis", .order = 100, .live = true});

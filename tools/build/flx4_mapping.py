@@ -62,6 +62,8 @@ def main():
             r[6:8] = ["9648", "9649"]
         if r[0] == "LoadedIndicator":
             r[11:13] = ["9F02", "9F03"]
+        if r[0] == "GetLoopActive":
+            r[11:13] = ["9F06", "9F07"]
         out.append(r)
 
     def take(st, n):

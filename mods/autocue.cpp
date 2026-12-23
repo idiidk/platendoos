@@ -1808,4 +1808,4 @@ void init() {
 RBM_MOD({.name = "autocue", .init = init, .tick = tick, .playlistMenu = playlistMenu, .trackMenu = trackMenu, .enabled = &g_on, .menuOrder = 30,
          .title = "Auto cues",
          .about = "Open auto cues window in a playlist's menu places intro, build, drop and outro cues. Which cue goes on which pad is set there, under Layout.",
-         .area = "analysis", .order = 50});
+         .area = "analysis", .order = 50, .live = true});

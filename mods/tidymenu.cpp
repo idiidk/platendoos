@@ -164,4 +164,4 @@ namespace { const rbm::settings::Area kArea{"lists", "Track list",
 RBM_MOD({.name = "tidymenu", .enabled = &g_on,
          .title = "Tidy track menu",
          .about = "A calmer right-click menu on tracks.",
-         .area = "lists", .order = 30});
+         .area = "lists", .order = 30, .live = true});

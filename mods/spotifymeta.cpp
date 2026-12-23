@@ -100,4 +100,4 @@ RBM_PROVIDE("spotifymeta", "spotifymeta.cell", cellFallback, &g_on);
 RBM_MOD({.name = "spotifymeta", .enabled = &g_on,
          .title = "Spotify metadata overlay",
          .about = "Fills blank BPM, Key and Genre cells on Spotify Search and un-imported playlists from tracks Platendoos already knows.",
-         .area = "spotify", .order = 35});
+         .area = "spotify", .order = 35, .live = true});

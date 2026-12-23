@@ -66,4 +66,4 @@ static void tick() {
 RBM_MOD({.name = "pcmastervol", .tick = tick, .enabled = &g_on,
          .title = "Master volume with PC Master OUT",
          .about = "Lets the controller's MASTER LEVEL knob (and the on-screen master knob) control volume while PC Master OUT is on.",
-         .area = "controller", .order = 15, .untested = "win"});
+         .area = "controller", .order = 15, .untested = "win", .live = true});

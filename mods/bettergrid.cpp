@@ -2475,7 +2475,7 @@ RBM_COLUMN({.id = kColumnId, .title = columnTitle, .text = columnText, .compare 
 RBM_MOD({.name = "bettergrid", .init = init, .tick = tick, .enabled = &g_on,
          .title = "Beat grids",
          .about = "Better beat grids: the Beat This! beat tracker's tempo and bar starts, with every beat on the hits in the audio.",
-         .area = "analysis", .order = 20});
+         .area = "analysis", .order = 20, .live = true});
 #else
 // The window's sidebar area this mod is shown in (core/settings.h: the first declaration of an area counts).
 namespace { const rbm::settings::Area kArea{"analysis", "Grids, keys & cues",

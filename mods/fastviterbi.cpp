@@ -296,4 +296,4 @@ static void tick() {
 RBM_MOD({.name = "fastviterbi", .tick = tick, .enabled = &g_on,
          .title = "Faster beat decoding",
          .about = "Speeds up madmom's Viterbi beat/downbeat decoder, caches transition logs, and fixes a 32-bit overflow on long mixes.",
-         .area = "analysis", .order = 55, .untested = "win"});
+         .area = "analysis", .order = 55, .untested = "win", .live = true});

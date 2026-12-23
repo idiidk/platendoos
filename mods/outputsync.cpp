@@ -98,7 +98,7 @@ static int g_statusLine = (settings::status("outputsync", &statusLine), 0);
 RBM_MOD({.name = "outputsync", .init = outputsync::platformInit, .tick = outputsync::platformTick, .enabled = &outputsync::g_on,
          .title = "Speakers and headphones",
          .about = "Lines up speakers and headphones when rekordbox plays to two devices, such as Bluetooth speakers and a controller.",
-         .area = "decks", .order = 20, .untested = "win", .rekordboxPage = "Audio/Configuration"});
+         .area = "decks", .order = 20, .untested = "win", .rekordboxPage = "Audio/Configuration", .live = true});
 // The metronome in the platendoos Preferences window too (settings::liveSwitch): the same clicks as the Preferences
 // row's switch (macOS), off again when that window closes or rekordbox goes back to one device.
 static int g_live = (rbm::settings::liveSwitch({.mod = "outputsync", .id = "outputsync.metronome",

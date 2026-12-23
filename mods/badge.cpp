@@ -56,7 +56,7 @@ int g_goN;
 std::vector<std::string> pendingChanges() {
     std::vector<std::string> v;
     for (Mod& m : mods())
-        if (!versionOff(m.name) && modSwitchNow(m.name) != modSwitchAtStart(m.name))
+        if (!versionOff(m.name) && !m.live && modSwitchNow(m.name) != modSwitchAtStart(m.name))
             v.push_back(std::string(m.title ? m.title : m.name) + (modSwitchNow(m.name) ? " on" : " off"));
     for (const std::string& key : settings::pendingKeys()) v.push_back(setting(key.c_str()).about.label);
     return v;
@@ -111,7 +111,7 @@ void refreshSmall() {
 
 // What a mod's switch says ("on", "off after a restart"...): state is the word the page styles it by.
 void modState(const Mod& m, const char** state, std::string* text) {
-    bool pend = !versionOff(m.name) && modSwitchNow(m.name) != modSwitchAtStart(m.name);
+    bool pend = !versionOff(m.name) && !m.live && modSwitchNow(m.name) != modSwitchAtStart(m.name);
     *state = versionOff(m.name) ? "unavailable" : pend ? "pending" : !modEnabled(m.name) ? "config" : "on";
     *text = versionOff(m.name)     ? "not available in this rekordbox build"
             : pend                 ? std::string(modEnabled(m.name) ? "off" : "on") + " after a restart"

@@ -3,6 +3,22 @@
 What changed per release. Downloads are on the [releases page](https://github.com/idiidk/platendoos/releases).
 To update, run the new patcher: it updates platendoos in place.
 
+## 0.9.6 (2026-12-23)
+
+- **Customizable UI skins & minimalist performance mode** (new mod `skins`, macOS). Live theme engine backed by
+  editable JSON skins in `<config>/skins/` (*High Contrast*, *Midnight OLED*, *Club Amber*, *Neon Synthwave*, or any
+  custom `.json` dropped into the folder, hot-reloading on save), custom 3-band waveform colors, larger bold BPM/Key
+  readouts, and hideable FX/Mixer/Video/Lighting panels.
+- **Repeating visual phrase counter** (new mod `phrasebar`, macOS). Beatgrid-synced 4/8/16/32-bar phrase counter per
+  deck with beat dots, progress bar, amber/pulsing-red transition warning, and click-to-align bar 1.
+- **Custom ranked track suggestions in Streaming Radar** (new mod `radarfeed`, macOS). Feed your own ranked collection
+  suggestions into rekordbox's Track Suggestion panel (Streaming Radar → LIST) via a local HTTP server or JSON file,
+  browsable and loadable from your controller.
+- **Live mod & effect switching without restarting** (core, betterfx, tidyui, xfadelock, and 36 more mods). 40 of 54
+  mods — plus all `betterfx` effect toggles and `tidyui_ads` — now switch on and off live without restarting rekordbox.
+- **Fixed:** newly analysed tracks now immediately update their deck BPM, key, and artwork under `relayout` instead of
+  staying at `0.00`.
+
 ## 0.9.5 (2026-12-22)
 
 - **Smooth, spike-free Color FX Filter** (betterfx). Rebuilt the Color FX Filter around a Zero-Delay Feedback SVF

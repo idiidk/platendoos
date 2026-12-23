@@ -148,4 +148,4 @@ static void init() {
 RBM_MOD({.name = "spotifyfix", .init = init, .enabled = &g_on,
          .title = "Spotify fixes",
          .about = "Stops Spotify playlists from reloading themselves forever, and fixes a deadlock in rekordbox's Spotify client.",
-         .area = "spotify", .order = 60});
+         .area = "spotify", .order = 60, .live = true});

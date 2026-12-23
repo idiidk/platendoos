@@ -54,12 +54,12 @@ using namespace rbm;
 
 // Its settings (core/settings.h): what the settings window and the config file's list show of them.
 namespace opt {
-const Setting filter{"betterfx_filter", true, {.label = "Color FX Filter", .help = "The FLX4's filter knob: a smooth sweep and the full range.", .restart = true}};
+const Setting filter{"betterfx_filter", true, {.label = "Color FX Filter", .help = "The FLX4's filter knob: a smooth sweep and the full range."}};
 const Setting filterStyle{"betterfx_filter_style", "smooth", {.label = "Filter sound", .help = "Smooth 24 dB (Xone/studio, no volume spike), Warm 24 dB (analog OTA saturation), Clean 12 dB (flat/gentle), or DJM-900NXS2 (+6 dB resonant).", .choices = {{"smooth", "Smooth 24 dB (Xone / Studio)"}, {"warm", "Warm 24 dB (Analog OTA)"}, {"clean", "Clean 12 dB (Gentle)"}, {"djm", "DJM-900NXS2 (Classic +6 dB)"}}, .needs = "betterfx_filter"}};
-const Setting eq{"betterfx_eq", true, {.label = "EQ and isolator", .help = "The same curves, without thumps on fast moves.", .restart = true, .rekordboxPage = "Controller/Mixer"}};
-const Setting reverb{"betterfx_reverb", true, {.label = "Reverb", .help = "A new, smoother reverb.", .restart = true}};
-const Setting echo{"betterfx_echo", true, {.label = "Echo and Pitch Echo", .help = "No dips while the tempo changes.", .restart = true}};
-const Setting roll{"betterfx_roll", true, {.label = "Roll, Reverse Roll and Slip Roll", .help = "No dip on every repeat.", .restart = true}};
+const Setting eq{"betterfx_eq", true, {.label = "EQ and isolator", .help = "The same curves, without thumps on fast moves.", .rekordboxPage = "Controller/Mixer"}};
+const Setting reverb{"betterfx_reverb", true, {.label = "Reverb", .help = "A new, smoother reverb."}};
+const Setting echo{"betterfx_echo", true, {.label = "Echo and Pitch Echo", .help = "No dips while the tempo changes."}};
+const Setting roll{"betterfx_roll", true, {.label = "Roll, Reverse Roll and Slip Roll", .help = "No dip on every repeat."}};
 }  // namespace opt
 
 // Intel Macs (rekordbox's x86_64 half, docs/intel-mac.md): the same. Every offset has the same value in both halves
@@ -70,8 +70,9 @@ const Setting roll{"betterfx_roll", true, {.label = "Roll, Reverse Roll and Slip
 // Windows: the same (rekordbox 7.3.0 under Wine, the "state" command: MXCSR 0x9fa0 on the audio thread, flush-to-zero
 // on, denormals-are-zero off; FTZ is what keeps the states out of denormals, and every input comes from code under it).
 static volatile bool g_on = true;
-// (each set by init from its switch and what this build has; until then rekordbox's own DSP)
-static bool g_filterOn, g_eqOn, g_reverbOn, g_echoOn, g_rollOn;
+// g_*Avail: set once in init() for every part this build supports; g_*On: updated live from the settings in tick().
+static bool g_filterAvail, g_eqAvail, g_reverbAvail, g_echoAvail, g_rollAvail;
+static volatile bool g_filterOn, g_eqOn, g_reverbOn, g_echoOn, g_rollOn;
 static std::atomic<int> g_filterStyle{(int)bfx::FilterStyle::Smooth};
 
 static bfx::FilterStyle parseFilterStyle(const std::string& s) {
@@ -788,49 +789,55 @@ static void command() {
     }
 }
 
-static void tick() {  // main thread, every 0.1 s
+static void syncSwitches() {
+    g_filterOn = g_filterAvail && opt::filter.integer() != 0;
+    g_eqOn     = g_eqAvail     && opt::eq.integer() != 0;
+    g_reverbOn = g_reverbAvail && opt::reverb.integer() != 0;
+    g_echoOn   = g_echoAvail   && opt::echo.integer() != 0;
+    g_rollOn   = g_rollAvail   && opt::roll.integer() != 0;
     g_filterStyle.store((int)parseFilterStyle(opt::filterStyle.text()), std::memory_order_relaxed);
+}
+
+static void tick() {  // main thread, every 0.1 s
+    syncSwitches();
     command();
     if (g_checkReady.exchange(false, std::memory_order_acquire)) logf("%s", g_checkMsg);
     // A reverb not run for 30 s (its effect off; rekordbox keeps the objects) gives its buffer back: the pool has
     // fewer buffers than there are reverb objects. If it runs again it takes a clean one and starts from silence,
     // as it would after any pause.
-    if (g_reverbOn) g_reverb.idle(30, [](ReverbState& s) { if (s.fdn.buf) s.reclaim(); });
+    if (g_reverbAvail) g_reverb.idle(30, [](ReverbState& s) { if (s.fdn.buf) s.reclaim(); });
     bfx::Fdn::scrubPool();
 }
 
 static void init() {
-    g_filterOn = opt::filter.integer() != 0;
-    g_filterStyle.store((int)parseFilterStyle(opt::filterStyle.text()), std::memory_order_relaxed);
-    g_eqOn = opt::eq.integer() != 0;
-    g_reverbOn = opt::reverb.integer() != 0;
-    g_echoOn = opt::echo.integer() != 0;
-    g_rollOn = opt::roll.integer() != 0;
+    g_filterAvail = true;
+    g_eqAvail = true;
+    g_reverbAvail = true;
+    g_echoAvail = true;
+    g_rollAvail = true;
     std::string done, lacking;
 #ifdef _WIN32
     // A part this build's table has no entries for is off by itself (the others go on).
-    auto need = [&](bool& on, bool ready, const char* part) {
-        if (on && !ready) on = false, lacking += " ", lacking += part;
+    auto need = [&](bool& avail, bool ready, const char* part) {
+        if (avail && !ready) avail = false, lacking += " ", lacking += part;
     };
-    need(g_filterOn, filterReady(), "filter");
-    need(g_eqOn, eqReady(), "eq");
-    need(g_reverbOn, reverbReady(), "reverb");
-    need(g_echoOn, echoReady(), "echo");
-    need(g_rollOn, rollReady(), "roll");
+    need(g_filterAvail, filterReady(), "filter");
+    need(g_eqAvail, eqReady(), "eq");
+    need(g_reverbAvail, reverbReady(), "reverb");
+    need(g_echoAvail, echoReady(), "echo");
+    need(g_rollAvail, rollReady(), "roll");
 #endif
-    // Originals first, so a replacement can always fall back.
-    if (g_filterOn) {
+    // Originals first, so a replacement can always fall back (and toggling each part live is instant).
+    if (g_filterAvail) {
 #ifdef _WIN32
-        if (swap(A_cfxVt, V_cfxD1, (void*)&cfxDelete, &o_cfxDelete) && swapFn(A_cfxVt, A_cfxProc, (void*)&cfxProcess, &o_cfxProcess))
+        if (!swap(A_cfxVt, V_cfxD1, (void*)&cfxDelete, &o_cfxDelete) || !swapFn(A_cfxVt, A_cfxProc, (void*)&cfxProcess, &o_cfxProcess))
 #else
-        if (swap(A_cfxVt, V_cfxD1, (void*)&cfxD1, &o_cfxD1) && swap(A_cfxVt, V_cfxD0, (void*)&cfxD0, &o_cfxD0) &&
-            swap(A_cfxVt, V_cfxProcess, (void*)&cfxProcess, &o_cfxProcess))
+        if (!swap(A_cfxVt, V_cfxD1, (void*)&cfxD1, &o_cfxD1) || !swap(A_cfxVt, V_cfxD0, (void*)&cfxD0, &o_cfxD0) ||
+            !swap(A_cfxVt, V_cfxProcess, (void*)&cfxProcess, &o_cfxProcess))
 #endif
-            done += " filter";
-        else
-            logf("betterfx: could not patch the Color FX Filter"), g_filterOn = false;
+            logf("betterfx: could not patch the Color FX Filter"), g_filterAvail = false;
     }
-    if (g_eqOn) {
+    if (g_eqAvail) {
 #ifdef _WIN32
         bool ok = swapFn(A_nxs2Vt, A_nxs2Floats, (void*)&nxs2Floats, &o_nxs2Floats) &&
                   swapFn(A_nxs2Vt, A_nxs2Block, (void*)&nxs2Block, &o_nxs2Block) &&
@@ -842,14 +849,13 @@ static void init() {
                   swap(A_isoVt, V_isoFloats, (void*)&isoFloats, &o_isoFloats) &&
                   swap(A_isoVt, V_isoBlock, (void*)&isoBlock, &o_isoBlock);
 #endif
-        if (ok) done += " eq isolator";
-        else logf("betterfx: could not patch the EQ"), g_eqOn = false;
+        if (!ok) logf("betterfx: could not patch the EQ"), g_eqAvail = false;
     }
     // the call hooks (hooks.def): only where the patcher found every call site in this build
-    g_reverbOn = g_reverbOn && hookPatched(HK_bfx_reverbCombs) && hookPatched(HK_bfx_reverbAp1) && hookPatched(HK_bfx_reverbAp2);
-    g_echoOn = g_echoOn && hookPatched(HK_bfx_echoDelay1) && hookPatched(HK_bfx_echoDelay2);
-    g_rollOn = g_rollOn && hookPatched(HK_bfx_rollWrap) && hookPatched(HK_bfx_rollRead1) && hookPatched(HK_bfx_rollRead2);
-    if (g_reverbOn) {
+    g_reverbAvail = g_reverbAvail && hookPatched(HK_bfx_reverbCombs) && hookPatched(HK_bfx_reverbAp1) && hookPatched(HK_bfx_reverbAp2);
+    g_echoAvail = g_echoAvail && hookPatched(HK_bfx_echoDelay1) && hookPatched(HK_bfx_echoDelay2);
+    g_rollAvail = g_rollAvail && hookPatched(HK_bfx_rollWrap) && hookPatched(HK_bfx_rollRead1) && hookPatched(HK_bfx_rollRead2);
+    if (g_reverbAvail) {
         bfx::Fdn::prepare();  // buffers made here, never on the audio thread
         for (auto& s : g_reverb.state) memset(s.refL, 0, sizeof s.refL), memset(s.refR, 0, sizeof s.refR);  // pages touched now too
 #ifdef _WIN32
@@ -858,8 +864,11 @@ static void init() {
         if (!swap(A_revVt, V_revD1, (void*)&revD1, &o_revD1) || !swap(A_revVt, V_revD0, (void*)&revD0, &o_revD0))
 #endif
             logf("betterfx: ReverbCore's destructor not found: reverb buffers come back only after 30 s idle");
-        done += " reverb";
     }
+    syncSwitches();
+    if (g_filterOn) done += " filter";
+    if (g_eqOn) done += " eq isolator";
+    if (g_reverbOn) done += " reverb";
     if (g_echoOn) done += " echo";
     if (g_rollOn) done += " roll";
     logf("betterfx: on:%s%s%s", done.empty() ? " nothing" : done.c_str(), lacking.empty() ? "" : "; not in this rekordbox build's table:",
@@ -875,4 +884,4 @@ namespace { const rbm::settings::Area kArea{"decks", "Decks & sound",
 RBM_MOD({.name = "betterfx", .init = init, .tick = tick, .enabled = &g_on,
          .title = "Mixer effects",
          .about = "Better-sounding versions of rekordbox's filter, EQ, reverb, echo and roll.",
-         .area = "decks", .order = 30, .untested = "win", .rekordboxPage = "Controller/Effect"});
+         .area = "decks", .order = 30, .untested = "win", .rekordboxPage = "Controller/Effect", .live = true});

@@ -31,7 +31,8 @@ Four things rekordbox did over and over on its main thread, where every click wa
   they're about to be shown.
 - **Rebuilding the whole deck theme on track and DB updates (macOS).** Analysis completion, quickdeck reloads and
   track/genre database updates called `PlayerComponent::sendLookAndFeelChange()` across ~10,000 child components,
-  stalling the UI for 50–251 ms mid-set. `relayout_deck_laf=1` replaces that with a plain `repaint()`.
+  stalling the UI for 50–251 ms mid-set. `relayout_deck_laf=1` refreshes only the visible deck title/BPM/key views
+  (`TrackInfoView::TitleView`) plus a plain `repaint()`.
 
 Screenshots with and without the mod are identical. `relayout_log` and `relayout_check` are for fault-finding.
 :::

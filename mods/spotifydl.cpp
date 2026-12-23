@@ -268,4 +268,4 @@ namespace { const rbm::settings::Area kArea{"spotify", "Spotify",
 RBM_MOD({.name = "spotifydl", .enabled = &g_on,
          .title = "Spotify load times",
          .about = "Logs where a Spotify track's load time goes.",
-         .area = "spotify", .order = 90});
+         .area = "spotify", .order = 90, .live = true});

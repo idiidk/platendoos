@@ -209,8 +209,9 @@ uint64_t cfgGeneration();               // goes up whenever a re-read of the con
 // The value as it was when rekordbox started: what a part that reads its option once (ConfigOption::restart) runs on.
 std::string cfgStrAtStart(const char* key, const char* def = "");
 bool modEnabled(const char* mod);       // "<mod>=0" in the config disables a mod (default on), as does a build
-                                        // in which its addresses aren't all found. Decided once at startup (the config as
-                                        // it was then) and kept for the session: a changed switch applies after a restart.
+                                        // in which its addresses aren't all found. Live mods (Mod::live) follow the
+                                        // config immediately; others stay latched from startup until a restart.
+bool modIsLive(const char* mod);        // the mod applies its on/off switch live without restarting rekordbox
 bool modSwitchNow(const char* mod);     // the config's switch for the mod as it is now (live; versionOff not counted)
 bool offUnlessAsked(const char* mod);  // the mod says it is untested on this platform (Mod::untested): off without "<mod>=1"
 bool modSwitchAtStart(const char* mod); // the same, as it was when rekordbox started: what modEnabled follows
@@ -254,6 +255,7 @@ struct Mod {
     // in its area (where a line leads to it). Without rekordbox's pages there (the prefs mod off): in its area.
     const char* rekordboxPage = nullptr;
     const char* author = nullptr;                     // contributor handle, shown in the patcher and Preferences (e.g. "@jipvanb")
+    bool live = false;                                // on/off switch takes effect immediately without restarting rekordbox
 };
 std::vector<Mod>& mods();
 struct ModRegistrar { ModRegistrar(Mod m) { mods().push_back(m); } };

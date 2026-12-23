@@ -31,4 +31,4 @@ namespace { const rbm::settings::Area kArea{"controller", "Hardware",
 RBM_MOD({.name = "midipoll", .enabled = &g_on,
          .title = "Controller detection",
          .about = "Looks for newly plugged-in MIDI controllers every 2 seconds instead of every 0.3.",
-         .area = "controller", .order = 20});
+         .area = "controller", .order = 20, .live = true});

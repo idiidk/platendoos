@@ -216,4 +216,4 @@ static void init() {
 RBM_MOD({.name = "syncrate", .init = init, .enabled = &g_on,
          .title = "Sync rate follows the master",
          .about = "A synced deck that dropped to half or double tempo goes back by itself once the master's tempo allows it.",
-         .area = "decks", .order = 51, .untested = "win"});
+         .area = "decks", .order = 51, .untested = "win", .live = true});

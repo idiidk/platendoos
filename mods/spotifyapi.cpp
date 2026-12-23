@@ -89,4 +89,4 @@ namespace { const rbm::settings::Area kArea{"spotify", "Spotify",
 RBM_MOD({.name = "spotifyapi", .enabled = &g_on,
          .title = "Spotify lists",
          .about = "Loads several Spotify track lists at once instead of one after the other.",
-         .area = "spotify", .order = 50});
+         .area = "spotify", .order = 50, .live = true});

@@ -452,6 +452,9 @@ HOOK(madmom_viterbi, "__ZN6madmom17downbeat_trackingERKN2nc7NdArrayIfNSt3__19all
 // pcmastervol: keep software master volume enabled while PC Master OUT is on (restores controller MASTER LEVEL knob)
 HOOK(pc_master_vol_setting, "__ZN6djplay9SettingIF24updateMixerVolumeSettingEv", 0, 1, "__ZN6djplay10DeviceDefs21isMasterVolumeEnabledERKN4juce6StringE", -1)
 HOOK(pc_master_vol_action, "__ZN13MainComponent22actionListenerCallbackERKN4juce6StringE", 0, 1, "__ZN6djplay10DeviceDefs21isMasterVolumeEnabledERKN4juce6StringE", -1)
+
+// skins: WaveView::createWaveInfo -> WaveView::fixWaveColor (customizable 3-band waveform colors per skin)
+HOOK(wave_fix_color, "__ZN6djplay8WaveView14createWaveInfoEllNS_8WaveTypeENS_9ColorTypeENS_8PartFlagElb", 0, 1, "__ZN6djplay8WaveView12fixWaveColorElPfS1_S1_S1_S1_", -1)
 #ifdef RBM_HOOK_OR_UNUSED
 #undef HOOK_OR
 #undef RBM_HOOK_OR_UNUSED

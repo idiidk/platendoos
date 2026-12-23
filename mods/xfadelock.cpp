@@ -293,7 +293,12 @@ static void init() {
     logf("xfadelock: ready: the lock button is right of the on-screen crossfader (starts unlocked)");
 }
 
-RBM_MOD({.name = "xfadelock", .init = init, .tick = tick, .enabled = &g_on,
+static void onDisable() {
+    g_state.store(kFree, std::memory_order_relaxed);
+    if (g_ready) update(nullptr, kFree, nullptr);
+}
+
+RBM_MOD({.name = "xfadelock", .init = init, .tick = tick, .onDisable = onDisable, .enabled = &g_on,
          .title = "Crossfader lock",
          .about = "A small lock next to the on-screen crossfader holds it exactly in the middle.",
-         .area = "decks", .order = 40, .rekordboxPage = "Controller/Mixer"});
+         .area = "decks", .order = 40, .rekordboxPage = "Controller/Mixer", .live = true});

@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <map>
 #include <mutex>
+#include <set>
 #include "library.h"
 
 namespace rbm {
@@ -296,7 +297,15 @@ bool modSwitchAtStart(const char* mod) {
     if (it == g_latch.end()) it = g_latch.emplace(mod, modSwitchNow(mod)).first;  // a name that isn't a registered mod
     return it->second;
 }
-bool modEnabled(const char* mod) { return !versionOff(mod) && modSwitchAtStart(mod); }
+bool modIsLive(const char* mod) {
+    for (const Mod& m : mods())
+        if (!strcmp(m.name, mod)) return m.live;
+    return false;
+}
+bool modEnabled(const char* mod) {
+    if (versionOff(mod)) return false;
+    return modIsLive(mod) ? modSwitchNow(mod) : modSwitchAtStart(mod);
+}
 
 std::string devCommand(const char* mod) {
     static std::map<std::string, double> lastRead;
@@ -1284,6 +1293,8 @@ static void coreCommand() {
 void rememberColumnPlaces();  // columns.cpp
 #endif
 void retitleColumns();        // columns.cpp
+static std::set<std::string> g_inited;  // main thread: mods whose init() has already run
+
 static void tickAll() {
     reloadConfig();
     // This build lacks something the core needs (symbols.cpp checkBuild): every mod is off, and the core's own
@@ -1297,6 +1308,11 @@ static void tickAll() {
     slowdrive::tick();
     for (Mod& m : mods()) {
         bool on = modEnabled(m.name);
+        if (on && m.live && m.init && !g_inited.count(m.name)) {
+            g_inited.insert(m.name);
+            m.init();
+            std::atomic_thread_fence(std::memory_order_release);
+        }
         if (m.enabled) *m.enabled = on;
         if (on) {
             if (m.tick) m.tick();
@@ -1375,8 +1391,12 @@ void start() {
         addConfigList();
         std::string names;
         for (Mod& m : mods()) {
-            names += std::string(names.empty() ? "" : ", ") + m.name + (modEnabled(m.name) ? "" : " (off)");
-            if (m.init && modEnabled(m.name)) m.init();
+            bool on = modEnabled(m.name);
+            names += std::string(names.empty() ? "" : ", ") + m.name + (on ? "" : " (off)");
+            if (m.init && on) {
+                g_inited.insert(m.name);
+                m.init();
+            }
         }
         logf("rbmods loaded (%s edition): %s", kPublicEdition ? "public" : "full", names.c_str());
         // Mods a rekordbox build nobody checked yet can't run although the config has them on: for the chip (rbmod.h

@@ -783,7 +783,7 @@ RBM_PROVIDE("quickdeck", "quickdeck.earlyGrid", earlyGrid, &g_on);
 RBM_MOD({.name = "quickdeck", .init = [] { installProgressive(); }, .enabled = &g_on,
          .title = "Decks show sooner",
          .about = "A track that isn't analysed yet shows its waveforms and a beat grid on the deck as soon as there are any.",
-         .area = "analysis", .order = 60});
+         .area = "analysis", .order = 60, .live = true});
 #else
 RBM_MOD({.name = "quickdeck", .enabled = &g_on,
          .title = "Decks show sooner",

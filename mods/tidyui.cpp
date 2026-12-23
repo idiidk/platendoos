@@ -12,7 +12,7 @@ using namespace rbm;
 // Its settings (core/settings.h): what the settings window and the config file's list show of them.
 namespace opt {
 const Setting plan{"tidyui_plan", true, {.label = "Hide the plan / Free Plus button in the header"}};
-const Setting ads{"tidyui_ads", true, {.label = "Hide the floating ad banner", .restart = true}};
+const Setting ads{"tidyui_ads", true, {.label = "Hide the floating ad banner"}};
 const Setting nags{"tidyui_nags", true, {.label = "Suppress trial and upgrade pop-up dialogs"}};
 }  // namespace opt
 
@@ -81,4 +81,4 @@ extern "C" void rbm_hook_tidyui_trialExp(void* mc) {
 RBM_MOD({.name = "tidyui", .tick = tick, .onDisable = onDisable, .enabled = &g_on,
          .title = "Calm header",
          .about = "Hides the Free Plus button, floating ad banner and trial upgrade pop-ups.",
-         .area = "about", .order = 30, .untested = "win"});
+         .area = "about", .order = 30, .untested = "win", .live = true});
