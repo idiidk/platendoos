@@ -3,6 +3,12 @@
 What changed per release. Downloads are on the [releases page](https://github.com/idiidk/platendoos/releases).
 To update, run the new patcher: it updates platendoos in place.
 
+## 0.9.8 (2026-12-23)
+
+- **Windows `skins`: seamless OpenGL jog wheels & meters.** Switching skins live on Windows now rebuilds cached
+  OpenGL textures (`VirtualDeckComp`, `LevelMeter`, `CpuLoadMeter`) so jog-wheel backgrounds and rings match the active
+  theme immediately.
+
 ## 0.9.7 (2026-12-23)
 
 - **Windows support for `skins`, `phrasebar`, and `radarfeed`.** All three new mods now work natively on Windows

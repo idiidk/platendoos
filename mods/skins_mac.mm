@@ -36,6 +36,10 @@ void refreshPlatform(void* mainComponent) {
     }
 }
 
+void refreshComponentPlatform(void* component) {
+    (void)component;
+}
+
 void repaintPlatformWindows() {
     @autoreleasepool {
         for (NSWindow* win in [NSApp windows]) {

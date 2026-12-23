@@ -28,6 +28,6 @@ overrides.
 ::: details How it works
 `skins` snapshots rekordbox's `colorThemeColourId` palette on `juce::LookAndFeel::getDefaultLookAndFeel()`,
 broadcasts `sendLookAndFeelChange()`, forces every showing window and cached GPU layer to repaint cleanly
-(re-attaching `MetalLayer` on macOS and redrawing native windows on Windows), and hooks `WaveView::fixWaveColor`
+(re-attaching `MetalLayer` on macOS and invalidating `OpenGLRenderComponentImpl` textures on Windows), and hooks `WaveView::fixWaveColor`
 for custom 3-band RGB waveform colors.
 :::

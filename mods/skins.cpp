@@ -492,6 +492,7 @@ void repaintShowingTree(void* c, bool refreshWidgets, int depth = 0) {
         } else if (A_listBoxUpdate && (isA(c, "N4juce7ListBoxE") || isA(c, "N4juce12TableListBoxE"))) {
             at<void (*)(void*)>(A_listBoxUpdate)(c);
         }
+        skinsui::refreshComponentPlatform(c);
     }
     // Calling Component::repaint() on every showing component (not just the top-level window) invalidates every
     // descendant CachedComponentImage AFTER lookAndFeelChanged() has finished.
