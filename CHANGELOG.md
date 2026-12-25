@@ -2,6 +2,14 @@
 
 What changed per release. Details of each mod are on the [documentation site](https://platendoos.idiidk.nl/mods/).
 
+## 0.9.9 (not released yet)
+
+- **Fixed: the window froze for seconds when a deck loaded a new track while rekordbox was analysing others**
+  (analyzer, macOS). rekordbox stopped every running analysis first, one after the other, and its window waited for
+  each. Now they run on, and the deck's track gets a place of its own next to them (`analyze_keep_running=0`: as before).
+- An analysis that rekordbox stops while Beat This! replaces its beat detector no longer waits for the grid
+  (bettergrid, macOS).
+
 ## 0.9.8 (2026-12-23)
 
 - **Windows `skins`: OpenGL jog wheel & meter texture refresh.** Switching skins live on Windows now invalidates

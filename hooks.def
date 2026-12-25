@@ -139,6 +139,16 @@ HOOK(import_cancel, "__ZN2db16DatabaseMediator11importTrackERKN4juce10OwnedArray
 HOOK(exec_start, "__ZN2db16DatabaseMediator11execAnalyzeEPNS_16DBCommandAnalyzeE", 0, 1, "__ZN8analyzer11CAnalyzerIF13start_analyzeERNS_22AnalyzerIfStartAnalyzeE", -1)
 // analyzer: DatabaseMediator::execAnalyze -> bl iTunesBridge::isReadingMusinApp() (artwork of tracks without one)
 HOOK(itunes_reading, "__ZN2db16DatabaseMediator11execAnalyzeEPNS_16DBCommandAnalyzeE", 0, 1, "__ZN2db12iTunesBridge17isReadingMusinAppEv", -1)
+// analyzer: DatabaseMediator::GetAnalysingThreadNumber (how many analyses may run at once), as its interface's thunk
+//   -> bl SystemStats::getNumCpus()
+HOOK(an_slots, "__ZThn736_NK2db16DatabaseMediator24GetAnalysingThreadNumberERi", 0, 1, "__ZN4juce11SystemStats10getNumCpusEv", -1)
+// analyzer: UiPlayer::handleMessageDragAndDrop (a track goes on a deck) -> bl UiPlayer::importFile, x2: not in the collection yet
+HOOK(load_import1, "__ZN6djplay8UiPlayer24handleMessageDragAndDropENS_9eSwitchIDENS_10eOperateIDElPNS_19DjplayCommonMessageE", 0, 2, "__ZN6djplay8UiPlayer10importFileEPN2db20MovableItemBasicInfoERNS1_12RowDataTrackEb", -1)
+HOOK(load_import2, "__ZN6djplay8UiPlayer24handleMessageDragAndDropENS_9eSwitchIDENS_10eOperateIDElPNS_19DjplayCommonMessageE", 1, 2, "__ZN6djplay8UiPlayer10importFileEPN2db20MovableItemBasicInfoERNS1_12RowDataTrackEb", -1)
+// analyzer: DatabaseMediator::importFile (audio files; it goes on to importTrack) -> bl CAnalyzerIF::cancel_analyze()
+HOOK(file_cancel, "__ZN2db16DatabaseMediator10importFileERKN4juce11StringArrayERKNS0_10ImportInfoE", 0, 1, "__ZN8analyzer11CAnalyzerIF14cancel_analyzeEv", -1)
+// analyzer: analyzeCollectionLoad (not a Spotify track) -> bl analyzeCollection(ids, type, notAnalysed, oldVer, pause)
+HOOK(load_analyzeColl, "__ZN2db16DatabaseMediator21analyzeCollectionLoadERKNS_12RowDataTrackEb", 0, 1, "__ZN2db16DatabaseMediator17analyzeCollectionERKN4juce5ArrayIjNS1_20DummyCriticalSectionELi0EEENS_15BeatAnalyzeTypeEbbb", -1)
 // framerate: UiManager::changeLoadStatus -> bl MainComponent::getInstance, just before it tail-calls
 //   MainComponent::changeFrameRate(any deck loaded) (rekordbox resets the UI frame rate)
 HOOK(fr_loadStatus, "__ZN6djplay9UiManager16changeLoadStatusENS_9ePlayerIDEb", 0, 1, "__ZN13MainComponent11getInstanceEv", -1)

@@ -71,11 +71,18 @@ own beat detection on every core. Left to themselves they get in each other's wa
   take the cores the audio needs (`analyze_live=1`: how many at once then; `0`: the run waits until the decks
   have stopped).
 
+- **A deck load doesn't stop the other analyses (macOS).** rekordbox stops every running analysis when a deck loads a
+  track that has to be analysed, to free a place for it, and starts them over afterwards. Its window waits for them to
+  stop, and one in the similarity embedding or at the end of the vocal detection takes seconds to notice (6 s and then
+  8 s measured for one Spotify track, with rekordbox's Auto Analysis busy on an M4 MacBook Air). With **analyzer** they
+  run on, and the deck's track, first in the queue, gets a place on top of rekordbox's limit.
+
 The switches, for testing (all on by default; `0` turns one off):
 
 | Config | What it does |
 |---|---|
 | `betterstems_grid_first` | Stems wait while an analysis is at its beat stage. |
+| `analyze_keep_running` | A deck load leaves the running analyses alone (macOS). |
 | `betterstems_warmup`, `bettergrid_warmup` | The model's first run at launch (macOS). |
 | `genres_warmup` | The genre model loads at launch; with `0`, when it is first needed. |
 | `tfpool_warmup` | rekordbox's beat model is loaded and run once at launch. |

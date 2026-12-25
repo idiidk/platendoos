@@ -41,6 +41,8 @@ deck.
 - Spotify tracks are analysed in memory: nothing of their audio is written to disk.
 <!--@/public-->
 - Loads made for analysis don't mark a track as played.
+- Loading a new track on a deck doesn't stop the analyses that are running, rekordbox's own included
+  (`analyze_keep_running=0`: rekordbox stops them first, and its window can freeze for seconds). macOS only.
 - While a deck is playing, a run takes one track at a time so the audio keeps its cores (`analyze_live=0`: wait
   until the decks stop).
 <!--@public analyzer-free-->
@@ -56,6 +58,7 @@ deck.
 | `analyzer` | `1` | `0` turns the mod off (restart). |
 | `analyze_parallel` | `6` | Tracks analysed at once. |
 | `analyze_live` | `1` | Tracks at once while a deck plays (`0`: wait for the decks to stop). |
+| `analyze_keep_running` | `1` | A deck load leaves the running analyses alone (macOS). |
 | `analyze_fast` | `0` | `1`: *Fast mode*. |
 <!--@private analyzer-opt-b-->
 | `genres_on_analyse` | `0` | `1`: *Genre first*. |
