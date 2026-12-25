@@ -52,6 +52,7 @@ Playlist analysis: Open analysis window in a playlist's menu analyses the whole 
 | `analyze_gap` | `4` | Seconds between two loads [s] |
 | `analyze_import` | `1` | Import Spotify tracks that aren't in the collection yet. rekordbox only analyses collection tracks. (1 on, 0 off) |
 | `analyze_import_timeout` | `20` | Wait for an imported track [s] |
+| `analyze_keep_running` | `1` | Keep analyses running when a deck loads a track. Off: rekordbox stops them all first and starts them over, and its window can stand still for seconds. (1 on, 0 off) (macOS only) |
 | `analyze_live` | `1` | Tracks at once while a deck is playing. 0: the run waits until the decks have stopped. |
 | `analyze_min_free_gb` | `5` | Stop a run below this much free disk space [GB] |
 | `analyze_parallel` | `6` | Tracks analysed at once. More is quicker until the computer runs out of cores; 6 was fastest on a 10-core Mac. |

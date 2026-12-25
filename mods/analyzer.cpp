@@ -36,6 +36,8 @@
 //           analyze_window=1       open the analysis window when a run starts
 //           analyze_reopen=1       open the playlist analysed last after a restart (analyze_playlist,
 //                                  saved when a run starts)
+//           analyze_keep_running=1 a track loaded on a deck doesn't stop the analyses that are running (rekordbox's own
+//                                  too); 0: rekordbox stops them all first, and its window waits for that (macOS)
 //           analyze_fast=0         1: tracks this mod loads skip rekordbox's optional analyses (phrase,
 //                                  vocal detection, similarity embedding); rekordbox adds those later,
 //                                  when the track is loaded for playing
@@ -63,6 +65,9 @@ const Setting window{"analyze_window", true, {.label = "Open the analysis window
 const Setting reopen{"analyze_reopen", true, {.label = "Reopen the playlist analysed last after a restart"}};
 const Setting fast{"analyze_fast", false, {.label = "Skip rekordbox's optional analyses", .help = "Phrase, vocal detection and similarity are left out; rekordbox adds them when the track is loaded for playing."}};
 const Setting import_{"analyze_import", true, {.label = "Import Spotify tracks that aren't in the collection yet", .help = "rekordbox only analyses collection tracks."}};
+#ifndef _WIN32
+const Setting keepRunning{"analyze_keep_running", true, {.label = "Keep analyses running when a deck loads a track", .help = "Off: rekordbox stops them all first and starts them over, and its window can stand still for seconds.", .advanced = true}};
+#endif
 const Setting minFreeGb{"analyze_min_free_gb", 5, {.label = "Stop a run below this much free disk space", .unit = "GB", .min = 0, .max = 500, .step = 1}};
 const Setting direct{"analyze_direct", true, {.label = "Analyse without decks", .help = "Off: tracks are loaded onto spare decks instead.", .advanced = true}};
 const Setting decks{"analyze_decks", "3,4", {.label = "Decks to use when analysing on decks", .advanced = true, .needs = "!analyze_direct"}};
@@ -836,12 +841,69 @@ extern "C" void* rbm_hook_an_begin(void* holder) {
 }
 #endif
 
-// A run without decks is going and no deck is being loaded (a DJ's load still pauses analyses to go first).
+// A run without decks is going and no deck is being loaded (a DJ's load goes first).
 static bool batchRunning() {
     if (!g_on || !g_run.running || !g_run.direct) return false;
     for (int ch = 0; ch < deckCount(); ch++)
         if (deckLoading(ch)) return false;
     return true;
+}
+
+// Loading a track that has to be analysed makes rekordbox stop every running analysis, on the main thread: when it
+// imports a track that isn't in the collection yet, and again when it queues the analysis. It waits for one analysis
+// thread after the other, without a limit, and a thread only looks at the request between two stages: the similarity
+// embedding or the end of the vocal detection takes many seconds on a busy Mac, and the window stands still meanwhile.
+// All it is for is a free place for the deck's track, which goes to the front of the queue anyway. So the analyses run
+// on, and the deck's track may start above rekordbox's limit (rbm_hook_an_slots). Without that hook's site rekordbox
+// stops them as before.
+// (Telling the threads to stop without waiting for them is no way out: rekordbox queues nothing again after a stopped
+// analysis, so with every place taken by one that is still stopping, the queue would stand still.)
+static std::map<unsigned, double> g_deckNext;  // deck tracks queued and not started yet -> until when (g_forcedIdsLock)
+static thread_local bool t_deckImport;         // main thread: a deck load imports its track
+static thread_local int t_starting;            // in execAnalyze's start_analyze: 1 a track of g_deckNext, -1 another
+static bool keepsAnalyses() {
+#ifdef _WIN32
+    return false;
+#else
+    return g_on && opt::keepRunning.integer() && hookPatched(HK_an_slots) && hookPatched(HK_exec_start);
+#endif
+}
+// A deck load queues this track: true if the running analyses stay.
+static bool deckGoesFirst(unsigned* const* ids) {
+    if (t_batchQueue || !keepsAnalyses() || !ids || !*ids) return false;
+    logf("analyze: track %u goes first, the running analyses go on", **ids);
+    std::lock_guard<std::mutex> l(g_forcedIdsLock);
+    g_deckNext[**ids] = plat::monotonic() + 60;
+    return true;
+}
+// The number of CPUs, in rekordbox's sum of how many analyses may run at once (all, half or a quarter of it). It asks
+// before it picks a track from the queue, and again when it starts that one: only a deck's track gets past the second.
+// windows-optional: an_slots load_import1 load_import2 file_cancel load_analyzeColl   (no sites verified there: rekordbox stops the running analyses as before)
+extern "C" int rbm_hook_an_slots() {
+    int cpus = RBM_ORIG(an_slots, int (*)())();
+    if (t_starting < 0) return cpus;
+    std::lock_guard<std::mutex> l(g_forcedIdsLock);
+    for (auto it = g_deckNext.begin(); it != g_deckNext.end();) it = plat::monotonic() > it->second ? g_deckNext.erase(it) : std::next(it);
+    return t_starting > 0 || !g_deckNext.empty() ? cpus + 1024 : cpus;
+}
+static bool deckImport(bool (*orig)(void*, void*, void*, bool), void* player, void* item, void* row, bool flag) {
+    t_deckImport = true;
+    bool r = orig(player, item, row, flag);
+    t_deckImport = false;
+    return r;
+}
+extern "C" bool rbm_hook_load_import1(void* player, void* item, void* row, bool flag) {
+    return deckImport(RBM_ORIG(load_import1, bool (*)(void*, void*, void*, bool)), player, item, row, flag);
+}
+extern "C" bool rbm_hook_load_import2(void* player, void* item, void* row, bool flag) {
+    return deckImport(RBM_ORIG(load_import2, bool (*)(void*, void*, void*, bool)), player, item, row, flag);
+}
+extern "C" void rbm_hook_file_cancel(void* analyzer) {
+    if (!t_deckImport || !keepsAnalyses()) RBM_ORIG(file_cancel, void (*)(void*))(analyzer);
+}
+extern "C" unsigned rbm_hook_load_analyzeColl(void* self, unsigned* const* ids, int type, bool notAnalysed, bool oldVer, bool pause) {
+    if (pause && deckGoesFirst(ids)) pause = false;
+    return RBM_ORIG(load_analyzeColl, unsigned (*)(void*, unsigned* const*, int, bool, bool, bool))(self, ids, type, notAnalysed, oldVer, pause);
 }
 
 // For an analysed track rekordbox's "outdated" path only re-requests the extras, keeping "beats done", so
@@ -857,8 +919,8 @@ extern "C" void rbm_hook_load_execAnalyze(void* self, void* thread, unsigned* co
     // analyzeCollectionLoad asks execAnalyzeCollection to pause every running analysis (so a deck's track
     // goes first), and a paused analysis starts over from the beginning. During a run without decks that
     // restarted the running tracks every time another was queued, by this mod or by rekordbox for a track
-    // it imports; let them run on. A deck being loaded (by the DJ) still goes first.
-    if (t_batchQueue || batchRunning()) b6 = false;
+    // it imports; let them run on. A deck being loaded (by the DJ) still goes first (deckGoesFirst).
+    if ((b6 && deckGoesFirst(ids)) || t_batchQueue || batchRunning()) b6 = false;
     if (t_forcing) {
         t_forcing = false;
         notAnalysed = true;
@@ -958,7 +1020,16 @@ extern "C" int rbm_hook_exec_start(void* analyzerIf, const void* req) {
             return -1;
         }
     }
-    return RBM_ORIG(exec_start, int (*)(void*, const void*))(analyzerIf, req);
+    {
+        std::lock_guard<std::mutex> l(g_forcedIdsLock);
+        t_starting = g_deckNext.count(id) ? 1 : -1;
+    }
+    int r = RBM_ORIG(exec_start, int (*)(void*, const void*))(analyzerIf, req);
+    t_starting = 0;
+    std::lock_guard<std::mutex> l(g_forcedIdsLock);
+    if (r == -11) g_runStarted.erase(id);  // no free thread: it stays queued, and may start later
+    else g_deckNext.erase(id);
+    return r;
 }
 
 // Queuing the next track's analysis cancels the running ones whose stored status says they still need
@@ -982,9 +1053,10 @@ extern "C" void rbm_hook_lock_cancel(void* analyzer, long id) {
 }
 // Importing a track into the collection cancels every running analysis (the id-less cancel_analyze in
 // DatabaseMediator::importTrack). In a run of Spotify tracks that aren't in the collection yet, importing the next
-// one ended the ones still running before they had read any audio: each "finished" without a BPM.
+// one ended the ones still running before they had read any audio: each "finished" without a BPM. A deck
+// load's import doesn't cancel them either (keepsAnalyses).
 extern "C" void rbm_hook_import_cancel(void* analyzer) {
-    if (batchRunning()) {
+    if (batchRunning() || (t_deckImport && keepsAnalyses())) {
         static double loggedAt;
         if (now() - loggedAt > 10) logf("analyze: not cancelling the running analyses for an import"), loggedAt = now();
         return;

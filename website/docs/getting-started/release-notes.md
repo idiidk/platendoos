@@ -3,6 +3,11 @@
 What changed per release. Downloads are on the [releases page](https://github.com/idiidk/platendoos/releases).
 To update, run the new patcher: it updates platendoos in place.
 
+## 0.9.9 (not released yet)
+
+- **Fixed: loading a new track while rekordbox analyses others no longer freezes the window for seconds** (macOS). The
+  running analyses go on, and the deck's track is analysed next to them.
+
 ## 0.9.8 (2026-12-23)
 
 - **Windows `skins`: seamless OpenGL jog wheels & meters.** Switching skins live on Windows now rebuilds cached

@@ -2044,6 +2044,8 @@ extern "C" bool rbm_hook_an_baCreate(void* wrapper, bool varied, unsigned long r
     return orig(wrapper, varied, rate, frames, skip ? 0 : bpmRangeMask, loudWave, zoomWave, flag);
 }
 
+static const Addr A_threadShouldExit{"__ZNK4juce6Thread16threadShouldExitEv"};
+
 static int replaceBeatJob(void* job, int (*orig)(void*)) {
 #ifdef _WIN32
     return orig(job);
@@ -2092,9 +2094,20 @@ static int replaceBeatJob(void* job, int (*orig)(void*)) {
     if (!bgJob) return failEmpty();
     double wait = opt::wait.number();
     wait = std::isfinite(wait) ? std::max(0.0, std::min(wait, 600.0)) : 20;
-    double waitFrom = now();
-    bool ready = bgJob->result.wait_for(std::chrono::milliseconds((long long)(wait * 1000))) == std::future_status::ready;
+    // rekordbox may tell the analysis to stop meanwhile, and its window's thread then waits for this one to end. The
+    // analysis isn't saved as finished then, and runs again: failed, without handing on an empty grid to save.
+    auto stopping = [&] { return at<bool (*)(const void*)>(A_threadShouldExit)(thread); };
+    auto stopped = [&]() -> int {
+        abandon(bgJob);
+        logf("bettergrid: the analysis was stopped  %s", bgJob->uri.c_str());
+        return *(int*)((char*)job + 0x38) = 4;
+    };
+    double waitFrom = now(), until = plat::monotonic() + wait;
+    bool ready;
+    do ready = bgJob->result.wait_for(std::chrono::milliseconds((long long)(std::min(wait, 0.05) * 1000))) == std::future_status::ready;
+    while (!ready && !stopping() && plat::monotonic() < until);
     close(bgJob);
+    if (!ready && stopping()) return stopped();
     if (!ready) {
         abandon(bgJob);
         logf("bettergrid: replace mode timed out after %.0f s  %s", wait, bgJob->uri.c_str());
@@ -2107,13 +2120,13 @@ static int replaceBeatJob(void* job, int (*orig)(void*)) {
         return failEmpty();
     }
     double waited = now() - waitFrom;
-    if ((!c.ok || !(c.bpm > 0)) && bgJob->stream && !bgJob->abandoned) {
+    if ((!c.ok || !(c.bpm > 0)) && bgJob->stream && !bgJob->abandoned && !stopping()) {
         // Streaming session failed or was incomplete: retry once on the full track so a deck never gets 0.00 BPM.
         double fb0 = now();
         c = combine(bgJob->uri, bgJob->abandoned);
         waited += now() - fb0;
     }
-    if (!c.ok || !(c.bpm > 0)) return failEmpty();
+    if (!c.ok || !(c.bpm > 0)) return stopping() ? stopped() : failEmpty();
 
     // Apply genre octave (re-running multi-band flux refinement at the new octave inside atTempo).
     GenreNote gn = genreOctave(c, 0);
