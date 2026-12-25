@@ -807,9 +807,13 @@ static void (*o_setPartMute)(void*, int, bool);
 static void (*o_setPartIso)(void*, int, double);
 static void (*o_setPartFx)(void*, int, bool);
 
+// The engine, null once rekordbox quits. Its shutdown destroys the engine before the separator's thread has ended (that
+// is stopped last, by ~AudioPartSeparatorManager), and engine() would then make a new one, which crashes.
+static void* liveEngine() { return quitting() ? nullptr : engine(); }
+
 // Which deck (0-3) a player control is, -1 if none.
 static int deckOfControl(void* control) {
-    void* e = engine();
+    void* e = liveEngine();
     void* sys = e ? at<void* (*)(void*)>(A_djSystem)(e) : nullptr;
     for (int d = 0; sys && d < deckCount() && d < 4; d++) {
         // (what the deck hands out is a wrapper that reports to the streaming services, the player behind it)
@@ -840,7 +844,7 @@ static int deckOfControl(void* control) {
 static const Addr A_requestSeparateAt{"__ZN6rbxfrm9audiopart20AudioPartDataManager17requestSeparateAtERKN4juce6StringENS0_5MODELExib"};
 static const Addr A_getPlayingTime{"__ZNK8djengine10DjEngineIF14getPlayingTimeENS_15EnPlayerChannelE"};  // ms
 static int playingMs(int d) {  // a deck's playhead, ms (0 if none)
-    void* e = engine();
+    void* e = liveEngine();
     int ms = e && d >= 0 && d < 4 ? at<int (*)(void*, int)>(A_getPlayingTime)(e, d) : 0;
     return ms > 0 ? ms : 0;
 }
@@ -851,7 +855,7 @@ static const double kAhead = 5;
 #endif
 // ms: where (-1 the playhead; the "separateat" test command gives one).
 RBM_NOINLINE static void separateAtPlayhead(int d, const std::string& uri, int ms = -1) {
-    if (!engine() || uri.empty() || d < 0 || d >= 4) return;
+    if (!liveEngine() || uri.empty() || d < 0 || d >= 4) return;
     if (ms < 0) ms = playingMs(d);
     long long pos = (long long)ms * 441 / 10;  // the separator's samples (44.1 kHz)
     const int span = (int)(kAhead * 44100);    // (chunks are 11-12 s)
@@ -1339,7 +1343,7 @@ struct SourceRef {
 static void buffersAtPlayhead() {
     static long long askedFrom[4], askedTo[4];
     static std::string askedUri[4];
-    void* e = engine();
+    void* e = liveEngine();
     void* sys = e ? at<void* (*)(void*)>(A_djSystem)(e) : nullptr;
     for (int d = 0; sys && d < deckCount() && d < 4; d++) {
         if (!g_deckNeeds[d]) {
@@ -1455,9 +1459,9 @@ RBM_NOINLINE static void quickAtPlayhead() {
     const long long chunkLen = e.outSamples, ctx = (e.inSamples - e.outSamples) / 2;
     if (len <= 4 * kQuickMargin || len > e.inSamples) return;
     // (asked to stop: AudioPartSeparator::cancel waits for this thread on the main thread, a track load among others,
-    // so no window is begun then and none is made after one)
+    // so no window is begun then and none is made after one; nor when rekordbox quits)
     void* thread = at<void* (*)()>(A_currentThread)();
-    auto exiting = [&] { return thread && at<bool (*)(void*)>(A_threadShouldExit)(thread); };
+    auto exiting = [&] { return quitting() || (thread && at<bool (*)(void*)>(A_threadShouldExit)(thread)); };
     if (exiting()) return;
     int skipped = 0;
     for (int round = 0; round < 3; round++) {  // (the playhead near a chunk's end: the next chunk's start as well; and where a reader waits)
@@ -1640,12 +1644,13 @@ static bool wideInput(void* handle, const Engine& e, int chunk, const float* inL
     // [a, b) of the track into L/R at its place (zeros outside the track, as rekordbox's own input has)
     auto read = [&](long long a, long long b) {
         a = std::max(a, 0LL), b = std::min(b, total);
+        if (quitting()) return false;  // (a stream's read can take 10 s)
         return b <= a || at<bool (*)(void*, int, float*, float*, int)>(A_getStreamAt)(sep, (int)a, L.data() + (a - from), R.data() + (a - from), (int)(b - a));
     };
     const long long inAt = extra - ctx;  // where rekordbox's input lies in it
     static std::atomic<int> said{0};
     if (!read(from, start - ctx + K) || !read(start + out + ctx - K, from + n)) {
-        if (said++ < 5) logf("stemcache: chunk %d: the audio around it couldn't be read: rekordbox's context only", chunk);
+        if (!quitting() && said++ < 5) logf("stemcache: chunk %d: the audio around it couldn't be read: rekordbox's context only", chunk);
         return false;
     }
     // The reader's audio where it overlaps the chunk's own input: the same, or it isn't the audio the chunk has.
@@ -1747,6 +1752,9 @@ static bool opWrapper(void* handle, int chunk, float* inL, float* inR, float* o0
     Engine& e = g_engines[E];
     bool better = betterActive();
     if ((!g_on && !better) || !inL || !inR || !o0L) return engineOp(E, K, handle, chunk, inL, inR, o0L, o0R, o1L, o1R, o2L, o2R, o3L, o3R);
+    // rekordbox quits: no chunk is begun. The separator ends as when it is told to stop, and the main thread waits for
+    // that.
+    if (quitting()) return false;
     g_chunksStarted++;
     g_lastOpAt = now();
     noteChunk(handle, false, true);
@@ -1788,7 +1796,7 @@ static bool opWrapper(void* handle, int chunk, float* inL, float* inR, float* o0
         noteChunk(handle, true, false);
         if (g_logChunks) logf("stemcache: chunk %d from the cache", chunk);
         chunkDone(handle, e, chunk, out, n);
-        return true;
+        return !quitting();
     }
     double began = now();
     bool viaBetter = false, widened = false;
@@ -1801,6 +1809,7 @@ static bool opWrapper(void* handle, int chunk, float* inL, float* inR, float* o0
     }
     // (separated with rekordbox's context after all: under the key of such stems, reusing hex16)
     if (viaBetter && wide && !widened && !hex16.empty()) path = chunkPathWithHex(e, betterVersion(), stems, hex16);
+    if (!viaBetter && quitting()) return false;  // (that stops HTDemucs: rekordbox's own model isn't loaded for the chunk)
     if (!viaBetter && !engineOp(E, K, handle, chunk, inL, inR, o0L, o0R, o1L, o1R, o2L, o2R, o3L, o3R)) return false;
     if (g_logChunks)
         logf("stemcache: [%.3f] chunk %d separated in %.2f s (%s)", wallClock(), chunk, now() - began,
@@ -1811,6 +1820,7 @@ static bool opWrapper(void* handle, int chunk, float* inL, float* inR, float* o0
         if (inMemory) memStore(relOf(path), e.outSamples, out, n);
         else if (cached) store(path, e.outSamples, out, n);
     }
+    if (quitting()) return false;  // (no other chunk, and no look at the decks)
     waitUntilWanted(handle);
     keepFirstNearPlayheads(handle, e.outSamples, kAhead);  // (before the next pick)
     quickAtPlayhead();  // (before the next chunk, whichever that is; and at once when a separation that waited is asked for)
