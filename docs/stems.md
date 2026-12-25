@@ -111,6 +111,10 @@ HTDemucs v4 ~9, RoFormer models ~10-12.
     `AudioPart::isRandomAccessible(MODEL)` says so: the Spleeter models (0, 2), not Demucs3 (1, 3).
   - `AudioPartSeparator::cancel()` / `stop()` wait for the separator's thread without a time limit
     (`stopThread(-1)`), so anything that keeps that thread must watch `threadShouldExit`.
+  - At quit the separator outlives the decks: `~MainComponent` deletes the engine (`DjEngineIF`), and
+    `~AudioPartSeparatorManager` stops the separations only after that, in `DeletedAtShutdown::deleteAll`. The
+    engine's `get()` makes a new one when there is none, so code on that thread asks `liveEngine()`, which gives
+    null from the start of the shutdown on (`quitting()`).
   - Every stem control ends in `IDjPlayerControl::setPartMuteState / setPartIsoValue / setPartFxState` on the
     deck's `DjPlayerUnit` (reached through a `DjPlayerStreamingEventSender` wrapper, the player at +0x40); a load
     resets the four mutes (four calls with false). The isolator's centre is 0.5.

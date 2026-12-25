@@ -2,6 +2,13 @@
 
 What changed per release. Details of each mod are on the [documentation site](https://platendoos.idiidk.nl/mods/).
 
+## 0.9.9 (not released yet)
+
+- **Fixed: quitting rekordbox while a track's stems were being separated could end in a crash report** (stemcache,
+  macOS). The separation asked for the decks' playheads after rekordbox had closed its audio engine, which started a
+  second one in the middle of the shutdown. It now stops there, and no longer loads rekordbox's own stem model for the
+  chunk it was at.
+
 ## 0.9.8 (2026-12-23)
 
 - **Windows `skins`: OpenGL jog wheel & meter texture refresh.** Switching skins live on Windows now invalidates
